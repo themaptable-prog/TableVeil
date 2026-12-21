@@ -1,3 +1,5 @@
+import { rectangle, joinedFaces, strokeTiles, facingDial } from './map-tools.js'
+import { heading, SpinLimiter } from './spin.js'
 import { catalogue, choices } from './models.js'
 import { Registry, openRegistry } from './registry.js'
 import { loadWorlds, saveWorld, deleteWorld, previousWorld, exportWorld, importWorld } from './storage.js'
@@ -151,7 +153,7 @@ let mode = 'Move',
   family = '',
   page = 0,
   who = null
-let pan = false,
+let pan = true,
   live = true,
   undo = [],
   redo = [],
@@ -172,6 +174,8 @@ let pan = false,
   epoch = 1
 let opts = {
     grid: 0.27,
+    panFirst: true,
+    showMarkers: true,
     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
     work: false,
     cursor: false,
@@ -201,7 +205,17 @@ const view = createView(
   },
   sculptBy,
   adjustLift,
+  {
+    wants: () => pointerActions.wants(),
+    begin: (...args) => pointerActions.begin(...args),
+    move: (...args) => pointerActions.move(...args),
+    end: (...args) => pointerActions.end(...args),
+    cancel: (...args) => pointerActions.cancel(...args),
+    hover: traceTarget,
+  },
 )
+pan = opts.panFirst !== false
+view.pan(pan)
 const session = new Session(registry, {
   world: () => local,
   commit,
@@ -222,12 +236,809 @@ const link = session.link,
   pos = (i) => ({ x: i.x, y: i.y, z: i.z }),
   selectedCells = () => rendered.cells.filter((c) => cells.includes(c.id))
 setSessionActive(() => link.mode !== 'idle')
+// Local tool state lives outside world data. Guest-only aiming and unpublished
+// brush previews never enter a world diff.
+let multi = false,
+  order = [],
+  queue = null,
+  selectMode = 'one',
+  anchorSurface = null
+let painting = false,
+  paintStroke = null,
+  radius = 0,
+  spacing = 1,
+  brushShape = 'round',
+  scatterStyle = false,
+  replacePaint = false
+let dragPreview = null,
+  rotateStart = null,
+  limiters = new Map()
+const toolHost = document.createElement('div')
+toolHost.id = 'touchTools'
+toolHost.innerHTML =
+  '<div id="facing" role="slider" tabindex="0" aria-label="Drag to rotate" aria-valuemin="0" aria-valuemax="359" hidden><div class="rim"></div><div class="needle"></div><output>0°</output><small>Turn</small></div><div id="liftHandle" role="slider" tabindex="0" aria-label="Drag to raise or lower selection" hidden>' +
+  I('chevrons-up-down', 24) +
+  '<output>Lift</output></div>'
+toolHost.innerHTML +=
+  '<button id="sideHandle" type="button" aria-label="Choose side. Drag left to push in or right to pull out" title="Tap to change side. Drag left to push, right to pull." hidden>' +
+  I('chevrons-up-down', 24) +
+  '<output>North</output></button>'
+$('app').append(toolHost)
+function ownHero() {
+  return (
+    pcs().find((p) => p.id === (session.assigned || party)) ||
+    (!session.me || dm() ? pcs().find((i) => i.id === selected) || pcs()[0] : null)
+  )
+}
+function limiterFor(id) {
+  if (!limiters.has(id)) limiters.set(id, new SpinLimiter())
+  return limiters.get(id)
+}
+function dialTarget() {
+  if (display || role() === 'table' || hiddenHud || sheet || queue || !curtain.hidden) return
+  const i = item()
+  if (!i || !shown.items.some((v) => v.id === i.id)) return
+  if (mode === 'Play')
+    return tool === 'marker' && ((dm() && can('move')) || (role() === 'player' && i.id === session.assigned))
+      ? i
+      : null
+  if (tool !== 'select' || !can('move') || (mode !== 'Build' && isStructure(i))) return
+  return i
+}
+function turnPreview(id, angle) {
+  const rows = rotateStart?.rows
+  if (!rows || rotateStart.id !== id) return
+  for (const i of rows) view.transform(i.id, { rot: heading(i.rot + angle - rotateStart.start) })
+}
+let dialRecovery
+const dial = facingDial($('facing'), {
+  move(id, current, desired) {
+    const target = dialTarget()
+    if (target?.id !== id) return
+    if (!rotateStart) {
+      const ids = multi ? order : [id]
+      rotateStart = {
+        id,
+        start: target.rot || 0,
+        rows: rendered.items
+          .filter((i) => ids.includes(i.id) && (!isStructure(i) || mode === 'Build'))
+          .map((i) => ({ id: i.id, rot: i.rot || 0 })),
+      }
+    }
+    const limiter = role() === 'player' ? limiterFor(id) : null
+    const angle = limiter ? limiter.turn(current, desired) : heading(desired)
+    if (limiter) {
+      session.turn(id, angle)
+      clearTimeout(dialRecovery)
+      if (limiter.slow)
+        dialRecovery = setTimeout(() => {
+          if (dialTarget()?.id === id) showControls()
+        }, 30050)
+    }
+    turnPreview(id, angle)
+    return { angle, slow: !!limiter?.slow }
+  },
+  finish(id, angle, cancel) {
+    const start = rotateStart
+    rotateStart = null
+    if (!start || start.id !== id) return
+    if (role() === 'player') {
+      if (!cancel && session.assigned === id) session.turn(id, angle)
+      if (cancel && item()?.id === id) view.transform(id, item())
+      return
+    }
+    const restore = () => {
+      for (const p of start.rows) {
+        const v = rendered.items.find((i) => i.id === p.id)
+        if (v) view.transform(v.id, v)
+      }
+    }
+    if (cancel || !can('move') || dialTarget()?.id !== id) return restore()
+    if (start.rows.length === 1) updateItem({ rot: heading(angle) }, 'Turn ' + nameOf(item()), id)
+    else
+      edit('Turn selection', (w) => {
+        for (const row of start.rows) {
+          const i = w.items.find((v) => v.id === row.id)
+          if (i) i.rot = heading(row.rot + angle - start.start)
+        }
+      })
+    if (!host() && live && !can('publish')) restore()
+  },
+})
+function resetTools() {
+  view.cancel()
+  view.trace()
+  order = []
+  queue = null
+  multi = false
+  selectMode = 'one'
+  anchorSurface = null
+  painting = false
+  paintStroke = null
+  rotateStart = null
+  dragPreview = null
+}
+function pending() {
+  if (display || hiddenHud) return
+  if (mode === 'Build' && tools.includes(tool) && anchorSurface && selectMode === 'box') {
+    const c = anchorSurface
+    return { at: { x: c.x, y: c.liquid ? c.level : c.y, z: c.z }, text: '1 · Pick opposite corner' }
+  }
+  if (tool === 'paste' && clip) return { at: clip.origin, text: '1 · Pick stamp location' }
+  if (tool === 'attach' && item()) return { at: item(), text: '1 · Pick carrier' }
+  if ((tool === 'move' || tool === 'sequence') && item())
+    return { at: item(), text: (queue ? queue.index + 1 : '1') + ' · Pick destination' }
+  if (tool === 'marker' && !ghostMark && item()) return { at: item(), text: 'Pick target' }
+}
+function canPaint() {
+  if (tool === 'paint') return mode === 'Build' && can('build')
+  return (
+    tool === 'place' &&
+    !stamp &&
+    !who &&
+    !['hero', 'pose', 'terrain'].includes(get(asset)?.kind) &&
+    (!['wall', 'roof'].includes(get(asset)?.kind) || (mode === 'Build' && can('build')))
+  )
+}
+function showControls() {
+  const target = dialTarget()
+  const limiter = role() === 'player' && target ? limiterFor(target.id) : null
+  dial.show(target, !!limiter && limiter.slow && performance.now() - limiter.last < 30000)
+  if (dial.active && rotateStart) turnPreview(dial.active.id, dial.active.angle)
+  if (dragPreview) view.transform(dragPreview.id, dragPreview)
+  const handle = $('liftHandle')
+  const active =
+    mode === 'Build' &&
+    tools.includes(tool) &&
+    cells.length &&
+    !painting &&
+    !sheet &&
+    !display &&
+    !hiddenHud &&
+    !anchorSurface &&
+    can('build')
+  handle.hidden = !active
+  const side = $('sideHandle')
+  side.hidden = !active || tool !== 'terrain'
+  if (!side.hidden && !sideDrag) side.querySelector('output').textContent = sideName()
+  if (active) handle.setAttribute('aria-valuenow', num(selectedCells()[0]?.y || 0))
+}
+const sideButton = $('sideHandle')
+let sideDrag = null
+const sideName = () => edges.find(([k]) => k === edge)?.[1] || 'North'
+function beginSide(e, k, cell) {
+  const [x, z] = directions[k]
+  let dx = 1,
+    dy = 0
+  if (cell) {
+    const p = view.project(cell),
+      q = view.project({ ...cell, x: cell.x + x, z: cell.z + z })
+    const length = Math.hypot(q.x - p.x, q.y - p.y) || 1
+    dx = (q.x - p.x) / length
+    dy = (q.y - p.y) / length
+  }
+  return {
+    kind: 'side',
+    k,
+    x,
+    z,
+    dx,
+    dy,
+    id: e.pointerId,
+    cell,
+    startX: e.clientX,
+    startY: e.clientY,
+    delta: 0,
+    key: cells.join('/'),
+  }
+}
+function moveSide(v, e) {
+  const amount = (e.clientX - v.startX) * v.dx + (e.clientY - v.startY) * v.dy
+  const delta = Math.abs(amount) >= 19 ? Math.sign(amount) : 0
+  if (delta === v.delta) return
+  v.delta = delta
+  sideButton.querySelector('output').textContent = delta > 0 ? 'Pull' : delta < 0 ? 'Push' : sideName()
+  view.ghostSide(v.x * delta, v.z * delta)
+  sideButton.dataset.op = delta < 0 ? 'push' : delta > 0 ? 'pull' : ''
+}
+function endSide(v, cancel = false) {
+  sideButton.dataset.op = ''
+  sideButton.querySelector('output').textContent = sideName()
+  view.ghostSide(0, 0)
+  if (cancel || sideButton.hidden || !v.delta || v.key !== cells.join('/')) return
+  edge = face = v.k
+  build(v.delta > 0 ? 'pull' : 'push')
+}
+function cycleSide() {
+  if (sideButton.hidden) return
+  edge = face = edges[(edges.findIndex(([k]) => k === edge) + 1) % 4][0]
+  markAndShow()
+  note(sideName() + ' · Drag left to push or right to pull.')
+}
+sideButton.addEventListener('pointerdown', (e) => {
+  if (!e.isPrimary || e.button !== 0 || sideButton.hidden) return
+  e.preventDefault()
+  sideButton.setPointerCapture(e.pointerId)
+  sideDrag = beginSide(e, directions[edge] ? edge : 'n')
+})
+sideButton.addEventListener('pointermove', (e) => {
+  if (e.pointerId === sideDrag?.id) moveSide(sideDrag, e)
+})
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
+  sideButton.addEventListener(type, (e) => {
+    if (e.pointerId !== sideDrag?.id) return
+    const v = sideDrag
+    sideDrag = null
+    endSide(v, type !== 'pointerup')
+    if (type === 'pointerup' && Math.hypot(e.clientX - v.startX, e.clientY - v.startY) < 7 && !v.delta) cycleSide()
+  })
+sideButton.addEventListener('click', (e) => {
+  if (e.detail === 0) cycleSide()
+})
+sideButton.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault()
+    build(e.key === 'ArrowLeft' ? 'push' : 'pull')
+  }
+})
+let liftDrag
+const handle = $('liftHandle')
+handle.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !e.isPrimary || handle.hidden) return
+  e.preventDefault()
+  handle.setPointerCapture(e.pointerId)
+  liftDrag = { id: e.pointerId, y: e.clientY, dy: 0, key: cells.join('/') }
+})
+handle.addEventListener('pointermove', (e) => {
+  if (liftDrag?.id !== e.pointerId) return
+  const d = (liftDrag.dy = Math.round((liftDrag.y - e.clientY) / 22) * step)
+  handle.querySelector('output').textContent = (d > 0 ? '+' : '') + num(d)
+  view.ghostHeight(d)
+})
+function releaseHandle(e) {
+  if (!liftDrag || e.pointerId !== liftDrag.id) return
+  const s = liftDrag
+  liftDrag = null
+  view.ghostHeight(0)
+  handle.querySelector('output').textContent = 'Lift'
+  if (e.type === 'pointerup' && s.key === cells.join('/') && !handle.hidden && s.dy) sculptBy(s.dy)
+}
+for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) handle.addEventListener(t, releaseHandle)
+handle.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault()
+    sculptBy(e.key === 'ArrowUp' ? step : -step)
+  }
+})
+function markAndShow() {
+  view.mark(markOpts())
+  updateHud()
+}
+function toggleAim(hero) {
+  const disarm = tool === 'marker' && selected === hero.id
+  closeSheet()
+  ghostMark = null
+  view.trace()
+  if (disarm) {
+    selected = null
+    tool = 'select'
+  } else {
+    if (dm()) party = hero.id
+    selected = hero.id
+    markerType = 'Attention'
+    tool = 'marker'
+  }
+  if (dm()) refresh()
+  else markAndShow()
+}
+function traceTarget(t) {
+  const a = ownHero()
+  if (!a || !t || (!t.cell && !t.item) || t.item?.id === a.id) return view.trace()
+  view.trace(pos(a), movePoint(t), markerType)
+}
+function pickPiece(i) {
+  if (!i) return
+  closeSheet()
+  tool = 'select'
+  if (multi) {
+    if (isStructure(i) && mode !== 'Build') return note('Use Build to select structures.')
+    order = order.includes(i.id) ? order.filter((id) => id !== i.id) : [...order, i.id]
+    selected = order.at(-1) || null
+  } else {
+    selected = i.id
+    order = []
+  }
+  markAndShow()
+}
+function selectTile(t) {
+  const c = t.cell
+  if (!c) {
+    if (selectMode === 'box' && anchorSurface) return note('Choose the opposite corner on the map.')
+    anchor = { x: t.x, y: t.y, z: t.z }
+    if (!Number.isFinite(anchor.x)) return
+    cells = []
+    tool = 'terrain'
+    markAndShow()
+    return openSheet('terrain')
+  }
+  const f = t.face || 'top',
+    sameFace = f === face
+  anchor = null
+  face = f
+  if (directions[f]) edge = f
+  if (selectMode === 'box') {
+    if (!anchorSurface) {
+      anchorSurface = c
+      cells = [c.id]
+    } else {
+      cells = rectangle(shown.cells, anchorSurface, c)
+      anchorSurface = null
+    }
+  } else if (selectMode === 'multi') {
+    cells = cells.includes(c.id) ? cells.filter((id) => id !== c.id) : [...cells, c.id]
+  } else if (sameFace && cells.length === 1 && cells[0] === c.id) {
+    cells = joinedFaces(shown.cells, c, f)
+    selectMode = 'multi'
+    note(cells.length + ' connected · Multi on')
+  } else cells = [c.id]
+  if (!c.private) session.preview({ ...pos(c), label: tool })
+  markAndShow()
+  if (tools.includes(sheet)) openSheet(tool, true)
+}
+function beginQueue() {
+  if (!multi || !order.length || !can('move')) return
+  if (!host() && live) {
+    live = false
+    note('Move in a draft. Apply when ready.')
+  }
+  queue = { ids: [...order], index: 0, history: [], draft: !live }
+  selected = order[0]
+  tool = 'sequence'
+  closeSheet()
+  markAndShow()
+}
+function placeNext(t, p) {
+  if (!queue || queue.index >= queue.ids.length || !can('move')) return
+  const i = item()
+  if (!i || i.id !== queue.ids[queue.index]) return note('That piece changed. Skip it or cancel.')
+  if (!t.item && !t.cell) return note('Tap a supporting surface.')
+  if (t.item && get(t.item.asset)?.shape === 'bridge') p.y += 0.16
+  const changed = dist(i, p) > 0.001
+  if (changed && !updateItem(p, 'Place ' + nameOf(i), i.id)) return
+  advanceQueue(changed)
+}
+function advanceQueue(changed = false) {
+  if (!queue || queue.index >= queue.ids.length) return
+  queue.history.push(changed ? (live ? undo : draftUndo).at(-1) : null)
+  queue.index++
+  selected = queue.ids[queue.index] || null
+  markAndShow()
+}
+function undoQueue() {
+  if (!queue?.index) return note('Place a piece first.')
+  const entry = queue.history.at(-1)
+  const stack = live ? undo : draftUndo
+  if (entry) {
+    if (stack.at(-1) !== entry) return note('Undo the more recent change first.')
+    reverse(true)
+    if (stack.at(-1) === entry) return
+  }
+  queue.history.pop()
+  queue.index--
+  selected = queue.ids[queue.index]
+  markAndShow()
+}
+function groupAction(a) {
+  if (!multi || !can('move') || !order.length || queue) return
+  const ids = new Set(order)
+  if (a === 'remove' && !confirm('Delete ' + order.length + ' selected pieces?')) return
+  const newIds = []
+  edit('Group · ' + title(a), (w) => {
+    const rows = w.items.filter((i) => ids.has(i.id))
+    if (a === 'remove') {
+      w.items = w.items.filter((i) => !ids.has(i.id))
+      for (const i of w.items) if (ids.has(i.parent)) delete i.parent
+    } else if (a === 'duplicate') {
+      const mapping = new Map(order.map((id) => [id, uid()]))
+      for (const i of rows) {
+        const v = { ...copy(i), x: i.x + 1, id: mapping.get(i.id) }
+        if (mapping.has(i.parent)) v.parent = mapping.get(i.parent)
+        else delete v.parent
+        w.items.push(v)
+      }
+      for (const id of order) newIds.push(mapping.get(id))
+    } else if (['hide', 'show', 'poweron', 'poweroff', 'raise', 'lower'].includes(a)) {
+      for (const i of rows) {
+        if (a === 'hide' || a === 'show') i.hidden = a === 'hide'
+        if ((a === 'poweron' || a === 'poweroff') && ['light', 'effect'].includes(get(i.asset)?.kind))
+          i.on = a === 'poweron'
+        if (a === 'raise' || a === 'lower') i.y += a === 'raise' ? step : -step
+      }
+    }
+  })
+  if (a === 'remove') return stop()
+  if (newIds.length) {
+    order = newIds
+    selected = order.at(-1)
+  }
+  markAndShow()
+  reopen()
+}
+function orderPanel() {
+  return [
+    'Selected pieces',
+    row(btn('sequence', 'move', 'Move in order', 'gold'), btn('stop', 'x', 'Clear')) +
+      grid(
+        [
+          ['duplicate', 'copy', 'Copy'],
+          ['remove', 'trash-2', 'Delete'],
+          ['hide', 'eye-off', 'Hide'],
+          ['show', 'eye', 'Show'],
+          ['raise', 'arrow-up', 'Raise'],
+          ['lower', 'arrow-down', 'Lower'],
+          ['poweron', 'zap', 'Lights on'],
+          ['poweroff', 'moon', 'Lights off'],
+        ].map(([a, ic, t]) => btn('bulk:' + a, ic, t)),
+      ) +
+      sub('Placement order') +
+      hint('Tap a name to remove it. Tap pieces on the map to add them to the end.') +
+      order
+        .map((id, n) => full('drop:' + id, 'x', n + 1 + ' · ' + nameOf(rendered.items.find((i) => i.id === id))))
+        .join(''),
+  ]
+}
+function paintSettings() {
+  const material = tool === 'paint',
+    kind = get(material ? paint : asset)?.kind
+  return [
+    'Paint brush',
+    sub(get(material ? paint : asset)?.name || 'Brush') +
+      select(
+        'radius',
+        'Brush width',
+        [
+          [0, '1 tile'],
+          [1, '3 tiles'],
+          [2, '5 tiles'],
+          [3, '7 tiles'],
+        ],
+        radius,
+      ) +
+      select('brushShape', 'Shape', ['round', 'square'], brushShape) +
+      (kind === 'wall' ? select('edge', 'Grid line', edges, edge === 'all' ? 'n' : edge) : '') +
+      (!material
+        ? select(
+            'spacing',
+            'Min. spacing',
+            [1, 2, 3, 4].map((n) => [n, n + ' grid' + (n > 1 ? 's' : '')]),
+            spacing,
+          ) +
+          (['wall', 'roof'].includes(kind)
+            ? hint('Matching segments use the selected grid line or ceiling height.')
+            : row(
+                btn('vary', 'rotate-cw', 'Vary size & turn', tag(scatterStyle)),
+                btn('replacePaint', 'layers', 'Allow stacking', tag(replacePaint)),
+              ))
+        : hint(
+            get(paint)?.liquid
+              ? 'Fills each touched tile with this liquid using the selected depth, direction and speed.'
+              : 'Coats the touched face. Drag along a wall to change its finish.',
+          )) +
+      hint('Drag across surfaces. Each stroke is one edit. Use two fingers to move the camera or pause the brush.') +
+      row(btn('brushstart', 'paintbrush', 'Paint', 'gold'), btn('brushend', 'x', 'Stop')),
+  ]
+}
+function brushToggle(value) {
+  if (value && !canPaint()) return
+  painting = value
+  paintStroke = null
+  cells = []
+  anchor = anchorSurface = null
+  dragSculpt = false
+  selectMode = 'one'
+  closeSheet()
+  refresh()
+}
+function brushSample(v, t) {
+  if (!v.stroke.sample(t?.cell)) return
+  paintStroke = Array.from(v.stroke.covered.values())
+  view.mark(markOpts())
+  const n = $('strokeCount')
+  if (n) n.textContent = paintStroke.length + ' tiles'
+}
+function finishBrush(v) {
+  const covered = v.stroke.covered
+  paintStroke = null
+  if (!covered.size) return markAndShow()
+  const material = tool === 'paint',
+    id = material ? paint : asset,
+    d = get(id)
+  if (!d || !canPaint() || !painting) return markAndShow()
+  const changed = edit('Paint ' + d.name, (w) => {
+    const seen = new Set(
+      w.items
+        .filter((i) => i.asset === id)
+        .map((i) => Math.round(i.x) + ',' + Math.round(i.z) + ',' + Math.round(i.y * 4)),
+    )
+    for (const c of w.cells) {
+      if (!covered.has(c.id) || !same(covered.get(c.id), c)) continue
+      if (material) {
+        if (d.liquid) {
+          c.liquid = id
+          c.level = c.y + depth
+          c.flow = flow
+          c.speed = current
+        } else {
+          c.faces ??= {}
+          c.faces[v.face] = id
+        }
+      } else if (d.kind === 'wall' || d.kind === 'roof') {
+        const roof = d.kind === 'roof',
+          [dx, dz] = roof ? [0, 0] : directions[edge] || directions.n
+        const p = { x: c.x + dx * 0.5, y: c.y + (roof ? 1.5 : 0), z: c.z + dz * 0.5 }
+        if (!w.items.some((i) => get(i.asset)?.kind === d.kind && dist(p, i) < 0.02))
+          w.items.push({
+            id: uid(),
+            asset: id,
+            ...p,
+            rot: dx ? 90 : 0,
+            scale: 1,
+            role: 'object',
+            ...(host() && (privatePlace || c.private) ? { private: true } : {}),
+          })
+      } else {
+        const p = { x: c.x, z: c.z, y: c.liquid ? c.level : floor(w, c.x, c.z, c.y) }
+        if (!replacePaint && seen.has(c.x + ',' + c.z + ',' + Math.round(p.y * 4))) continue
+        w.items.push({
+          id: uid(),
+          asset: id,
+          ...p,
+          rot: scatterStyle ? Math.random() * 360 : 0,
+          scale: scatterStyle ? 0.8 + Math.random() * 0.4 : 1,
+          role: d.kind === 'monster' ? 'monster' : id === 'trap' ? 'trap' : 'object',
+          ...(host() && (privatePlace || id === 'trap' || c.private) ? { private: true } : {}),
+        })
+      }
+    }
+  })
+  if (!changed) note('No new tiles to paint.')
+  markAndShow()
+}
+function canInteract() {
+  return !display && !locked && !hiddenHud && role() !== 'table' && curtain.hidden && !queue
+}
+function dropPoint(t) {
+  if (!t?.cell) return null
+  const point = movePoint(t)
+  const bridge = shown.items.find(
+    (i) => get(i.asset)?.shape === 'bridge' && Math.abs(i.z - point.z) < 0.55 && Math.abs(i.x - point.x) < 1.7,
+  )
+  if (bridge) point.y = Math.max(point.y, bridge.y + 0.16)
+  return point
+}
+const pointerActions = {
+  wants() {
+    return (
+      canInteract() &&
+      (!sideButton.hidden ||
+        painting ||
+        tool === 'marker' ||
+        (mode === 'Move' && tool === 'select' && !multi && can('move')))
+    )
+  },
+  begin(t, e) {
+    if (!t) return
+    if (!sideButton.hidden && directions[t.face] && t.cell && cells.includes(t.cell.id))
+      return beginSide(e, t.face, t.cell)
+    if (painting && canPaint()) {
+      const v = {
+        kind: 'brush',
+        stroke: strokeTiles(shown.cells, radius, tool === 'paint' ? 1 : spacing, brushShape),
+        face: t.face || 'top',
+      }
+      brushSample(v, t)
+      return v
+    }
+    if (tool === 'marker') {
+      if (t.item && t.item.id === ownHero()?.id) return { kind: 'aim', origin: true }
+      traceTarget(t)
+      return { kind: 'aim' }
+    }
+    if (mode === 'Move' && t.item && !isStructure(t.item) && !multi && can('move')) {
+      return { kind: 'drag', i: t.item, origin: pos(t.item), last: 0 }
+    }
+  },
+  hover: traceTarget,
+  move(v, t, e) {
+    if (!canInteract()) return
+    if (v.kind === 'side') return moveSide(v, e)
+    if (v.kind === 'brush') return brushSample(v, t)
+    if (v.kind === 'aim') return traceTarget(t)
+    const p = dropPoint(t)
+    if (!p) return
+    if (!v.active) {
+      v.active = true
+      selected = v.i.id
+      closeSheet()
+      markAndShow()
+    }
+    dragPreview = { id: v.i.id, ...p }
+    view.transform(v.i.id, p)
+    view.trace(v.origin, p, 'Move')
+    if (!v.i.private && !v.i.hidden && !t?.cell?.private && performance.now() - v.last > 120) {
+      session.preview({ ...p, label: 'Moving' })
+      v.last = performance.now()
+    }
+  },
+  end(v, t, gesture) {
+    if (!canInteract()) return this.cancel(v)
+    if (v.kind === 'side') {
+      endSide(v, !gesture)
+      if (!gesture) tap(t)
+      return
+    }
+    if (v.kind === 'brush') {
+      brushSample(v, t)
+      return finishBrush(v)
+    }
+    if (v.kind === 'aim') {
+      view.trace()
+      return tap(t)
+    }
+    if (!gesture) return pickPiece(v.i)
+    dragPreview = null
+    view.trace()
+    const p = dropPoint(t),
+      i = rendered.items.find((i) => i.id === v.i.id)
+    if (!i || !p || !can('move') || mode !== 'Move' || dist(v.origin, i) > 0.001) {
+      if (i) view.transform(i.id, i)
+      return note('Drop cancelled. Choose an unchanged piece and a visible surface.')
+    }
+    selected = i.id
+    if (!updateItem(p, 'Move ' + nameOf(i), i.id) || (!host() && live)) view.transform(i.id, i)
+    markAndShow()
+  },
+  cancel(v) {
+    if (v.kind === 'side') return endSide(v, true)
+    const i = rendered.items.find((i) => i.id === v.i?.id)
+    if (i) view.transform(i.id, i)
+    view.trace()
+    dragPreview = paintStroke = null
+    if (v.kind === 'brush') markAndShow()
+  },
+}
+function quickBar() {
+  let build = mode === 'Build',
+    play = mode === 'Play',
+    picked = item(),
+    actions = '',
+    msg = '',
+    rail = '',
+    extra = ''
+  const stopBtn = ib('stop', 'x', 'Cancel tool')
+  const short = (s, n = 20) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
+  const planeName = () => faces.find(([k]) => k === face)?.[1] || title(face)
+  if (!live && dm() && !queue)
+    extra =
+      '<div class="float drafts">' +
+      btn('apply', 'check', 'Apply ' + draftUndo.length, 'gold') +
+      ib('discard', 'x', 'Discard draft') +
+      '</div>'
+  if (!play && !queue && !painting) {
+    if (
+      can('move') &&
+      ((mode === 'Move' && tool === 'select') || (build && tool === 'select' && (picked || multi)))
+    ) {
+      rail += btn('multi', 'square-check', build ? 'Pieces' : 'Multi', tag(multi))
+    }
+    if (build && !picked && !multi && !['place', 'paste', 'attach', 'move'].includes(tool)) {
+      rail +=
+        btn('tilemulti', 'grid-2x2', 'Multi', tag(selectMode === 'multi')) +
+        btn('tilebox', 'square-dashed', 'Box', tag(selectMode === 'box'))
+    }
+    if (dm()) rail += ib('undo', 'undo-2', 'Undo last edit', 'small-undo')
+  }
+  if (queue) {
+    const complete = queue.index >= queue.ids.length
+    msg = complete
+      ? 'All destinations chosen'
+      : queue.index + 1 + ' of ' + queue.ids.length + ' · ' + short(nameOf(picked)) + ' · Tap destination'
+    actions =
+      btn('backstep', 'undo-2', 'Undo step') +
+      (complete
+        ? btn('stop', 'check', live ? 'Done' : 'Review draft', 'gold')
+        : btn('skipstep', 'chevron-right', 'Skip')) +
+      (!complete ? btn('stop', 'x', 'Cancel') : '')
+  } else if (multi) {
+    msg = order.length
+      ? order.length + ' selected · Tap a piece to change the order'
+      : 'Tap pieces in placement order'
+    if (order.length) actions = btn('sequence', 'move', 'Move in order', 'gold') + btn('group', 'layers', 'Group')
+    actions += stopBtn
+  } else if (painting) {
+    msg = 'Drag to paint · ' + short(get(tool === 'paint' ? paint : asset)?.name || 'Brush', 22)
+    actions =
+      btn('brushsettings', 'settings-2', 'Brush ' + (radius * 2 + 1)) +
+      '<b id="strokeCount">Ready</b>' +
+      btn('brushend', 'check', 'Done', 'gold') +
+      stopBtn
+  } else if (tool === 'place') {
+    msg = (privatePlace ? 'Private · ' : '') + 'Tap to place ' + short(stamp?.name || get(asset)?.name || 'piece')
+    if (canPaint())
+      actions = btn('brushstart', 'paintbrush', 'Paint', 'gold') + ib('brushsettings', 'settings-2', 'Brush settings')
+    actions += stopBtn
+  } else if (tool === 'marker') {
+    msg = 'Tap a target or drag to aim'
+    actions =
+      btn(
+        'markercycle',
+        markerType === 'Move' ? 'footprints' : markerType === 'Attack' ? 'swords' : 'map-pin',
+        markerType,
+        'gold',
+      ) +
+      btn('pc', 'user-round', 'Hero') +
+      stopBtn
+  } else if (play) msg = dm() ? 'Tap a hero to aim · Choose a view below' : 'Tap your hero to aim and turn'
+  else if (['attach', 'move', 'paste'].includes(tool)) {
+    msg =
+      tool === 'paste'
+        ? 'Tap to stamp the copied area'
+        : tool === 'attach'
+          ? 'Tap the carrier'
+          : 'Tap a destination for ' + short(nameOf(picked))
+    actions = stopBtn
+  } else if (build && tools.includes(tool)) {
+    msg = anchorSurface
+      ? 'Choose the opposite corner'
+      : cells.length
+        ? cells.length +
+          ' selected · ' +
+          planeName() +
+          ' · ' +
+          (selectMode === 'one' ? 'Tap again to join' : selectMode === 'box' ? 'Box' : 'Multi')
+        : 'Tap a surface to select'
+    if (cells.length && !anchorSurface) {
+      if (tool === 'terrain')
+        actions =
+          ib('down', 'arrow-down', 'Lower by ' + step) +
+          btn('cycleStep', '', step + ' grid') +
+          ib('up', 'arrow-up', 'Raise by ' + step) +
+          ib('push', 'arrow-down-to-line', 'Push in') +
+          ib('pull', 'arrow-up-from-line', 'Pull out')
+      else if (tool === 'paint')
+        actions = btn('coat', 'paint-bucket', 'Apply') + btn('brushstart', 'paintbrush', 'Paint', 'gold')
+      else if (tool === 'wall')
+        actions = btn('walladd', 'plus', 'Build', 'gold') + ib('wallremove', 'trash-2', 'Remove wall')
+      else actions = btn('capture', 'copy', 'Copy') + (clip ? btn('paste', 'layers', 'Stamp') : '')
+    } else if (tool === 'paint') actions = btn('brushstart', 'paintbrush', 'Paint', 'gold')
+    actions += ib(tool, 'settings-2', 'Edit selection') + stopBtn
+  } else if (picked) {
+    msg = short(nameOf(picked), 28) + (isStructure(picked) ? ' · Structure' : ' · Drag to move')
+    actions =
+      (!isStructure(picked) || build ? btn('move', 'move', 'Move', 'gold') : '') +
+      btn('inspect', 'settings-2', 'Details') +
+      stopBtn
+  }
+  const msgHtml = msg ? '<div class="context-title">' + esc(msg) + '</div>' : ''
+  return (
+    extra +
+    (rail ? '<div class="float selection-rail">' + rail + '</div>' : '') +
+    (actions || msg
+      ? '<div class="context">' +
+        msgHtml +
+        (actions ? '<div class="float toolrow">' + actions + '</div>' : '') +
+        '</div>'
+      : '')
+  )
+}
+
 function persist() {
   worlds = [local, ...worlds.filter((w) => w.id !== local.id)]
   saveWorld(local).catch((e) => note('Save failed · ' + e.message))
 }
 if (!worlds.length) persist()
 function reset(clearSheet = true) {
+  resetTools()
   dragSculpt = false
   who = null
   equipId = null
@@ -266,6 +1077,7 @@ function sessionChanged() {
     driving = false
     hiddenHud = false
   }
+  if ((order.length || queue) && !can('move')) reset()
   if (mode !== 'Play' && !can(mode.toLowerCase())) {
     mode = can('move') ? 'Move' : can('build') ? 'Build' : 'Play'
     reset()
@@ -341,6 +1153,7 @@ function curtainView() {
           : 'The scene will appear when the host is ready.') +
       '</p>' +
       (wait ? btn('portrait', 'user-round', guestSent ? 'Edit character' : 'Choose character', 'gold') : '') +
+      (wait ? guideLink('player', 'Player walkthrough') : '') +
       btn('leave', 'x', 'Leave session')
   } else if (locked && display === 'unlock') {
     html =
@@ -459,12 +1272,19 @@ function markerVisible(a) {
 function markOpts() {
   return {
     step,
+    ordered: display ? [] : order,
+    pending: pending(),
+    painting: painting && !display,
+    aiming: tool === 'marker' && !ghostMark && !display,
     aimHeight: ghostMark && !display ? lift : null,
     aimFace: mode === 'Build' && !display && tools.includes(tool) ? (tool === 'wall' ? edge : face) : null,
     sculpt: dragSculpt && tool === 'terrain' && !display && mode === 'Build',
     selected: display ? null : selected,
-    cells: mode === 'Build' && !display ? selectedCells() : [],
-    markers: [...session.markers.filter(markerVisible), ...(!display && ghostMark ? [ghostMark] : [])],
+    cells: display ? [] : paintStroke || (mode === 'Build' ? selectedCells() : []),
+    markers: [
+      ...(opts.showMarkers ? session.markers.filter(markerVisible) : []),
+      ...(!display && ghostMark ? [ghostMark] : []),
+    ],
     ghost: dm() && !display && mode !== 'Play' ? session.ghost : null,
     names: opts.names,
     highlights: dm() && !display && mode !== 'Play' ? opts.highlights : [],
@@ -487,6 +1307,22 @@ function refresh() {
       items: shown.items.filter((i) => i.y <= viewFloor + 0.1),
     }
   if (!shown.items.some((i) => i.id === selected)) selected = null
+  if (multi) order = order.filter((id) => shown.items.some((i) => i.id === id))
+  if (cells.length) {
+    const ids = new Set(shown.cells.map((c) => c.id))
+    cells = cells.filter((id) => ids.has(id))
+  }
+  if (anchorSurface && !shown.cells.some((c) => c.id === anchorSurface.id)) anchorSurface = null
+  if (role() === 'player' && tool === 'marker' && selected !== session.assigned) {
+    selected = null
+    tool = 'select'
+    ghostMark = null
+    closeSheet()
+  }
+  if (ghostMark && !shown.items.some((i) => i.id === ghostMark.pc)) {
+    ghostMark = null
+    closeSheet()
+  }
   if (display && session.blackout) shown = { ...shown, cells: [], items: [] }
   view.show(shown, get, {
     ...opts,
@@ -496,35 +1332,63 @@ function refresh() {
     cursor: !display && opts.cursor && mode === 'Build',
     epoch: epoch + (session.assetEpoch || 0),
     build: !display && mode === 'Build',
-    passThrough: mode === 'Build' && tool !== 'place' && tool !== 'select',
+    passThrough: mode === 'Build' && tools.includes(tool),
   })
-  updateHud()
   curtainView()
+  updateHud()
+}
+let lastHud = ''
+function setHud(content) {
+  if (content === lastHud) return
+  // An incoming marker can change a badge between touchstart and click.
+  // Retain identical toolbars, including pointer targets and keyboard focus.
+  const next = document.createElement('template')
+  next.innerHTML = content
+  const children = Array.from(next.content.children)
+  for (let j = 0; j < children.length; j++) {
+    const previous = hud.children[j],
+      child = children[j]
+    if (!previous) hud.append(child)
+    else if (!previous.isEqualNode(child)) previous.replaceWith(child)
+  }
+  while (hud.children.length > children.length) hud.lastElementChild.remove()
+  lastHud = content
 }
 function updateHud() {
+  showControls()
   if (display || role() === 'table' || hiddenHud) {
-    hud.innerHTML =
+    setHud(
       '<div class="float exit">' +
-      ib(
-        display ? 'exitview' : role() === 'table' ? 'leave' : 'ui',
-        display && locked ? 'lock' : role() === 'table' ? 'x' : 'minimize',
-        display ? 'Return to DM' : role() === 'table' ? 'Disconnect' : 'Show tools',
-      ) +
-      '</div>' +
-      (display || role() === 'table'
-        ? '<div class="float tabletitle">' +
-          I('monitor', 17) +
-          esc(
-            display
-              ? session.blackout
-                ? 'Intermission'
-                : party === 'party'
-                  ? 'Party view'
-                  : nameOf(shown.items.find((p) => p.id === party))
-              : 'TableVeil',
-          ) +
-          '</div>'
-        : '')
+        ib(
+          display ? 'exitview' : role() === 'table' ? 'leave' : 'ui',
+          display && locked ? 'lock' : role() === 'table' ? 'x' : 'minimize',
+          display ? 'Return to DM' : role() === 'table' ? 'Disconnect' : 'Show tools',
+        ) +
+        '</div>' +
+        (role() === 'table'
+          ? '<div class="float viewer-tools">' +
+            ib('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Toggle markers', tag(!opts.showMarkers)) +
+            ib('pan', 'hand', 'Swap camera controls', tag(!pan)) +
+            ib('cut', 'layers', 'Cutaway', tag(opts.cut)) +
+            '<a href="./learn/?role=table" target="_blank" rel="noopener" class="icon" aria-label="Table walkthrough">' +
+            I('circle-play') +
+            '</a></div>'
+          : '') +
+        (display || role() === 'table'
+          ? '<div class="float tabletitle">' +
+            I('monitor', 17) +
+            esc(
+              display
+                ? session.blackout
+                  ? 'Intermission'
+                  : party === 'party'
+                    ? 'Party view'
+                    : nameOf(shown.items.find((p) => p.id === party))
+                : 'TableVeil',
+            ) +
+            '</div>'
+          : ''),
+    )
     return
   }
   let build = mode === 'Build',
@@ -558,26 +1422,6 @@ function updateHud() {
           ['marks', 'flag', 'Requests'],
           ['cast', 'monitor', 'Table'],
         ]
-  let msg =
-    tool === 'place'
-      ? (privatePlace ? 'Private · Tap to place ' : 'Tap a surface to place ') +
-        (stamp?.name || get(asset)?.name || 'piece')
-      : tool === 'attach'
-        ? 'Tap the piece that should carry ' + nameOf(item())
-        : tool === 'move'
-          ? 'Tap a destination for ' + nameOf(item())
-          : tool === 'paste'
-            ? 'Tap a surface to stamp your selection'
-            : tool === 'marker'
-              ? 'Tap a visible target · ' + markerType
-              : tool === 'select' && play
-                ? 'Choose a marker, then tap a target'
-                : tool === 'select'
-                  ? 'Tap a piece to inspect · Drag to orbit'
-                  : cells.length
-                    ? cells.length + ' selected · ' + face + ' face'
-                    : 'Tap two opposite corners or a single tile'
-  if (picked && tool === 'select' && !play) msg = nameOf(picked) + ' selected'
   const brand =
     '<div class="brand float"><button class="worldname" data-a="' +
     (host() ? 'worlds' : 'session') +
@@ -586,94 +1430,144 @@ function updateHud() {
     '</b></span>' +
     I('chevron-down', 16) +
     '</button></div>'
-  hud.innerHTML =
+  setHud(
     brand +
-    (dm()
-      ? '<div class="mode float">' +
-        [
-          ['Build', 'hammer'],
-          ['Move', 'move'],
-          ['Play', 'play'],
-        ]
-          .filter(([m]) => m === 'Play' || can(m.toLowerCase()))
-          .map(([m, i]) => btn('mode:' + m, i, m, tag(m === mode)))
-          .join('') +
-        '</div>'
-      : '') +
-    '<div class="actions float">' +
-    (dm()
-      ? ib('undo', 'undo-2', 'Undo', 'wide') + ib('redo', 'redo-2', 'Redo', 'wide') + '<span class="wide sep"></span>'
-      : '') +
-    (host()
-      ? '<button class="gold invite" data-a="invite" aria-label="Invite">' +
-        I('user-round-plus') +
-        '<span>Invite</span></button>'
-      : '') +
-    ib('session', 'users-round', 'Session') +
-    (cnt ? '<b class="badge">' + cnt + '</b>' : '') +
-    ib('menu', 'menu', 'Menu') +
-    '</div>' +
-    '<div class="leftbar float">' +
-    ib('home', 'focus', 'Frame map') +
-    ib('top', 'layers', 'Top-down view') +
-    ib('pan', 'hand', 'Drag to pan', tag(pan)) +
-    sep +
-    ib('grid', 'grid-3x3', 'Toggle grid', tag(opts.grid > 0)) +
-    ib('light', 'sun', 'Lighting & weather') +
-    ib('settings', 'settings-2', 'View settings') +
-    '</div>' +
-    '<div class="rightbar float">' +
-    ib('top', 'compass', 'North • top view', 'north') +
-    sep +
-    ib('in', 'plus', 'Zoom in') +
-    ib('out', 'minus', 'Zoom out') +
-    sep +
-    ib('home', 'focus', 'Frame map') +
-    '</div>' +
-    '<div class="dock">' +
-    actions
-      .map(([a, i, n], j) => btn(a, i, n, tool === a || sheet === a ? 'sel' : j === 0 ? 'primary' : ''))
-      .join('') +
-    '</div>' +
-    '<div class="status float"><button data-a="session"><i class="dot"></i>' +
-    esc(
-      host()
-        ? link.mode === 'host'
-          ? 'Hosting · ' + link.members.size
-          : 'Local world'
-        : role() === 'dm'
-          ? 'Co-DM'
-          : 'Player',
-    ) +
-    '</button></div>' +
-    (dm()
-      ? '<div class="live float">' +
-        btn(
-          'draft',
-          live ? 'circle-dot' : 'pencil',
-          live ? 'Live' : 'Draft · ' + draftUndo.length,
-          live ? 'green' : 'gold',
-        ) +
-        '</div>'
-      : '') +
-    (tool !== 'select' || picked || mode !== 'Move' ? '<div class="tip">' + esc(msg) + '</div>' : '')
-  if (!live || tool !== 'select' || picked) {
-    const extra =
-      (!live ? btn('apply', 'check', 'Apply', 'gold') + ib('discard', 'x', 'Discard draft') : '') +
-      (picked && tool === 'select' && !play ? btn('inspect', 'settings-2', nameOf(picked).slice(0, 16)) : '') +
-      (tool !== 'select' && build && cells.length
-        ? btn(['place', 'paste'].includes(tool) ? 'morebuild' : tool, 'settings-2', 'Edit')
+      (dm()
+        ? '<div class="mode float">' +
+          [
+            ['Build', 'hammer'],
+            ['Move', 'move'],
+            ['Play', 'play'],
+          ]
+            .filter(([m]) => m === 'Play' || can(m.toLowerCase()))
+            .map(([m, i]) => btn('mode:' + m, i, m, tag(m === mode)))
+            .join('') +
+          '</div>'
         : '') +
-      (tool !== 'select' || picked ? ib('stop', 'x', 'Clear selection') : '')
-    hud.insertAdjacentHTML('beforeend', '<div class="float quick">' + extra + '</div>')
-  }
+      '<div class="actions float">' +
+      (dm()
+        ? ib('undo', 'undo-2', 'Undo', 'wide') +
+          ib('redo', 'redo-2', 'Redo', 'wide') +
+          '<span class="wide sep"></span>'
+        : '') +
+      (host()
+        ? '<button class="gold invite" data-a="invite" aria-label="Invite">' +
+          I('user-round-plus') +
+          '<span>Invite</span></button>'
+        : '') +
+      ib('session', 'users-round', 'Session') +
+      (cnt ? '<b class="badge">' + cnt + '</b>' : '') +
+      ib('menu', 'menu', 'Menu') +
+      '</div>' +
+      '<div class="leftbar float">' +
+      ib('home', 'focus', 'Frame map') +
+      ib('top', 'layers', 'Top-down view') +
+      ib('pan', 'hand', 'Swap camera controls', tag(!pan)) +
+      sep +
+      ib('grid', 'grid-3x3', 'Toggle grid', tag(opts.grid > 0)) +
+      ib('light', 'sun', 'Lighting & weather') +
+      ib('settings', 'settings-2', 'View settings') +
+      '</div>' +
+      '<div class="rightbar float">' +
+      ib('top', 'compass', 'North • top view', 'north') +
+      sep +
+      ib('in', 'plus', 'Zoom in') +
+      ib('out', 'minus', 'Zoom out') +
+      sep +
+      ib('home', 'focus', 'Frame map') +
+      sep +
+      ib('cut', 'layers', opts.cut ? 'Disable cutaway' : 'Enable cutaway', tag(opts.cut)) +
+      ib(
+        'markersVisible',
+        opts.showMarkers ? 'flag' : 'eye-off',
+        opts.showMarkers ? 'Hide markers' : 'Show markers',
+        tag(!opts.showMarkers),
+      ) +
+      '</div>' +
+      '<div class="dock">' +
+      actions
+        .map(([a, i, n], j) =>
+          btn(
+            a,
+            i,
+            n,
+            tool === a ||
+              sheet === a ||
+              (tool === 'marker' && { Attention: 'ping', Attack: 'attack', Move: 'moveask' }[markerType] === a)
+              ? 'sel'
+              : j === 0
+                ? 'primary'
+                : '',
+          ),
+        )
+        .join('') +
+      '</div>' +
+      '<div class="status float"><button data-a="session"><i class="dot"></i>' +
+      esc(
+        host()
+          ? link.mode === 'host'
+            ? 'Hosting · ' + link.members.size
+            : 'Local world'
+          : role() === 'dm'
+            ? 'Co-DM'
+            : 'Player',
+      ) +
+      '</button></div>' +
+      (dm()
+        ? '<div class="live float">' +
+          btn(
+            'draft',
+            live ? 'circle-dot' : 'pencil',
+            live ? 'Live' : 'Draft · ' + draftUndo.length,
+            live ? 'green' : 'gold',
+          ) +
+          '</div>'
+        : '') +
+      quickBar(),
+  )
 }
+let lastPanel = ''
 function closeSheet() {
+  lastPanel = ''
   sheet = ''
   panel.hidden = true
   panel.innerHTML = ''
   panel.className = ''
   $('app').classList.remove('sheet-open')
+  showControls()
+}
+function lessonButton(name) {
+  const id = {
+    worlds: 'worlds',
+    new: 'worlds',
+    session: host() ? 'host' : 'join',
+    light: can('build') ? 'sun' : 'detail',
+    settings: 'camera',
+    cast: 'display',
+    inspect: 'details',
+    roster: 'roster',
+    place: 'catalogue',
+    pc: dm() ? 'focus' : 'aim',
+    aim: 'targets',
+    marks: can('move') ? 'requests' : 'clear',
+    group: 'queue',
+    brushsettings: 'brush',
+    terrain: 'sculpt',
+    wall: 'walls',
+    paint: 'paint',
+    morebuild: 'stamp',
+    cue: 'cues',
+  }[name]
+  if (!id) return ''
+  return (
+    '<a class="lesson-launch" href="./learn/?role=' +
+    role() +
+    '#' +
+    id +
+    '" target="_blank" rel="noopener" aria-label="Watch this tool" title="Watch this tool">' +
+    I('circle-play', 19) +
+    '</a>'
+  )
 }
 function openSheet(s, keep = false) {
   let prev = panel.querySelector('#sheet')?.scrollTop || 0
@@ -686,15 +1580,19 @@ function openSheet(s, keep = false) {
   panel.hidden = false
   $('app').classList.add('sheet-open')
   if (!keep) panel.classList.remove('big')
-  panel.innerHTML =
+  const content =
     '<div class="panelhead"><h2>' +
     esc(titleText) +
     '</h2>' +
+    lessonButton(s) +
     ib('expand', 'chevrons-up-down', 'Expand or collapse', 'sm') +
     ib('close', 'x', 'Close') +
     '</div><section id="sheet">' +
     body +
     '</section>'
+  if (keep && ['session', 'marks', 'cast', 'inspect', 'roster'].includes(s) && lastPanel === content)
+    return updateHud()
+  lastPanel = panel.innerHTML = content
   if (keep) $('sheet').scrollTop = prev
   let y
   panel.firstChild.onpointerdown = (e) => {
@@ -712,6 +1610,7 @@ function reopen() {
   else updateHud()
 }
 function stop() {
+  resetTools()
   dragSculpt = false
   tool = 'select'
   selected = null
@@ -730,7 +1629,11 @@ function switchMode(m) {
   refresh()
 }
 function startPlace(id, app = null) {
+  resetTools()
+  cells = []
+  anchor = null
   asset = id
+  if (get(id)?.kind === 'wall' && edge === 'all') edge = 'n'
   stamp = app
   selected = null
   tool = 'place'
@@ -740,9 +1643,8 @@ function startPlace(id, app = null) {
   refresh()
 }
 function movePoint(t) {
-  let c = t.cell || ground(shown, t.point.x, t.point.z),
-    i = t.item
-  if (i) return pos(i)
+  if (t.item) return pos(t.item)
+  const c = t.cell || (t.point && ground(shown, t.point.x, t.point.z))
   if (!c) return { x: t.x, y: t.y, z: t.z }
   return { x: c.x, y: c.liquid ? c.level : floor(shown, c.x, c.z, c.y), z: c.z }
 }
@@ -769,22 +1671,27 @@ function tap(t) {
   if (!t || display || role() === 'table' || hiddenHud) return
   let p = movePoint(t)
   if (mode === 'Play' || tool === 'marker') {
+    const hero =
+      t.item ??
+      (t.cell &&
+        t.point &&
+        shown.items.find(
+          (i) =>
+            i.role === 'pc' &&
+            Math.hypot(i.x - t.point.x, i.z - t.point.z) < 0.38 &&
+            Math.abs(i.y - t.point.y) < 0.45,
+        ))
+    if (hero?.role === 'pc' && (dm() || hero.id === session.assigned) && !ghostMark) {
+      if (tool !== 'marker' || hero.id === selected) return toggleAim(hero)
+    }
     if (tool !== 'marker') {
-      if (dm() && t.item?.role === 'pc') {
-        party = t.item.id
-        refresh()
-        note('Viewing as ' + nameOf(t.item))
-      } else {
-        markerType = 'Attention'
-        tool = 'marker'
-        tap(t)
-      }
+      note(dm() ? 'Choose a hero or marker first.' : 'Tap your hero or choose an action to aim.')
       return
     }
-    let a =
-      pcs().find((i) => i.id === (session.assigned || party)) || pcs().find((i) => i.id === selected) || pcs()[0]
+    const a = ownHero()
     if (!a) return note('Place a player character first.')
-    if (!t.cell && !t.item) return note('Choose a visible surface or piece.')
+    if (!t.cell && !t.item) return note('Choose a visible target.')
+    view.trace()
     ghostMark = {
       id: uid(),
       type: markerType,
@@ -792,11 +1699,16 @@ function tap(t) {
       start: pos(a),
       target: { ...p },
       anchor: { ...p },
-      sender: a.name || nameOf(a),
+      sender: nameOf(a),
     }
     lift = 0
     view.mark(markOpts())
     openSheet('aim')
+    return
+  }
+  if (tool === 'sequence') return placeNext(t, p)
+  if (multi) {
+    if (t.item) pickPiece(t.item)
     return
   }
   if (tool === 'attach' && item()) {
@@ -829,6 +1741,10 @@ function tap(t) {
     let d = get(asset)
     if (t.item && t.item.asset === 'bridge') p.y += 0.16
     if (d?.kind === 'roof') p.y += 1.5
+    if (d?.kind === 'wall' && t.cell && !stamp) {
+      const [dx, dz] = directions[edge] || directions.n
+      p = { x: t.cell.x + dx / 2, y: t.cell.y, z: t.cell.z + dz / 2, rot: dx ? 90 : 0 }
+    }
     let id = spawn(asset, p, stamp || {})
     if (!id) return
     if (who && id && live) {
@@ -846,45 +1762,28 @@ function tap(t) {
     pasteAt(p)
     return
   }
-  if (mode === 'Build' && tool !== 'select') {
-    let c = t.cell || { x: p.x, z: p.z, y: p.y, id: null },
-      at = { x: c.x, z: c.z, y: c.y }
-    face = t.face || 'top'
-    if (directions[face]) edge = face
-    let other = anchor || at
-    let list = rendered.cells.filter(
-      (n) =>
-        n.x >= Math.min(c.x, other.x) &&
-        n.x <= Math.max(c.x, other.x) &&
-        n.z >= Math.min(c.z, other.z) &&
-        n.z <= Math.max(c.z, other.z) &&
-        (n.id === ground(rendered, n.x, n.z, viewFloor ?? Infinity)?.id || n.id === c.id),
-    )
-    if ((!anchor && c.id) || (c.id && anchor?.x === c.x && anchor?.z === c.z)) list = [c]
-    anchor = anchor ? null : at
-    cells = list.map((n) => n.id)
-    if (!c.id && !list.length) {
-      anchor = at
-      tool = 'terrain'
-    }
-    session.preview({ ...p, label: tool })
-    view.mark(markOpts())
-    updateHud()
-    if (!anchor || !c.id || sheet) openSheet(tool, true)
-    else note('Tap the opposite corner, or Edit for this tile.')
-    return
-  }
-  if (t.item) {
-    selected = t.item.id
-    openSheet('inspect')
-    view.mark(markOpts())
-  } else {
-    if (mode === 'Build') {
-      tool = 'terrain'
-      refresh()
-      tap(t)
-    } else stop()
-  }
+  if (mode === 'Build' && tool !== 'select') return selectTile(t)
+  if (t.item) return pickPiece(t.item)
+  if (mode === 'Build') {
+    selected = null
+    tool = 'terrain'
+    refresh()
+    selectTile(t)
+  } else stop()
+}
+function guideLink(r = role(), label = 'Live walkthrough', lesson = '') {
+  return (
+    '<a class="full guide-link" href="./learn/?role=' +
+    r +
+    (lesson ? '#' + lesson : '') +
+    '" target="_blank" rel="noopener">' +
+    I('circle-play', 20) +
+    '<span>' +
+    esc(label) +
+    '</span>' +
+    I('arrow-up-right', 16) +
+    '</a>'
+  )
 }
 function updateItem(values, label = 'Edit piece', id = selected) {
   return edit(label, (w) => {
@@ -927,10 +1826,15 @@ function contents(s) {
     canEdit = can('move') || can('build')
   const worldPick = host() ? full('worlds', 'map', 'Worlds', worlds.length + ' saved on this device') : ''
   switch (s) {
+    case 'group':
+      return orderPanel()
+    case 'brushsettings':
+      return paintSettings()
     case 'menu':
       return [
         'TableVeil',
-        worldPick +
+        guideLink() +
+          worldPick +
           full(
             'session',
             'users-round',
@@ -952,7 +1856,7 @@ function contents(s) {
             btn('settings', 'settings-2', 'Display'),
             btn('light', 'sun', 'Lighting'),
             btn('home', 'focus', 'Frame map'),
-            btn('pan', 'hand', pan ? 'Orbit mode' : 'Pan mode'),
+            btn('pan', 'hand', 'Swap controls', tag(!pan)),
             btn('ui', 'maximize', 'Hide tools'),
             btn('photo', 'camera', 'Save image'),
           ]) +
@@ -980,21 +1884,22 @@ function contents(s) {
     case 'help':
       return [
         'Quick guide',
-        sub('Explore') +
+        guideLink() +
+          sub('Explore') +
           hint(
-            'Drag to orbit. Pinch or scroll to zoom, use two fingers or right-drag to pan. For one hand, switch to Pan in the menu. Tap the compass for overhead and the framing icon to return.',
+            'Drag to pan. Use two fingers or right-drag to orbit. Pinch or scroll to zoom. Choose Swap controls in Display to reverse pan and orbit. Tap the compass for overhead and the framing icon to return.',
           ) +
           sub('Build') +
           hint(
-            'Choose Sculpt, Surfaces or Walls. Tap two opposite tiles. For one tile tap it twice or press Edit. Set the step to ¼ for fine adjustments. Select a side face to push or pull a block. Copy a selection in More, then stamp it elsewhere.',
+            'Choose Sculpt, Surfaces or Walls. Tap one tile, tap again for a connected plane, or use Multi. Use Box for opposite corners. Set the step to ¼ for fine adjustments. Drag Lift up and down. Tap the side handle to change direction. Drag it left to push or right to pull. Copy a selection in More, then stamp it elsewhere.',
           ) +
           sub('Move') +
           hint(
-            'Tap a piece to change its state or pose. Choose Move here, then tap a surface. Heroes opens the miniature workshop. Use Pieces to recover a hidden prop.',
+            'Drag a piece, or tap it to turn it or open Details. With Multi on, tap pieces in placement order, then Move in order. Undo step reverses the last placement. Cancel ends the remaining moves. Heroes opens the miniature workshop. Use Pieces to recover a hidden prop.',
           ) +
           sub('Play') +
           hint(
-            'Choose a character perspective, then pick an action and tap a visible location. Raise the marker into the air before sending it. The DM reviews requests and moves pieces.',
+            'Tap your hero once to aim and turn, again to cancel. Tap a visible location to choose the action. Raise the marker into the air before sending it. Use the flag to hide markers on this device. Requests offers Clear mine for players and Clear all for DMs with move access.',
           ) +
           sub('Share') +
           hint(
@@ -1051,10 +1956,16 @@ function contents(s) {
           grid([
             btn('cut', 'layers', 'Cutaway', tag(opts.cut)),
             btn('names', 'user-round', 'Names', tag(opts.names)),
-            btn('pan', 'hand', 'Pan', tag(pan)),
+            btn('pan', 'hand', 'Swap controls', tag(!pan)),
+            btn('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Markers', tag(opts.showMarkers)),
             btn('top', 'compass', 'Overhead'),
             btn('reducedMotion', 'wind', 'Still effects', tag(opts.reducedMotion)),
           ]) +
+          hint(
+            pan
+              ? 'Drag or left button pans. Two fingers or the right button orbit.'
+              : 'Drag or left button orbits. Two fingers or the right button pan.',
+          ) +
           (dm()
             ? sub('Highlight') +
               grid(
@@ -1081,7 +1992,25 @@ function contents(s) {
           ? select(
               'weather',
               'Weather',
-              ['clear', 'rain', 'storm', 'wind', 'snow', 'fog', 'lightning'],
+              [
+                'clear',
+                'rain',
+                'storm',
+                'wind',
+                'snow',
+                'fog',
+                'lightning',
+                ...[
+                  'fireflies',
+                  'leaf-fall',
+                  'petals',
+                  'ashfall',
+                  'blizzard',
+                  'sandstorm',
+                  'spores',
+                  'swarming-bats',
+                ].filter((id) => get(id)),
+              ],
               scene.weather,
             ) +
             row(btn('day', 'sun', 'Day'), btn('dusk', 'sunset', 'Dusk'), btn('night', 'moon', 'Night')) +
@@ -1178,24 +2107,37 @@ function contents(s) {
     case 'marks':
       return [
         'Requests',
-        session.markers.length
-          ? session.markers
-              .map(
-                (m) =>
-                  '<div class="pad"><h3>' +
-                  esc(m.sender) +
-                  ' · ' +
-                  esc(m.type) +
-                  '</h3>' +
-                  measure(m) +
-                  row(btn('lookmark:' + m.id, 'focus', 'Find'), btn('dismiss:' + m.id, 'x', 'Clear')) +
-                  (can('move') && m.pc && m.type === 'Move'
-                    ? btn('approve:' + m.id, 'check', 'Move character', 'gold')
-                    : '') +
-                  '</div>',
-              )
-              .join('')
-          : hint('No open requests. In Play mode, tap Attention, Attack or Move to send a marker.'),
+        row(
+          btn(
+            'markersVisible',
+            opts.showMarkers ? 'eye' : 'eye-off',
+            opts.showMarkers ? 'Hide markers' : 'Show markers',
+          ),
+          btn('clearMarkers', 'trash-2', can('move') ? 'Clear all' : 'Clear mine', 'danger'),
+        ) +
+          hint(
+            can('move')
+              ? 'Clearing removes everyone’s requests. Hiding affects this screen only.'
+              : 'Clearing removes only your requests. Hiding affects this screen only.',
+          ) +
+          (session.markers.length
+            ? session.markers
+                .map(
+                  (m) =>
+                    '<div class="pad"><h3>' +
+                    esc(m.sender) +
+                    ' · ' +
+                    esc(m.type) +
+                    '</h3>' +
+                    measure(m) +
+                    row(btn('lookmark:' + m.id, 'focus', 'Find'), btn('dismiss:' + m.id, 'x', 'Clear')) +
+                    (can('move') && m.pc && m.type === 'Move'
+                      ? btn('approve:' + m.id, 'check', 'Move character', 'gold')
+                      : '') +
+                    '</div>',
+                )
+                .join('')
+            : hint('No open requests. In Play mode, tap Attention, Attack or Move to send a marker.')),
       ]
     case 'cast':
       return [
@@ -1361,7 +2303,8 @@ function inspector(i, d) {
   let hero = d?.kind === 'hero',
     actor = hero || d?.kind === 'monster',
     shape = d?.shape,
-    canOpen = ['door', 'iron-gate', 'chest', 'cupboard', 'wardrobe', 'bridge', 'gate'].includes(shape)
+    canOpen =
+      d?.open != null || ['door', 'iron-gate', 'chest', 'cupboard', 'wardrobe', 'bridge', 'gate'].includes(shape)
   return (
     sub((d?.name || 'Piece') + ' · ' + title(i.role)) +
     row(
@@ -1441,14 +2384,20 @@ function measure(m) {
     b = m.anchor,
     t = m.target,
     path = surfacePath(shown, a, b),
-    format = (n) => num(n) + ' grids · ' + num(n * base.unit) + ' ft'
+    format = (n) => num(n) + (Number(num(n)) === 1 ? ' grid · ' : ' grids · ') + num(n * base.unit) + ' ft'
   return (
     '<p>Direct &nbsp; <b>' +
     format(dist(a, t)) +
     '</b></p><p>Surface &nbsp; <b>' +
     (path ? format(path.slice(1).reduce((n, c, i) => n + dist(c, path[i]), 0)) : 'No route') +
     '</b></p>' +
-    hint('Height ' + num(t.y - b.y) + ' grids · one grid is ' + base.unit + ' ft')
+    hint(
+      'Height ' +
+        num(t.y - b.y) +
+        (Math.abs(Number(num(t.y - b.y))) === 1 ? ' grid · one grid is ' : ' grids · one grid is ') +
+        base.unit +
+        ' ft',
+    )
   )
 }
 function sessionPanel() {
@@ -1565,16 +2514,25 @@ const designs = (...types) =>
 function builder(s) {
   const sel = selectedCells(),
     count = sel.length
-  const intro = count
-    ? row(
-        sub(
-          count + ' ' + (count === 1 ? 'tile' : 'tiles') + ' · ' + (faces.find((v) => v[0] === face)?.[1] || 'Top'),
-        ),
-        btn('reselect', 'focus', 'Select again'),
-      )
-    : hint(
-        'Tap one tile, then the opposite corner. Tap the same tile twice for a single square. You can close this panel to see more of the map.',
-      )
+  const intro =
+    grid(
+      [
+        btn('singleTile', '', 'Single', tag(selectMode === 'one')),
+        btn('tilemulti', '', 'Multi', tag(selectMode === 'multi')),
+        btn('tilebox', '', 'Box', tag(selectMode === 'box')),
+      ],
+      3,
+    ) +
+    (count
+      ? row(
+          sub(
+            count + ' ' + (count === 1 ? 'tile' : 'tiles') + ' · ' + (faces.find((v) => v[0] === face)?.[1] || 'Top'),
+          ),
+          btn('reselect', 'focus', 'Select again'),
+        )
+      : hint(
+          'Tap once for one face, twice for its connected plane. Multi toggles tiles. Box selects opposite corners.',
+        ))
   if (s === 'terrain')
     return (
       intro +
@@ -1590,7 +2548,9 @@ function builder(s) {
         btn('down', 'minus', 'Lower'),
         ib('drag', 'hand', 'Drag to sculpt', tag(dragSculpt)),
       ) +
-      hint('Use the hand to drag a selection vertically. Switch tools to orbit again.') +
+      hint(
+        'Use Lift to drag vertically. Tap the side handle to change direction. Drag left to push or right to pull. You can also drag a selected side directly.',
+      ) +
       sub('Gradient') +
       select(
         'corner',
@@ -1618,6 +2578,7 @@ function builder(s) {
     return (
       intro +
       select('paint', 'Material', designs('terrain'), paint) +
+      row(btn('brushstart', 'paintbrush', 'Paint', 'gold'), btn('brushsettings', 'settings-2', 'Brush settings')) +
       full('browse', 'palette', 'Browse textures', get(paint)?.name) +
       (get(paint)?.liquid
         ? range('depth', 'Liquid depth', depth, 0.05, 3, 0.05) +
@@ -1697,6 +2658,7 @@ function sculptBy(delta) {
 function build(a) {
   if (!can('build') || mode !== 'Build') return
   if (a === 'reselect') {
+    anchorSurface = null
     cells = []
     anchor = null
     dragSculpt = false
@@ -1704,6 +2666,7 @@ function build(a) {
     return refresh()
   }
   if (a === 'paste' && clip) {
+    anchorSurface = null
     tool = 'paste'
     closeSheet()
     return refresh()
@@ -1717,6 +2680,7 @@ function build(a) {
   }
   if (!cells.length) return note('Select tiles on the map first.')
   anchor = null
+  anchorSurface = null
   if (a === 'up' || a === 'down') return sculptBy(a === 'up' ? step : -step)
   if (a === 'drag') {
     dragSculpt = !dragSculpt
@@ -1915,6 +2879,7 @@ function useDesign(id) {
   if (d.kind === 'terrain') {
     if (!can('build')) return note('A builder can apply materials.')
     if (mode !== 'Build') switchMode('Build')
+    resetTools()
     paint = id
     tool = 'paint'
     refresh()
@@ -2009,6 +2974,18 @@ async function act(code) {
     i = item(),
     d = i && get(i.asset, i.pin),
     m = session.markers.find((m) => m.id === id)
+  if (role() === 'table' && ['cut', 'markersVisible', 'pan'].includes(a) && session.remote && !session.blackout) {
+    if (a === 'pan') {
+      pan = !pan
+      opts.panFirst = pan
+      view.pan(pan)
+    } else {
+      const key = a === 'cut' ? 'cut' : 'showMarkers'
+      opts[key] = !opts[key]
+    }
+    prefs()
+    return refresh()
+  }
   if (locked && !['exitview', 'unlock', 'stay'].includes(a)) return
   if (display && !['exitview', 'unlock', 'stay'].includes(a)) return
   if (
@@ -2020,6 +2997,9 @@ async function act(code) {
   if (
     !dm() &&
     ![
+      'markersVisible',
+      'clearMarkers',
+      'markercycle',
       'reducedMotion',
       'portrait',
       'send',
@@ -2076,9 +3056,15 @@ async function act(code) {
     ].includes(a)
   )
     return openSheet(a)
+  if (['group', 'brushsettings'].includes(a)) return openSheet(a)
   if (tools.includes(a)) {
     if (!can('build') || mode !== 'Build') return
     dragSculpt = false
+    multi = false
+    order = []
+    painting = false
+    paintStroke = null
+    queue = null
     selected = null
     tool = a
     if (tool === 'terrain' && edge === 'all') edge = 'n'
@@ -2114,6 +3100,72 @@ async function act(code) {
   )
     return build(a)
   switch (a) {
+    case 'multi':
+      if (!can('move') || mode === 'Play') return
+      multi = !multi
+      order = multi && item() && (mode === 'Build' || !isStructure(item())) ? [selected] : []
+      if (multi && !order.length) selected = null
+      cells = []
+      anchor = anchorSurface = null
+      selectMode = 'one'
+      tool = 'select'
+      closeSheet()
+      return refresh()
+    case 'tilemulti':
+    case 'tilebox':
+    case 'singleTile': {
+      if (!can('build') || mode !== 'Build') return
+      const k = { tilemulti: 'multi', tilebox: 'box', singleTile: 'one' }[a]
+      selectMode = selectMode === k ? 'one' : k
+      if (selectMode === 'box' || selectMode === 'one') cells = []
+      if (tool === 'select') tool = 'terrain'
+      selected = null
+      anchor = anchorSurface = null
+      multi = false
+      order = []
+      dragSculpt = false
+      closeSheet()
+      return refresh()
+    }
+    case 'cycleStep':
+      step = { 0.25: 0.5, 0.5: 0.75, 0.75: 1, 1: 2, 2: 0.25 }[step] || 0.25
+      return markAndShow()
+    case 'drop':
+      order = order.filter((p) => p !== id)
+      selected = order.at(-1) || null
+      markAndShow()
+      return order.length ? reopen() : stop()
+    case 'bulk':
+      return groupAction(id)
+    case 'sequence':
+      return beginQueue()
+    case 'backstep':
+      return undoQueue()
+    case 'skipstep':
+      return advanceQueue()
+    case 'brushstart':
+      return brushToggle(true)
+    case 'brushend':
+      return brushToggle(false)
+    case 'vary':
+      scatterStyle = !scatterStyle
+      return reopen()
+    case 'replacePaint':
+      replacePaint = !replacePaint
+      return reopen()
+    case 'markercycle':
+      markerType = { Move: 'Attention', Attention: 'Attack', Attack: 'Move' }[markerType]
+      view.trace()
+      return markAndShow()
+    case 'markersVisible':
+      opts.showMarkers = !opts.showMarkers
+      prefs()
+      markAndShow()
+      return reopen()
+    case 'clearMarkers':
+      session.clearMarkers()
+      note(can('move') ? 'All requests cleared.' : 'Your requests cleared.')
+      return reopen()
     case 'close':
       if (sheet === 'aim') {
         ghostMark = null
@@ -2144,15 +3196,18 @@ async function act(code) {
       return switchMode(id)
     case 'undo':
     case 'redo':
+      if (queue) return a === 'undo' ? undoQueue() : note('Finish the move sequence to redo.')
       if (!host() && live) return note('Use a draft to undo before sending.')
       reverse(a === 'undo')
       return reopen()
     case 'draft':
+      if (queue) return note('Finish the move sequence or cancel it first.')
       if (edited) return openSheet('session')
       live = !live
       reopen()
       return
     case 'apply':
+      if (queue) stop()
       if (edited) applyDraft()
       else {
         live = true
@@ -2160,6 +3215,7 @@ async function act(code) {
       }
       return reopen()
     case 'discard':
+      if (queue) stop()
       cleanDraft()
       live = true
       refresh()
@@ -2188,6 +3244,8 @@ async function act(code) {
       return view.zoom(a === 'in' ? 0.8 : 1.25)
     case 'pan':
       pan = !pan
+      opts.panFirst = pan
+      prefs()
       view.pan(pan)
       return reopen()
     case 'grid':
@@ -2355,6 +3413,11 @@ async function act(code) {
       })
     }
     case 'pick':
+      if (queue) return note('Finish the move sequence or cancel it first.')
+      painting = false
+      cells = []
+      anchor = anchorSurface = null
+      if (multi) return pickPiece(rendered.items.find((i) => i.id === id))
       selected = id
       tool = 'select'
       if (viewFloor !== null && item()?.y > viewFloor + 0.1) viewFloor = null
@@ -2370,7 +3433,7 @@ async function act(code) {
       if (a === 'move') {
         tool = 'move'
         closeSheet()
-        return updateHud()
+        return markAndShow()
       }
       if (a === 'duplicate') {
         let v = { ...copy(i), id: uid(), x: i.x + 1 }
@@ -2434,6 +3497,8 @@ async function act(code) {
     case 'dropcue':
       return cueAction(a, id)
     case 'focus':
+      selected = null
+      view.trace()
       party = dm() ? id : session.assigned
       ghostMark = null
       tool = 'select'
@@ -2450,6 +3515,8 @@ async function act(code) {
     case 'moveask':
       markerType = { ping: 'Attention', attack: 'Attack', moveask: 'Move' }[a]
       ghostMark = null
+      selected = ownHero()?.id || null
+      view.trace()
       tool = 'marker'
       closeSheet()
       view.mark(markOpts())
@@ -2540,6 +3607,7 @@ async function act(code) {
         } catch {}
       }
       party = session.focus
+      resetTools()
       display = 'table'
       ghostMark = null
       tool = 'select'
@@ -2614,6 +3682,15 @@ function change(el) {
     return
   }
   switch (f) {
+    case 'radius':
+      radius = +v
+      return
+    case 'spacing':
+      spacing = +v
+      return
+    case 'brushShape':
+      brushShape = v
+      return
     case 'kind':
       kind = v
       family = search = ''

@@ -1,6 +1,9 @@
 // TableVeil • shared low-poly miniature foundry. All shapes generated locally.
 // X right, Y up, Z towards viewer. Root origin sits on the supporting surface.
 import * as T from './vendor/three.js'
+import { miniatureMesh } from './miniatures.js'
+import { expandCatalogue, drawExpansion } from './expansion.js'
+import { registerTerrainExtras } from './biomes.js'
 export const choices = {
   body: ['slim', 'regular', 'broad', 'stout'],
   face: ['calm', 'smiling', 'stern', 'scarred', 'bearded'],
@@ -395,7 +398,6 @@ for (const [j, [family, names]] of Object.entries(monsters).entries())
 for (const pose of choices.pose) add('pose', 'pose-' + pose, title(pose), 'humanoid', '#3d8382', { pose })
 for (const shape of choices.primitive) add('part', 'part-' + shape, title(shape), shape, '#b78359')
 const propFamily = new Map(catalogue.filter((d) => d.kind === 'prop').map((d) => [d.shape, d.family]))
-const byID = new Map(catalogue.map((d) => [d.id, d]))
 for (const d of catalogue) {
   if (d.kind === 'terrain') d.family = d.shape
   if (d.kind === 'effect')
@@ -426,52 +428,18 @@ for (const d of catalogue) {
       }[d.shape] || 1.1) * (d.variant >= 10 ? 1.27 : 1)
   if (d.kind === 'wall' || ['house', 'cottage', 'tower', 'windmill', 'mill'].includes(d.shape)) d.blocker = true
 }
+expandCatalogue(add)
+registerTerrainExtras(add)
+const byID = new Map(catalogue.map((d) => [d.id, d]))
 const PI = Math.PI,
   D = PI / 180,
   TAU = PI * 2,
   { sin, cos } = Math
-const geomCache = new Map(),
-  colorCache = new Map()
-function primitive(shape, top = 0.5, n = 8) {
-  const key = shape === 'cylinder' ? shape + ':' + top + ':' + n : shape
-  if (!geomCache.has(key)) {
-    const g =
-      shape === 'box'
-        ? new T.BoxGeometry()
-        : shape === 'torus'
-          ? new T.TorusGeometry(0.423, 0.077, 5, 12)
-          : shape === 'sphere'
-            ? new T.IcosahedronGeometry(0.5, 0)
-            : shape === 'round'
-              ? new T.DodecahedronGeometry(0.5, 0)
-              : shape === 'orb'
-                ? new T.SphereGeometry(0.5, 10, 7)
-                : shape === 'cone'
-                  ? new T.ConeGeometry(0.5, 1, 7)
-                  : shape === 'cylinder'
-                    ? new T.CylinderGeometry(top, 0.5, 1, n)
-                    : shape === 'plane'
-                      ? new T.PlaneGeometry()
-                      : new T.OctahedronGeometry(0.5)
-    geomCache.set(key, (g.index ? g.toNonIndexed() : g).attributes.position.array)
-  }
-  return geomCache.get(key)
-}
-function rgb(c) {
-  if (!colorCache.has(c)) {
-    if (colorCache.size > 1400) colorCache.clear()
-    colorCache.set(c, new T.Color(hex(c)))
-  }
-  return colorCache.get(c)
-}
-export function model(def, instance = {}, resolve) {
+export function model(def, instance = {}, resolve, quality = 'auto') {
   const get = (x) => (typeof x === 'string' ? resolve?.(x) || byID.get(x) : x)
   def = get(def) || {}
-  const root = new T.Group(),
-    buffers = [
-      { p: [], c: [] },
-      { p: [], c: [] },
-    ]
+  const mesh = miniatureMesh(new T.Group(), def, quality)
+  const low = quality === 'low'
   let gearDepth = 0
   function worn(d, render) {
     if (gearDepth > 4) return
@@ -498,21 +466,7 @@ export function model(def, instance = {}, resolve) {
   }
   function piece(shape, c, x, y, z, w, h, d, a = 0, b = 0, k = 0, top, n) {
     if (++count > 900 || !Number.isFinite(x + y + z + w + h + d + a + b + k)) return
-    const v = primitive(shape, top, n),
-      e = transform(x, y, z, a, b, k, w, h, d).premultiply(mat).elements,
-      B = buffers[+glow],
-      C = rgb(c)
-    for (let i = 0; i < v.length; i += 3) {
-      const X = v[i],
-        Y = v[i + 1],
-        Z = v[i + 2]
-      B.p.push(
-        X * e[0] + Y * e[4] + Z * e[8] + e[12],
-        X * e[1] + Y * e[5] + Z * e[9] + e[13],
-        X * e[2] + Y * e[6] + Z * e[10] + e[14],
-      )
-      B.c.push(C.r, C.g, C.b)
-    }
+    mesh.part(shape, c, w, h, d, top, n, transform(x, y, z, a, b, k, w, h, d).premultiply(mat), glow)
   }
   const box = (...t) => piece('box', ...t),
     ball = (...t) => piece('round', ...t),
@@ -530,10 +484,25 @@ export function model(def, instance = {}, resolve) {
       box(c, 0, dy / 2, Math.hypot(dx, dz) / 2, w, Math.hypot(dx, dy, dz), w, Math.atan2(Math.hypot(dx, dz), dy)),
     )
   }
+  // Joint endpoints remain anchored to the pose and to any worn equipment.
+  function limb(c, x, y, z, X, Y, Z, width, tip = 0.81) {
+    const dx = X - x,
+      dy = Y - y,
+      dz = Z - z,
+      L = Math.hypot(dx, dy, dz)
+    if (L < 0.0001) return
+    group((x + X) * 0.5, (y + Y) * 0.5, (z + Z) * 0.5, 0, Math.atan2(dx, dz), 0, () =>
+      cyl(c, 0, 0, 0, width, L, tip, 8, Math.atan2(Math.hypot(dx, dz), dy)),
+    )
+  }
+  function panel(c, ...points) {
+    if (++count <= 900) mesh.panel(c, points, mat)
+  }
   const halo = (fn) => {
+    const wasLit = glow
     glow = true
     fn()
-    glow = false
+    glow = wasLit
   }
   const bark = '#73432e',
     dark = '#402f2c',
@@ -549,6 +518,21 @@ export function model(def, instance = {}, resolve) {
     halo(() => {
       gem(c, x, y, z, h * 0.46, h, h * 0.42, 0.07, 0, -0.17)
       gem('#fff2b5', x, y - 0.1 * h, z + 0.1 * h, h * 0.32, h * 0.5, h * 0.3, -0.3)
+      for (const k of [-1, 1]) {
+        cone(
+          tint(c, 1.24),
+          x + h * k * 0.137,
+          y - h * 0.06,
+          z - h * 0.011,
+          h * 0.22,
+          h * 0.58,
+          h * 0.19,
+          0,
+          0,
+          -k * 0.31,
+        )
+        bud('#ffebaa', x + k * h * 0.2, y + h * (0.55 + k * 0.06), z, h * 0.041, h * 0.089, h * 0.048, 0, 0, k * 0.14)
+      }
     })
   }
   function lamp(v) {
@@ -566,21 +550,32 @@ export function model(def, instance = {}, resolve) {
       cyl(metal, x, y + r * 0.6, z, r * 1.4, r * 0.32, 0.68, n)
       if (lit) halo(() => cyl(c, x, y, z, r, 0.98 * r, 0.97, n))
       else cyl('#71736c', x, y, z, r, 0.98 * r, 0.97, n)
-      for (let k = 0; k < 4; k++)
-        cyl(
-          metal,
-          x + r * 0.47 * sin((PI / 2) * k + 0.7),
-          y,
-          z + r * 0.47 * cos((PI / 2) * k + 0.7),
-          0.08 * r,
-          r * 1.18,
-        )
+      for (let k = 0; k < n; k++) {
+        const angle = (TAU * k) / n,
+          dx = sin(angle),
+          dz = cos(angle)
+        cyl(metal, x + 0.51 * r * dx, y, z + 0.51 * r * dz, 0.071 * r, r * 1.074, 1, 6)
+        if (!low) bud(gold, x + 0.522 * r * dx, y, z + 0.522 * r * dz, 0.119 * r, 0.12 * r, 0.115 * r)
+      }
+      for (let k of [-1, 1]) {
+        cyl(gold, x, y + k * r * 0.49, z, r * 1.16, r * 0.055, 1, n)
+        if (!low)
+          for (let j = 0; j < n; j++) {
+            const angle = (TAU * j) / n
+            const point = (q) => [x + sin(q) * r * 0.553, y + k * r * 0.47, z + cos(q) * r * 0.553]
+            const middle = [x + sin(angle) * r * 0.542, y + k * r * 0.216, z + cos(angle) * r * 0.542]
+            panel(metal, point(angle - 0.223), point(angle + 0.223), middle)
+          }
+      }
+      cyl(gold, x, y + r * 0.776, z, r * 0.31, r * 0.079, 0.72, n)
       ring(a, x, y + r * 0.94, z, r * 0.43)
     }
     switch (t) {
       case 'torch':
         cyl(bark, 0, 0.43, 0, 0.08, 0.86, 1.6, 7)
         for (let j = 0; j < 3; j++) cyl(metal, 0, 0.71 + j * 0.08, 0, 0.16 + j * 0.04, 0.073, 1, n)
+        for (let j = 0; j < 5; j++)
+          cyl(j % 2 ? oak : gold, 0, 0.138 + j * 0.095, 0, 0.102 + 0.005 * j, 0.038, 1, 8, 0.14)
         wick(0, 1.08, 0, 0.46)
         break
       case 'lamp':
@@ -594,6 +589,7 @@ export function model(def, instance = {}, resolve) {
         cyl(metal, 0, 0.12, 0, 0.36, 0.24, 0.68, n)
         cyl(a, 0, 0.7, 0, 0.14, 1.26, 0.64, n)
         for (let j = 0; j < 3; j++) cyl(metal, 0, 0.27 + j * 0.47, 0, 0.18, 0.055, 1, n)
+        for (let h of [0.073, 0.225, 1.15]) cyl(gold, 0, h, 0, h > 0.3 ? 0.169 : 0.354, 0.021, 1, n)
         if (t === 'beacon') {
           cyl(metal, 0, 1.3, 0, 0.2, 0.24, 2.55, n)
           wick(0, 1.6, 0, 0.53)
@@ -624,29 +620,39 @@ export function model(def, instance = {}, resolve) {
             )
         cyl(metal, 0, y - 0.07, 0, 0.34, 0.2, 1.86, n)
         cyl(dark, 0, y + 0.04, 0, 0.53, 0.05, 1, n)
+        if (t === 'firepit') {
+          for (let j = 0; j < 3; j++)
+            group(0, y + 0.072, 0, 0, j * 1.05, 0, () => cyl(bark, 0, 0, 0, 0.081, 0.61, 0.88, 7, 1.35))
+        } else cyl(gold, 0, y + 0.021, 0, 0.671, 0.032, 0.95, n)
         for (let j = 0; j < 4; j++) wick(0.14 * sin(j * 1.6), y + 0.21, 0.14 * cos(j * 1.6), 0.33 + 0.09 * (j % 2))
         break
       }
       case 'chandelier':
         cyl(a, 0, 1.5, 0, 0.041, 1)
         ring(a, 0, 1, 0, 1, PI / 2)
+        gem(c, 0, 0.872, 0, 0.103, 0.246, 0.104)
+        for (let j = 0; j < 3; j++) beam(a, 0, 1.485, 0, 0.418 * sin(j * 2.094), 1, 0.418 * cos(j * 2.094), 0.018)
         for (let j = 0; j < n; j++) {
           let x = 0.43 * sin((j * TAU) / n),
             z = 0.43 * cos((j * TAU) / n)
           beam(a, 0, 1, 0, x, 1, z, 0.04)
           cyl(ivory, x, 1.07, z, 0.066, 0.15)
+          gem(c, x, 0.891, z, 0.066, 0.186, 0.067)
           wick(x, 1.22, z, 0.15)
         }
         break
       case 'globe':
         cyl(metal, 0, 0.35, 0, 0.35, 0.7, 0.4, n)
         ring(a, 0, 0.93, 0, 0.72)
+        ring(gold, 0, 0.938, 0, 0.773, 1.195, 0.365)
         if (lit) halo(() => ball(c, 0, 0.96, 0, 0.46, 0.46, 0.46))
         else ball(a, 0, 0.96, 0, 0.46, 0.46, 0.46)
         break
       case 'obelisk':
         cyl(a, 0, 0.51, 0, 0.51, 1.02, 0.62, 4)
         for (let j = 0; j < 3; j++) cyl(metal, 0, 0.08 + j * 0.36, 0, 0.54 - j * 0.06, 0.07, 1, 4)
+        for (let j = 0; j < 4; j++)
+          group(0, 0, 0, 0, j * PI * 0.5 + 0.785, 0, () => gem(c, 0, 0.649, 0.153, 0.074, 0.318, 0.057, 0.168))
         if (lit) halo(() => gem(c, 0, 1.35, 0, 0.42, 0.64, 0.42))
         else gem(a, 0, 1.35, 0, 0.42, 0.64, 0.42)
         break
@@ -658,6 +664,17 @@ export function model(def, instance = {}, resolve) {
       default:
         cyl(metal, 0, 0.055, 0, 0.31, 0.11, 0.78, n)
         cyl('#edcf97', 0, 0.25, 0, 0.14, 0.34)
+        cyl(a, 0, 0.088, 0, 0.285, 0.018, 1, n)
+        for (let j = 0; j < 5; j++)
+          bud(
+            ivory,
+            0.062 * sin(j * 1.256),
+            0.373,
+            0.062 * cos(j * 1.256),
+            0.046,
+            0.088 + 0.052 * cos(j * 1.817),
+            0.046,
+          )
         wick(0, 0.5, 0, 0.2)
     }
   }
@@ -676,27 +693,47 @@ export function model(def, instance = {}, resolve) {
       if (t === 'birch') for (let j = 0; j < 6; j++) box(dark, 0, 0.2 + 0.13 * j, 0.083, 0.085, 0.03, 0.016)
       if (['pine', 'cedar', 'spruce'].includes(t)) {
         const layers = (t === 'pine' ? 3 : t === 'cedar' ? 4 : 5) + (i % 2)
-        for (let j = 0; j < layers; j++)
-          cone(
-            j === 0 ? b : j === layers - 1 ? l : c,
-            0,
-            0.83 + (j * 1.17) / layers,
-            0,
-            (t === 'cedar' ? 1.47 : 1.17) * (1 - (j / layers) * 0.6),
-            1.1 - (j * 0.3) / layers,
-            1.2 - (j * 0.73) / layers,
-            0,
-            j * 0.65,
-          )
+        // Twin fans form each evergreen tier. The scalloped edge dips at
+        // the branch tips and turns up where the branch joins the next.
+        for (let j = 0; j < layers; j++) {
+          const center = 0.45 + (j * 1.08) / layers
+          const width = (t === 'cedar' ? 0.792 : t === 'spruce' ? 0.48 : 0.651) * (1 - (j / layers) * 0.664)
+          const N = low ? 10 : 18,
+            angle = j * 0.431 + i * 0.712
+          const tip = [0.027 * sin(j), center + 0.882 - (j * 0.142) / layers, 0.027 * cos(j)]
+          const tone = tint(c, 0.71 + (0.67 * (j + 1)) / layers)
+          const rim = Array.from({ length: N }, (_, k) => {
+            const a = (TAU * k) / N + angle,
+              ray = width * (k % 2 ? 0.82 : 1.03) * (0.92 + 0.108 * cos(k * 5.148 + j * 3))
+            return [sin(a) * ray, center + (k % 2 ? 0.085 : -0.037) + 0.041 * sin(5.891 * k + j), cos(a) * ray]
+          })
+          for (let k = 0; k < N; k++) {
+            const pt = rim[k],
+              next = rim[(k + 1) % N]
+            panel(k % 3 ? tone : tint(tone, 1.15), tip, pt, next)
+            panel(tint(tone, 0.52), [0, center + 0.105, 0], next, pt)
+          }
+        }
+        cone(l, 0, 1.974, 0, 0.278, 0.551, 0.29, 0, 0, 0.032)
       } else {
         for (let j = 0; j < n; j++) {
           const a = (j * TAU) / n + 0.33 * i,
             w = sin(a) * root,
             z = cos(a) * root,
             y = 1.14 + 0.17 * sin(j * 4)
-          beam(trunk, 0, 0.67, 0, w * 0.85, y, z * 0.85, 0.092)
-          if (t === 'palm') bud(j % 2 ? c : l, w, 1.39, z, 0.43, 0.19, 1.42, 0.4, a)
-          else {
+          limb(trunk, 0, 0.67, 0, w * 0.85, y, z * 0.85, 0.106, 0.5)
+          if (t === 'palm') {
+            for (const angle of [a, a + PI / n])
+              group(0, 1.37, 0, 0, angle, 0, () => {
+                const mid = [0, 0.246, 0.49]
+                for (const k of [-1, 1]) {
+                  const side = [0.157 * k, 0.114, 0.518]
+                  panel(k < 0 ? b : c, [0, 0, 0], mid, side)
+                  panel(k < 0 ? c : l, mid, side, [0, -0.176, 0.972])
+                }
+              })
+            bud(bark, w * 0.24, 1.271, z * 0.24, 0.192, 0.229, 0.187)
+          } else {
             ball(
               j % 3 === 0 ? b : j % 3 === 1 ? c : l,
               w * 0.8,
@@ -708,13 +745,46 @@ export function model(def, instance = {}, resolve) {
               0.14 * j,
               a,
             )
+            if (!low)
+              for (let q = 0; q < 3; q++) {
+                const angle = a + (q - 1) * 0.739
+                const x = w * 0.8 + 0.303 * sin(angle),
+                  Z = z * 0.8 + 0.31 * cos(angle)
+                const H = y + 0.124 + 0.28 * sin(q * 2.06 + j * 0.489)
+                const col = tint(c, 1.06 + 0.235 * sin(j + 2 * q))
+                bud(col, x, H, Z, 0.376, 0.355, 0.411, 0.23, q)
+                for (let k = 0; k < 3; k++) {
+                  const A = angle + 0.5 * (k - 1)
+                  panel(
+                    k % 2 ? l : col,
+                    [x + 0.066 * cos(A), H + 0.107, Z - 0.066 * sin(A)],
+                    [x - 0.072 * cos(A), H + 0.127, Z + 0.066 * sin(A)],
+                    [x + 0.217 * sin(A), H + 0.188 + 0.069 * cos(A), Z + 0.23 * cos(A)],
+                  )
+                }
+              }
             if (t === 'willow')
               for (let k = 0; k < 3; k++)
                 bud(j % 2 ? b : c, w * 0.97 + 0.18 * sin(k * 2), 0.86, z * 1.03 + 0.14 * cos(k * 2), 0.26, 1.23, 0.34)
             if (t === 'fruit-tree') bud(wine, w * 1.4, y, z * 1.4, 0.13, 0.16, 0.13)
           }
         }
-        if (t !== 'palm') ball(l, 0, 1.68, 0, 1.16, t === 'oak' ? 0.94 : 1.14, 1.09, 0.3, 0, 0.2)
+        if (t !== 'palm') {
+          ball(l, 0, 1.68, 0, 1.16, t === 'oak' ? 0.94 : 1.14, 1.09, 0.3, 0, 0.2)
+          if (!low)
+            for (let j = 0; j < 6; j++)
+              bud(
+                j % 2 ? l : tint(c, 1.485),
+                sin(j * 1.05) * 0.362,
+                1.948 + 0.114 * sin(j * 4.111),
+                cos(j * 1.05) * 0.362,
+                0.476,
+                0.339,
+                0.463,
+                0.328,
+                j,
+              )
+        }
       }
     } else if (['bush', 'hedge', 'flower', 'fern', 'reed', 'bamboo'].includes(t)) {
       for (let j = 0; j < n + 2; j++) {
@@ -728,11 +798,50 @@ export function model(def, instance = {}, resolve) {
             bud(cloth[(i + 1) % 10], x + 0.08 * sin(k * 1.26), h, z + 0.08 * cos(k * 1.26), 0.12, 0.094, 0.12)
           bud(gold, x, h + 0.04, z, 0.074, 0.07, 0.074)
         }
-        if (t === 'fern') bud(j % 2 ? c : l, x, 0.2, z, 0.17, 0.61, 0.12, 0.88, a)
+        if (t === 'fern') {
+          group(0, 0, 0, 0, a, 0, () => {
+            limb(c, 0, 0.034, 0, 0, h, 0.462, 0.026, 0.23)
+            for (let k = 0; k < 5; k++)
+              for (const sign of [-1, 1]) {
+                const u = k * 0.16 + 0.14
+                panel(
+                  k % 2 ? l : c,
+                  [0, h * u, 0.462 * u],
+                  [sign * (0.142 - 0.016 * k), h * u + 0.05, 0.462 * u + 0.087],
+                  [0, h * (u + 0.181), 0.462 * (u + 0.181)],
+                )
+              }
+          })
+        }
         if (t === 'bamboo' || t === 'reed') {
           h *= t === 'bamboo' ? 3.6 : 1.7
           cyl(c, x, h / 2, z, 0.056, h, 0.81)
           for (let k = 0; k < 3; k++) bud(l, x + 0.053, h * (0.6 + 0.15 * k), z, 0.14, 0.38, 0.08, 0, a, 0.5)
+        }
+        if (!low && (t === 'bush' || t === 'hedge')) {
+          for (const k of [-1, 1])
+            bud(
+              k === 1 ? l : b,
+              x * 1.366,
+              (t === 'hedge' ? 0.81 : 0.311) + 0.068 * k,
+              z * 1.337,
+              0.256,
+              0.26,
+              0.275,
+              k * 0.44,
+              a,
+            )
+          if (j % 2)
+            for (let k = 0; k < 3; k++)
+              bud(
+                k === 1 ? gold : wine,
+                x * 1.693 + 0.041 * k,
+                t === 'hedge' ? 0.767 : 0.377 + 0.039 * sin(k * 3.59),
+                z * 1.691,
+                0.069,
+                0.083,
+                0.07,
+              )
         }
         if (t === 'bush' || t === 'hedge')
           bud([l, c, b][j % 3], x, t === 'hedge' ? 0.5 : 0.22, z, 0.48, t === 'hedge' ? 1.02 : 0.32 + h, 0.55)
@@ -797,7 +906,8 @@ export function model(def, instance = {}, resolve) {
     } else {
       const w = t === 'boulder' ? 1.45 : t === 'rock' ? 0.9 : 0.42
       for (let k = 0; k < (t === 'rubble' ? 7 : 3); k++)
-        bud(
+        piece(
+          'rock',
           [c, b, l][k % 3],
           0.28 * sin(k * 2),
           w * 0.22,
@@ -839,7 +949,18 @@ export function model(def, instance = {}, resolve) {
             cyl(b, k, 0.16, side * (d ? 0.79 : 0.48), 0.119, 0.77, 0.92, 7)
             cyl(l, k, 0.55, side * (d ? 0.79 : 0.48), 0.116, 0.036, 0.94, 7)
           }
-          if (!d) box(c, 0, 0.407, side * 0.48, 2.86, 0.075, 0.074)
+          if (!low)
+            for (let k of [-1.35, -0.45, 0.45, 1.35]) {
+              for (let h of [0.278, 0.313, 0.348]) cyl(oak, k, h, side * (d ? 0.79 : 0.48), 0.142, 0.036, 1, 8)
+              cyl(iron, k, 0.572, side * (d ? 0.79 : 0.48), 0.041, 0.024, 1, 8)
+            }
+          if (!d) {
+            box(c, 0, 0.407, side * 0.48, 2.86, 0.075, 0.074)
+            for (let x of [-1.35, -0.45, 0.45]) {
+              beam(b, x, 0.15, side * 0.47, x + 0.45, 0.389, side * 0.47, 0.032)
+              beam(b, x + 0.45, 0.389, side * 0.47, x + 0.9, 0.15, side * 0.47, 0.032)
+            }
+          }
         }
       }
     } else if (t === 'house' || t === 'cottage' || t === 'mill' || t === 'windmill') {
@@ -872,14 +993,55 @@ export function model(def, instance = {}, resolve) {
         }
         group(side * 0.559, 1.892, 0, 0, 0, -side * 0.692, () => {
           box(tile, 0, 0, 0, 1.54, 0.142, 2.052)
-          for (let k = 0; k < 7; k++)
-            box(tint(tile, k % 2 ? 0.87 : 1.08), (k - 3) * 0.22, 0.082, 0, 0.221, 0.05, 2.098)
+          for (let k = 0; k < 7; k++) {
+            if (low) box(tint(tile, k % 2 ? 0.87 : 1.08), (k - 3) * 0.22, 0.082, 0, 0.221, 0.05, 2.098)
+            else
+              for (let j = 0; j < 7; j++) {
+                const shift = k % 2 === 0 ? 0 : j === 0 ? -0.04 : j === 6 ? -0.05 : -0.078
+                const tone = 0.955 + 0.145 * cos(k * 4.723 + j * 8.126 + i)
+                const width = k % 2 === 0 ? 0.297 : j === 0 ? 0.217 : j === 6 ? 0.377 : 0.297
+                box(
+                  tint(tile, tone),
+                  (k - 3) * 0.219 * side,
+                  0.103,
+                  (j - 3) * 0.3 + shift,
+                  0.243,
+                  0.044,
+                  width,
+                  0,
+                  0,
+                  side * 0.134,
+                )
+              }
+          }
           for (let end of [-1, 1]) box(b, 0, 0.014, end * 1.04, 1.56, 0.175, 0.064)
         })
       }
       box(b, 0, 2.414, 0, 0.114, 0.096, 2.16)
+      for (let j = 0; j < 8; j++) cyl(tint(tile, 1.21), 0, 2.438, (j - 3.5) * 0.264, 0.106, 0.269, 0.94, 7, PI / 2)
+      for (let k of [-1, 1]) {
+        beam(b, 0.163 * k, 1.523, 0.81, 0.517 * k, 1.812, 0.81, 0.066)
+        if (!low) {
+          box(tint(c, 0.72), k * 0.621, 0.684, 0.91, 0.419, 0.091, 0.154)
+          for (let j = -2; j <= 2; j++) {
+            const x = k * 0.621 + j * 0.077,
+              y = 0.746 + 0.012 * sin(j * 5)
+            bud(j % 2 ? '#789e50' : '#5b8036', x, y, 0.933, 0.119, 0.103, 0.109)
+            bud(j % 2 ? '#e05f47' : '#f3c352', x + 0.016, y + 0.047, 0.95, 0.064, 0.063, 0.062)
+          }
+        }
+      }
+      for (let j = -2; j <= 2; j++) {
+        box(tint(c, 0.972 + 0.115 * sin(3.93 * j)), 0.083 * j, 0.688, 0.953, 0.078, 0.848, 0.014)
+        if (j !== 0) for (let h of [0.292, 1.065]) bud(iron, j * 0.081, h, 0.971, 0.023, 0.026, 0.016)
+      }
       box(grey, -0.53, 2.013, -0.43, 0.32, 1.17, 0.38)
       box(rockColors[5], -0.53, 2.57, -0.43, 0.42, 0.12, 0.44)
+      box(dark, -0.53, 2.633, -0.43, 0.268, 0.014, 0.273)
+      for (let j = 0; j < 4; j++) box(rockColors[(j + 1) % 5], -0.53, 2.121 + 0.109 * j, -0.43, 0.333, 0.098, 0.385)
+      for (let sign of [-1, 1])
+        for (let j = 0; j < 5; j++)
+          box(rockColors[(j + 1) % 5], (j - 2) * 0.386, 0.141, sign * 0.871, 0.376, 0.193, 0.051)
       box(dark, 0, 0.69, 0.86, 0.56, 1.08, 0.068)
       box(c, 0, 0.678, 0.911, 0.438, 1.04, 0.08)
       for (let y of [0.29, 1.06]) box(b, 0, y, 0.954, 0.43, 0.064, 0.023)
@@ -913,6 +1075,10 @@ export function model(def, instance = {}, resolve) {
         group(0, 0, 0, 0, k * 0.628, 0, () => {
           box(grey, 0, 2.47, 0.64, 0.296, 0.37, 0.25)
           box(dark, 0, 1.73, 0.702, 0.089, 0.408, 0.03)
+          if (!low)
+            for (let j = 0; j < 7; j++)
+              box(rockColors[(j + k) % 6], j % 2 ? 0.098 : -0.069, j * 0.293 + 0.185, 0.685, 0.221, 0.104, 0.04)
+          box(b, 0, 2.657, 0.64, 0.323, 0.067, 0.271)
         })
       box(c, 0, 0.48, 0.713, 0.44, 0.98, 0.125)
       if (i % 2) cone(a, 0, 3, 0, 1.8, 1.38, 1.8)
@@ -926,6 +1092,12 @@ export function model(def, instance = {}, resolve) {
           beam(ivory, k * 0.91, 0, 1.013, 0, 1.17, 0.85, 0.023)
         }
         box(oak, 0, 1.199, 0, 0.09, 0.075, 1.85)
+        for (let k of [-1, 1]) {
+          panel(k > 0 ? c : tint(c, 0.79), [0, 1.174, 0.84], [k * 0.812, 0.003, 0.84], [k * 0.536, 0.015, 0.945])
+
+          beam(oak, 1.013 * k, 0, 1.073, 0.969 * k, 0.217, 1.056, 0.042)
+          for (const z of [-0.704, 0.716]) beam(ivory, 0.473 * k, 0.544, z, 1.151 * k, 0.015, z, 0.014)
+        }
       } else {
         for (let k of [-1, 1]) for (let j of [-1, 1]) box(oak, k * 0.76, 0.774, j * 0.76, 0.086, 1.54, 0.085)
         cone(c, 0, 1.765, 0, 2.62, 0.597, 2.62, 0, 0.5)
@@ -984,6 +1156,22 @@ export function model(def, instance = {}, resolve) {
       for (let k of [-1, 1])
         for (let j of [-1, 1]) box(b, k * (w / 2 - 0.082), h / 2, j * (d / 2 - 0.08), 0.11, h, 0.11)
       box(c, 0, h, 0, w, 0.112, d, t === 'lectern' ? 0.27 : 0)
+      if (!low) {
+        for (let k of [-1, 1]) {
+          box(b, 0, h - 0.085, k * (d * 0.5 - 0.078), w - 0.107, 0.086, 0.074)
+          for (let j of [-1, 1]) box(l, j * (w * 0.5 - 0.082), 0.062, k * (d * 0.5 - 0.08), 0.136, 0.065, 0.141)
+        }
+        if (!bed && t !== 'lectern')
+          for (let j = 0; j < 4; j++)
+            box(tint(c, 0.926 + 0.185 * cos(j * 3.2)), 0, h + 0.057, (d * (j - 1.5)) / 4, w - 0.027, 0.019, d * 0.244)
+        if (t === 'throne') {
+          for (const k of [-1, 1]) {
+            cyl(gold, k * w * 0.5, h + 0.394, -d * 0.5, 0.075, 0.881)
+            gem(a, k * w * 0.5, h + 0.842, -d * 0.5, 0.119, 0.215, 0.122)
+          }
+          gem(gold, 0, h + 0.556, -d * 0.433, 0.172, 0.291, 0.12)
+        }
+      }
       if (bed) {
         box(ivory, 0, h + 0.11, 0, w, 0.167, d)
         box(a, 0, h + 0.21, 0.245, w + 0.049, 0.084, d - 0.46)
@@ -1032,12 +1220,20 @@ export function model(def, instance = {}, resolve) {
         box(l, 0, 0.107, 0.272, 0.91, 0.213, 0.597)
         for (let k of [-1, 1]) box(iron, k * 0.291, 0.106, 0.272, 0.09, 0.23, 0.607)
         box(gold, 0, 0.012, 0.575, 0.147, 0.177, 0.04)
+        bud(black, 0, 0.03, 0.599, 0.041, 0.041, 0.015)
+        box(black, 0, 0.006, 0.599, 0.017, 0.046, 0.015)
+        for (const x of [-0.291, 0.291]) for (const z of [0.059, 0.493]) bud(gold, x, 0.221, z, 0.041, 0.029, 0.041)
       })
     } else if (t === 'rug') {
       box(c, 0, 0.015, 0, 1.61, 0.03, 0.91)
       box(a, 0, 0.034, 0, 1.48, 0.018, 0.804)
       box(c, 0, 0.049, 0, 1.359, 0.016, 0.69)
       box(ivory, 0, 0.06, 0, 0.398, 0.02, 0.398, 0, 0.78)
+      for (const k of [-1, 1]) {
+        box(a, k * 0.491, 0.06, 0, 0.184, 0.018, 0.184, 0, 0.785)
+        for (let j = -6; j <= 6; j++) box(ivory, k * 0.842, 0.012, 0.063 * j, 0.119, 0.015, 0.021)
+      }
+      box(a, 0, 0.071, 0, 0.205, 0.014, 0.205, 0, 0.785)
     } else if (t === 'tub') {
       cyl(c, 0, 0.234, 0, 0.92, 0.481, 1.22, 12)
       cyl('#459ca5', 0, 0.477, 0, 0.977, 0.027, 1, 12)
@@ -1070,6 +1266,16 @@ export function model(def, instance = {}, resolve) {
             box(l, 0.405 * k, 0.392 + j * 0.324, 0, 0.055, 0.093, 0.83)
           }
         }
+      if (t === 'crate' && !low)
+        for (const side of [-1, 1]) {
+          for (let j = -2; j <= 2; j++) {
+            box(tint(c, j % 2 ? 0.88 : 1.09), 0.152 * j, 0.4, side * 0.391, 0.148, 0.694, 0.009)
+            box(tint(c, j % 2 ? 0.88 : 1.09), side * 0.391, 0.4, 0.152 * j, 0.009, 0.694, 0.148)
+            if (side > 0) box(tint(c, j % 2 ? 0.88 : 1.1), 0, 0.783, 0.152 * j, 0.771, 0.013, 0.146)
+          }
+          for (const x of [-0.316, 0.316])
+            for (const y of [0.072, 0.702]) bud(iron, x, y, 0.437 * side, 0.043, 0.043, 0.028)
+        }
       if (t === 'crate') for (let k of [-1, 1]) box(l, 0, 0.398, k * 0.399, 0.079, 0.879, 0.047, 0, 0, 0.776)
     } else if (t === 'barrel' || t === 'cask') {
       group(0, t === 'cask' ? 0.362 : 0, 0, 0, 0, t === 'cask' ? PI / 2 : 0, () => {
@@ -1083,6 +1289,16 @@ export function model(def, instance = {}, resolve) {
         ])
           cyl(iron, 0, x + y, 0, w, 0.061, 1, 11)
         cyl(l, 0, x + 0.902, 0, 0.51, 0.014, 1, 11)
+        if (!low) {
+          for (let j = 0; j < 13; j++)
+            group(0, x, 0, 0, (j * TAU) / 13, 0, () => {
+              beam(b, 0, 0.013, 0.286, 0, 0.452, 0.334, 0.009)
+              beam(b, 0, 0.452, 0.334, 0, 0.888, 0.289, 0.009)
+              bud('#938877', 0, 0.439, 0.343, 0.033, 0.036, 0.024)
+            })
+          for (let j = -1; j <= 1; j++) box(b, 0.127 * j, x + 0.911, 0, 0.014, 0.01, 0.488 - 0.078 * Math.abs(j))
+          cyl(bark, 0.053, x + 0.917, 0.11, 0.081, 0.031)
+        }
       })
     } else if (['bottle', 'jug', 'pot', 'basket', 'sack', 'planter'].includes(t)) {
       const pot = t === 'jug' || t === 'bottle',
@@ -1166,6 +1382,13 @@ export function model(def, instance = {}, resolve) {
         box(a, 0, 1.49, 0.256 * k, 1.42, 0.073, 0.675, k * 0.58)
       }
       box(b, 0, 1.178, 0, 1.081, 0.095, 0.091)
+      for (let j = 0; j < 12; j++) {
+        const a = (j * TAU) / 12
+        box(rockColors[j % 7], 0.451 * sin(a), 0.552, 0.451 * cos(a), 0.243, 0.084, 0.227, 0, a)
+      }
+      for (let j = -3; j <= 3; j++) cyl(oak, j * 0.035, 1.174, 0, 0.152, 0.033, 1, 9, 0, 0, PI / 2)
+      beam(b, 0.518, 1.176, 0, 0.518, 1.025, 0.14, 0.053)
+      cyl(oak, 0.574, 1.025, 0.14, 0.069, 0.146, 0.84, 8, 0, 0, PI / 2)
       cyl(b, 0, 0.823, 0, 0.026, 0.692)
       cyl(c, 0, 0.566, 0, 0.218, 0.23, 1.245)
     } else if (t === 'trough') {
@@ -1288,6 +1511,12 @@ export function model(def, instance = {}, resolve) {
           for (let j = 0; j < 6; j++)
             box(j % 2 ? c : tint(c, 1.154), 0.069 + j * 0.137, 0.681, 0, t === 'door' ? 0.136 : 0.072, 1.359, 0.083)
           for (let y of [0.161, 1.183]) box(iron, 0.41, y, 0, 0.818, 0.092, 0.133)
+          for (let k of [-1, 1]) {
+            box(dark, 0.693, 0.659, 0.055 * k, 0.099, 0.246, 0.018)
+            for (const h of [0.161, 1.183])
+              for (let j = 0; j < 4; j++) bud(gold, 0.082 + j * 0.212, h, k * 0.071, 0.041, 0.04, 0.018)
+            if (t === 'door') box(tint(c, 0.876), 0.412, 0.691, k * 0.052, 0.619, 0.212, 0.026, 0, 0, 0.306)
+          }
           for (let k of [-1, 1]) bud(gold, 0.699, 0.677, 0.082 * k, 0.101, 0.101, 0.074)
         })
     } else if (t === 'hedge-wall') {
@@ -1310,7 +1539,52 @@ export function model(def, instance = {}, resolve) {
         }
       }
   }
+  const kit = {
+    group,
+    box,
+    ball,
+    bud,
+    cone,
+    gem,
+    cyl,
+    ring,
+    beam,
+    fire,
+    halo,
+    tint,
+    actor,
+    lamp,
+    worn,
+    weapon,
+    get,
+    piece,
+    armour,
+    wild,
+    market,
+    building,
+    furnishings,
+    dungeon,
+    partition,
+    draw,
+    PI,
+    D,
+    TAU,
+    clamp,
+    sin,
+    cos,
+    bark,
+    dark,
+    oak,
+    iron,
+    gold,
+    ivory,
+    green,
+    grey,
+    wine,
+    black,
+  }
   function weapon(v) {
+    if (drawExpansion(v, kit, true)) return
     let t = v.shape,
       c = v.color,
       a = v.accent || gold,
@@ -1329,7 +1603,21 @@ export function model(def, instance = {}, resolve) {
           cyl(bark, 0, -0.035, 0, 0.042, 0.211)
           bud(a, 0, -0.145, 0, 0.063, 0.079, 0.07)
           box(a, 0, 0.079, 0, 0.237, 0.048, 0.07)
+          for (let j = 0; j < 3; j++) cyl(j === 1 ? a : tint(bark, 1.5), 0, -0.102 + 0.066 * j, 0, 0.048, 0.017)
+          for (const sign of [-1, 1]) {
+            limb(a, sign * 0.063, 0.084, 0, sign * 0.14, 0.124, 0, 0.04, 0.72)
+            bud(gold, sign * 0.14, 0.124, 0, 0.039, 0.04, 0.038)
+          }
+          gem(gold, 0, 0.084, 0.039, 0.066, 0.075, 0.04)
           box(c, 0, 0.079 + h * 0.39, 0, 0.083, h * 0.78, 0.035)
+          for (const sign of [-1, 1])
+            panel(
+              tint(c, sign > 0 ? 1.44 : 0.86),
+              [0, 0.112, 0.028],
+              [sign * 0.042, 0.109, 0.018],
+              [sign * 0.042, 0.079 + h * 0.78, 0.018],
+              [0, 0.079 + h * 0.78, 0.028],
+            )
           gem(c, 0, 0.079 + h * 0.78, 0, 0.104, 0.222, 0.042)
           box(tint(c, 1.42), 0.03, 0.079 + h * 0.39, 0.019, 0.014, h * 0.78, 0.008)
           if (i % 2) for (let k of [-1, 1]) gem(a, k * 0.109, 0.106, 0, 0.043, 0.134, 0.06)
@@ -1350,10 +1638,23 @@ export function model(def, instance = {}, resolve) {
             },
             t === 'bow' ? 1 : 0.8,
           )
+          cyl(bark, 0, 0, 0.033, 0.057, 0.163)
+          for (const sign of [-1, 1]) cyl(a, 0, sign * 0.071, 0.033, 0.066, 0.023)
+          if (t === 'bow') {
+            beam(oak, 0, 0.009, -0.14, 0, 0.009, 0.304, 0.014)
+            gem(iron, 0, 0.009, 0.305, 0.056, 0.119, 0.046, PI / 2)
+          }
           if (t === 'crossbow') box(bark, 0, 0.041, 0.058, 0.057, 0.061, 0.422)
         } else {
           cyl(bark, 0, 0.136, 0, 0.044, h + 0.218, 1, 7)
           cyl(a, 0, 0.393, 0, 0.057, 0.034)
+          for (let j = 0; j < 3; j++) cyl(j === 1 ? a : gold, 0, -0.104 + j * 0.107, 0, 0.051, 0.021)
+          gem(a, 0, 0.025 - h * 0.5, 0, 0.067, 0.094, 0.062)
+          if (t === 'hammer')
+            for (const k of [-1, 1]) {
+              box(a, k * 0.133, 0.42, 0, 0.036, 0.168, 0.156)
+              gem(gold, 0, 0.42, k * 0.08, 0.104, 0.102, 0.04)
+            }
           if (t === 'hammer') box(c, 0, 0.42, 0, 0.317, 0.153, 0.141)
           if (t === 'spear') gem(c, 0, 0.71, 0, 0.117, 0.342, 0.077)
           if (t === 'axe') {
@@ -1383,16 +1684,31 @@ export function model(def, instance = {}, resolve) {
     )
   }
   function armour(v) {
+    if (drawExpansion(v, kit, true)) return
     const t = v.shape,
       c = v.color,
       a = v.accent || gold,
       i = v.variant || 0
     if (['cloak', 'robes'].includes(t)) {
-      box(c, 0, -0.033, -0.168, 0.391, 0.719, 0.066, 0.172)
-      for (let k of [-1, 1]) box(a, k * 0.177, -0.03, -0.171, 0.019, 0.721, 0.077, 0.172)
+      const top = (k) => [k * 0.044, 0.076, -0.114 - 0.025 * cos(k * 0.39)]
+      const hem = (k) => [k * 0.065, -0.557 + 0.027 * cos(k * 1.2), -0.292 + 0.029 * cos(k * 3)]
+      for (let j = -4; j < 4; j++) {
+        panel(j % 2 ? c : tint(c, 0.77), top(j), top(j + 1), hem(j + 1), hem(j))
+        beam(a, ...hem(j), ...hem(j + 1), 0.017)
+      }
+      for (let k of [-4, 4]) beam(a, ...top(k), ...hem(k), 0.019)
+      for (const k of [-1, 1]) limb(c, k * 0.154, 0.06, -0.105, k * 0.075, 0.05, 0.135, 0.095, 0.65)
     }
     if (t !== 'pauldrons' && t !== 'cloak') {
       ball(c, 0, -0.034, 0.031, 0.429, 0.367, 0.329)
+      if (t === 'plate' || t === 'guard-mail' || t === 'leather') {
+        for (let j = 0; j < 3; j++)
+          cyl(tint(c, j % 2 ? 0.72 : 0.92), 0, -0.186 + j * 0.039, 0.025, 0.309 + j * 0.013, 0.057, 1.07, 12)
+        for (let k of [-1, 1]) {
+          beam(a, k * 0.143, 0.063, 0.123, 0, -0.014, 0.209, 0.021)
+          limb(tint(c, 0.62), k * 0.108, 0.071, 0.156, k * 0.024, 0.144, 0.018, 0.037, 0.82)
+        }
+      }
       box(a, 0, -0.057, 0.182, 0.059, 0.185, 0.03)
       if (t === 'scale-mail' || t === 'chain')
         for (let j = 0; j < 3; j++)
@@ -1411,6 +1727,10 @@ export function model(def, instance = {}, resolve) {
       for (let k of [-1, 1]) {
         bud(c, k * 0.207, 0.043, 0, 0.165 + i * 0.014, 0.177 + i * 0.019, 0.235)
         box(a, k * 0.224, 0.034, 0.067, 0.07, 0.046, 0.097)
+        if (t !== 'cloak') {
+          cyl(a, k * 0.212, 0.03, 0, 0.215, 0.029, 0.94, 10, 0, 0, k * 0.24)
+          for (const j of [-1, 1]) bud(gold, k * 0.22 + j * 0.042, 0.068, 0.103, 0.025, 0.028, 0.02)
+        }
         if (i === 2 || i === 4) cone(a, k * 0.244, 0.165, 0, 0.084, 0.201, 0.088, 0, 0, -k * 0.288)
       }
     gem(a, 0, 0.042, 0.206, 0.113, 0.114, 0.045)
@@ -1425,8 +1745,24 @@ export function model(def, instance = {}, resolve) {
         -k * 0.292,
         0,
         () => {
-          for (let j = 0; j < 4; j++) {
-            const x = k * (0.209 + 0.082 * j),
+          if (bat) {
+            const wrist = [0.54 * k, 0.787, -0.11],
+              root = [0, 0.06, -0.022],
+              fingers = [[1.09 * k, 0.549, -0.218], [0.887 * k, 0.063, -0.168], [0.46 * k, -0.081, -0.198], root]
+            limb(tint(c, 0.58), ...root, ...wrist, 0.104, 0.64)
+            limb(ivory, ...wrist, 0.611 * k, 0.92, -0.117, 0.06, 0.02)
+            for (let i = 0; i < 3; i++) {
+              const f = fingers[i],
+                g = fingers[i + 1],
+                mid = [(f[0] + g[0]) / 2, (f[1] + g[1]) / 2 + 0.103, (f[2] + g[2]) / 2 + 0.04]
+              limb(tint(c, 0.55), ...wrist, ...f, 0.063, 0.26)
+              panel(tint(c, 0.71), wrist, f, mid)
+              panel(tint(c, 0.9), wrist, mid, g)
+            }
+            return
+          }
+          for (let j = 0; j < 6; j++) {
+            const x = k * (0.171 + 0.073 * j),
               h = 0.287 + 0.094 * j
             bud(
               j % 2 ? c : tint(c, 0.78),
@@ -1440,7 +1776,7 @@ export function model(def, instance = {}, resolve) {
               0,
               -k * (0.583 + 0.195 * j),
             )
-            if (bat) beam(dark, 0, 0.12, -0.071, 2 * x, 0.489 - j * 0.033, -0.131, 0.028)
+            bud(tint(c, 1.18), x * 0.83, h - j * 0.119, -0.022, 0.147, 0.442, 0.104, 0, 0, -k * (0.48 + j * 0.185))
           }
         },
         w,
@@ -1471,7 +1807,7 @@ export function model(def, instance = {}, resolve) {
             : 'hair')
     let face =
       v.face || (t === 'dwarf' ? 'bearded' : ['troll', 'orc', 'goblin', 'minotaur'].includes(t) ? 'stern' : 'calm')
-    const fitted = v.arms === 'plate' ? iron : v.arms === 'bare' ? skin : c
+    const fitted = t === 'skeleton' ? ivory : v.arms === 'plate' ? iron : v.arms === 'bare' ? skin : c
     let sit = pose === 'sit',
       kneel = pose === 'kneel',
       run = pose === 'run',
@@ -1479,20 +1815,74 @@ export function model(def, instance = {}, resolve) {
       h = sit ? 0.296 : kneel ? 0.251 : run ? 0.345 : 0.398
     function torso() {
       for (let k of [-1, 1]) {
-        const boot = v.legs === 'bare' ? skin : v.legs === 'greaves' ? iron : tint(bark, 0.64)
+        const boot =
+          t === 'skeleton' ? ivory : v.legs === 'bare' ? skin : v.legs === 'greaves' ? iron : tint(bark, 0.64)
         const footZ = kneel ? (k > 0 ? 0.183 : -0.216) : run ? k * 0.235 : sit ? 0.217 : k * 0.054
         const kneeZ = kneel ? (k > 0 ? 0.194 : 0.02) : sit ? 0.217 : run ? 0.129 + k * 0.143 : 0.033
         let kneeY = kneel ? (k > 0 ? 0.258 : 0.069) : sit ? 0.25 : run ? 0.234 : 0.207
-        beam(t === 'skeleton' ? ivory : tint(c, 0.48), k * 0.087, h + 0.066, 0, k * 0.101, kneeY, kneeZ, 0.115)
-        beam(boot, k * 0.101, kneeY, kneeZ, k * 0.101, 0.069, footZ, 0.119)
-        box(boot, k * 0.102, 0.057, footZ + 0.04, 0.136, 0.108, 0.203)
+        limb(t === 'skeleton' ? ivory : tint(c, 0.48), k * 0.087, h + 0.066, 0, k * 0.101, kneeY, kneeZ, 0.146)
+        limb(boot, k * 0.101, kneeY, kneeZ, k * 0.101, 0.069, footZ, 0.137)
+        bud(boot, k * 0.101, kneeY, kneeZ, 0.13, 0.107, 0.141)
+        if (v.legs !== 'bare') {
+          box(dark, k * 0.102, 0.016, footZ + 0.041, 0.143, 0.032, 0.212)
+          bud(tint(boot, 1.32), k * 0.102, 0.063, footZ + 0.103, 0.147, 0.096, 0.117)
+          limb(
+            v.legs === 'greaves' ? a : oak,
+            k * 0.101,
+            kneeY,
+            kneeZ,
+            k * 0.101,
+            kneeY * 0.86 + 0.00966,
+            kneeZ * 0.86 + footZ * 0.14,
+            0.143,
+            0.98,
+          )
+        }
+        if (v.legs === 'bare') ball(boot, k * 0.102, 0.057, footZ + 0.044, 0.136, 0.12, 0.227)
+        else box(boot, k * 0.102, 0.057, footZ + 0.04, 0.136, 0.108, 0.203)
         if (v.legs === 'greaves') bud(a, k * 0.104, kneeY, kneeZ + 0.059, 0.105, 0.118, 0.08)
       }
       const H = h + 0.281
-      if (v.legs === 'robe' && !sit && !kneel) cyl(c, 0, h * 0.55, 0, 0.485, h, 0.677)
-      ball(c, 0, h + 0.172, 0, 0.387, 0.486, 0.291)
+      if (v.legs === 'robe' && !sit && !kneel) {
+        cyl(c, 0, h * 0.55, 0, 0.555, h, 0.592, 14)
+        cyl(a, 0, h * 0.132, 0, 0.554, 0.022, 0.971, 14)
+        for (let j = 0; j < 10; j++) {
+          const arc = j * TAU * 0.1
+          limb(
+            tint(c, 1.162),
+            sin(arc) * 0.254,
+            h * 0.154,
+            cos(arc) * 0.254,
+            sin(arc) * 0.159,
+            h,
+            cos(arc) * 0.159,
+            0.033,
+            0.38,
+          )
+        }
+        panel(
+          tint(c, 0.683),
+          [-0.043, h, 0.181],
+          [0.043, h, 0.181],
+          [0.058, h * 0.15, 0.279],
+          [-0.058, h * 0.15, 0.279],
+        )
+        gem(a, 0, h * 0.323, 0.275, 0.053, 0.074, 0.034)
+      }
+      ball(t === 'skeleton' ? dark : c, 0, h + 0.172, 0, 0.387, 0.486, 0.291)
       box(dark, 0, h + 0.038, 0, 0.36, 0.068, 0.282)
       box(a, 0, h + 0.038, 0.148, 0.074, 0.051, 0.021)
+      box(dark, 0, h + 0.038, 0.162, 0.042, 0.027, 0.012)
+      if (t !== 'skeleton') {
+        box(bark, -0.17, h + 0.014, 0.081, 0.107, 0.112, 0.097)
+        box(oak, -0.17, h + 0.052, 0.129, 0.113, 0.046, 0.023)
+        bud(gold, -0.17, h + 0.033, 0.143, 0.022, 0.022, 0.02)
+        cyl(a, 0, H + 0.103, 0.019, 0.257, 0.054, 0.88)
+        if (!arm) {
+          for (let j = 0; j < 3; j++) bud(a, 0, h + 0.123 + j * 0.059, 0.142, 0.029, 0.032, 0.024)
+          for (const k of [-1, 1]) beam(a, k * 0.121, H + 0.073, 0.064, 0, H - 0.017, 0.151, 0.026)
+        }
+      }
       if (t === 'skeleton')
         for (let j = 0; j < 4; j++) box(ivory, 0, h + 0.128 + j * 0.052, 0.132, 0.307, 0.028, 0.028)
       if (arm) group(0, H, 0, 0, 0, 0, () => worn(arm, armour))
@@ -1508,10 +1898,26 @@ export function model(def, instance = {}, resolve) {
         const ex = k * (raised ? 0.366 : 0.282),
           ey = H + (raised ? 0.099 : -0.129),
           ez = attack ? 0.19 : 0.034
-        beam(fitted, k * 0.159, H + 0.022, 0, ex, ey, ez, 0.136)
+        limb(fitted, k * 0.159, H + 0.022, 0, ex, ey, ez, 0.163)
         bud(fitted, k * 0.202, H + 0.014, 0, 0.173, 0.182, 0.191)
-        beam(['bracers', 'plate'].includes(v.arms) ? iron : fitted, ex, ey, ez, X, Y, Z, 0.114)
+        const sleeve = ['bracers', 'plate'].includes(v.arms) ? iron : fitted
+        bud(sleeve, ex, ey, ez, 0.133, 0.136, 0.14)
+        limb(sleeve, ex, ey, ez, X, Y, Z, 0.133, 0.69)
+        if (v.arms !== 'bare')
+          limb(
+            a,
+            X * 0.68 + ex * 0.32,
+            Y * 0.68 + ey * 0.32,
+            Z * 0.68 + ez * 0.32,
+            X * 0.83 + ex * 0.17,
+            Y * 0.83 + ey * 0.17,
+            Z * 0.83 + ez * 0.17,
+            0.118,
+            0.97,
+          )
         ball(skin, X, Y, Z, 0.136, 0.138, 0.148)
+        bud(tint(skin, 0.9), X - k * 0.056, Y + 0.012, Z + 0.031, 0.057, 0.081, 0.064)
+        if (hold) for (let j = -1; j <= 1; j++) bud(skin, X, Y + 0.033 * j, Z + 0.045, 0.112, 0.036, 0.064)
         if (hold)
           group(X, Y, Z, attack ? 1.08 : pose === 'guard' ? -0.114 : 0.138, 0, -0.281, () =>
             worn({ ...hold, on: v.on ?? hold.on }, weapon),
@@ -1521,6 +1927,12 @@ export function model(def, instance = {}, resolve) {
             cyl(a, 0, 0, 0, 0.452, 0.043, 1, 8)
             cyl(c, 0, 0.024, 0, 0.383, 0.064, 1, 8)
             cyl(a, 0, 0.073, 0, 0.132, 0.063, 1, 8)
+            for (let j = 0; j < 8; j++) {
+              const ang = (j * PI) / 4
+              bud(ivory, sin(ang) * 0.207, 0.028, cos(ang) * 0.207, 0.028, 0.025, 0.028)
+              if (j % 2 === 0) beam(a, 0, 0.059, 0, 0.172 * sin(ang), 0.059, 0.172 * cos(ang), 0.019)
+            }
+            gem(iron, 0, 0.104, 0, 0.09, 0.053, 0.097)
           })
         if (cast && !hold) halo(() => gem(a, X, Y + 0.103, Z, 0.131, 0.175, 0.131))
       }
@@ -1537,19 +1949,61 @@ export function model(def, instance = {}, resolve) {
             size = clamp(v.noseScale, 0.5, 1.7, 1),
             length = clamp(v.hairLength, 0.3, 1.6, 1)
           if (hat === 'hood' || hat === 'helm') {
-            ball(hat === 'helm' ? iron : c, 0, 0.024, -0.035, 0.526, 0.54, 0.49)
-            ball(tint(c, 0.46), 0, -0.01, 0.142, 0.426, 0.428, 0.175)
+            piece('orb', hat === 'helm' ? iron : c, 0, 0.024, -0.035, 0.526, 0.54, 0.49)
+            ball(tint(c, 0.43), 0, -0.006, 0.092, 0.44, 0.449, 0.15)
+            for (let k of [-1, 1]) {
+              bud(hat === 'hood' ? c : iron, k * 0.192, -0.017, 0.128, 0.086, 0.302, 0.12, 0, 0, -k * 0.108)
+              limb(hat === 'hood' ? tint(c, 1.32) : a, k * 0.198, 0.112, 0.142, k * 0.17, -0.127, 0.169, 0.034, 0.8)
+            }
+            if (hat === 'hood') {
+              for (let k of [-1, 1]) {
+                limb(tint(c, 1.36), 0, 0.19, 0.196, k * 0.192, 0.121, 0.144, 0.061, 0.86)
+                bud(tint(c, 0.74), k * 0.099, -0.151, 0.117, 0.258, 0.098, 0.172, 0, 0, k * 0.18)
+              }
+              gem(a, 0, -0.194, 0.204, 0.076, 0.094, 0.044)
+            }
           }
-          ball(skin, 0, 0, 0.038, 0.419, 0.424, 0.391)
+          piece('orb', skin, 0, 0, 0.039, 0.421, 0.429, 0.398)
+          for (let k of [-1, 1])
+            if (!['hood', 'helm'].includes(hat)) {
+              bud(skin, k * 0.195, -0.011, 0.04, 0.085, 0.115, 0.075)
+              bud(tint(skin, 0.72), k * 0.207, -0.013, 0.071, 0.031, 0.056, 0.02)
+            }
           if (!['hood', 'helm', 'bald'].includes(hat)) {
             ball(hair, 0, 0.122, -0.014, 0.461, 0.246, 0.44)
-            box(hair, 0, 0.068 - 0.075 * length, -0.113, 0.327, 0.261 * length, 0.122)
+            for (let j = 0; j < 7; j++) {
+              const angle = (j - 3) * 0.46
+              bud(
+                tint(hair, j % 2 ? 0.81 : 1.16),
+                sin(angle) * 0.19,
+                0.095 - 0.074 * length,
+                -cos(angle) * 0.17,
+                0.141,
+                (0.252 + 0.017 * cos(3 * j)) * length + 0.048,
+                0.135,
+                0.106,
+                angle,
+              )
+            }
             for (let k of [-1, 1]) bud(hair, k * 0.126, 0.124, 0.112, 0.218, 0.15, 0.178, 0, 0, k * 0.382)
           }
           if (hat === 'helm') {
             box(iron, 0, 0.093, 0.186, 0.411, 0.092, 0.065)
             box(a, 0, 0.028, 0.233, 0.04, 0.172, 0.047)
-            bud(c, 0, 0.254, 0, 0.083, 0.179, 0.393)
+            for (const k of [-1, 1])
+              for (let j = 0; j < 2; j++) bud(gold, (0.099 + j * 0.068) * k, 0.097, 0.221, 0.027, 0.023, 0.021)
+            for (let j = 0; j < 6; j++)
+              bud(
+                tint(c, j % 2 ? 1.1 : 0.87),
+                0,
+                0.269 - 0.046 * j,
+                0.116 - j * 0.069,
+                0.099,
+                0.217,
+                0.169,
+                j * -0.349,
+              )
+            beam(a, 0, 0.12, 0.206, 0, 0.271, 0.038, 0.035)
           }
           if (hat === 'crown') {
             cyl(gold, 0, 0.188, 0, 0.442, 0.099, 1.072)
@@ -1569,12 +2023,16 @@ export function model(def, instance = {}, resolve) {
             if (t === 'elf' || t === 'goblin') gem(skin, k * 0.205, 0.043, 0, 0.102, 0.263, 0.1, 0, 0, -k * 1.096)
             if (t !== 'cyclops') {
               let x = k * 0.083 * eyeSpace
-              ball(v.eyeColor || black, x, 0.009, 0.217, 0.047, 0.059, 0.029)
+              const front = 0.039 + 0.199 * Math.sqrt(1 - (x / 0.211) ** 2)
+              ball('#fae9cb', x, 0.01, front - 0.003, 0.067, 0.057, 0.034)
+              ball(v.eyeColor || black, x, 0.01, front + 0.01, 0.041, 0.052, 0.02)
+              bud(black, x - 0.001, 0.011, front + 0.019, 0.02, 0.038, 0.011)
+              bud('#fff9e8', x + 0.006, 0.022, front + 0.026, 0.012, 0.012, 0.008)
               box(
                 hair,
                 x,
                 0.063,
-                0.215,
+                front - 0.001,
                 0.075,
                 0.017,
                 0.023,
@@ -1583,14 +2041,36 @@ export function model(def, instance = {}, resolve) {
                 k * ((face === 'stern' ? 0.27 : 0) + clamp(v.browTilt, -1, 1, 0) * 0.241),
               )
             }
-            if (face === 'smiling') box(dark, k * 0.027, -0.085, 0.21, 0.055, 0.017, 0.018, 0, 0, k * 0.25)
+            if (face === 'smiling') box(dark, k * 0.027, -0.085, 0.219, 0.055, 0.012, 0.018, 0, 0, k * 0.25)
             if (t === 'orc' || t === 'vampire')
               cone(ivory, k * 0.055, -0.091, 0.218, 0.042, 0.085, 0.032, t === 'vampire' ? PI : 0)
           }
+          if (t === 'skeleton') {
+            for (let k of [-1, 1]) {
+              ball(black, k * 0.079, 0.02, 0.217, 0.127, 0.144, 0.055)
+              halo(() => bud('#acffd5', k * 0.081, 0.022, 0.246, 0.036, 0.034, 0.021))
+            }
+            box(dark, 0, -0.095, 0.217, 0.18, 0.067, 0.033)
+            for (let j = -2; j <= 2; j++) box(ivory, j * 0.034, -0.094, 0.237, 0.028, 0.057, 0.023)
+            gem(dark, 0, -0.044, 0.245, 0.048, 0.059, 0.048)
+          }
           if (face === 'scarred') box(wine, -0.077, -0.014, 0.224, 0.016, 0.174, 0.014, 0, 0, 0.418)
-          if (face === 'bearded') bud(hair, 0, -0.139, 0.117, 0.31, 0.231, 0.2)
-          if (face !== 'smiling') box(black, 0, -0.083, 0.215, 0.073 * clamp(v.mouthScale, 0.5, 1.6, 1), 0.012, 0.015)
-          bud(tint(skin, 0.799), 0, -0.033, 0.237, 0.042 * size, 0.056 * size, 0.046 * size)
+          if (face === 'bearded')
+            for (let j = -3; j <= 3; j++)
+              bud(
+                tint(hair, j % 2 ? 0.86 : 1.16),
+                j * 0.045,
+                -0.151 + 0.012 * Math.abs(j),
+                0.156 - 0.018 * Math.abs(j),
+                0.085,
+                0.216,
+                0.098,
+                0,
+                0,
+                j * 0.101,
+              )
+          if (face !== 'smiling') box(black, 0, -0.083, 0.222, 0.073 * clamp(v.mouthScale, 0.5, 1.6, 1), 0.012, 0.015)
+          if (t !== 'skeleton') bud(tint(skin, 0.799), 0, -0.033, 0.237, 0.042 * size, 0.056 * size, 0.046 * size)
         },
         head,
       )
@@ -1625,7 +2105,10 @@ export function model(def, instance = {}, resolve) {
       up = v.pose === 'cast' || v.pose === 'wave',
       phase = attack ? 0.35 : up ? 0.49 : 0
     const eyes = (y, z, width = 0.117) => {
-      for (let k of [-1, 1]) halo(() => bud(v.eyeColor || '#ffe29b', width * k, y, z, 0.066, 0.063, 0.054))
+      for (let k of [-1, 1]) {
+        bud(black, width * k, y, z - 0.015, 0.103, 0.091, 0.061)
+        halo(() => bud(v.eyeColor || '#ffe29b', width * k, y, z + 0.011, 0.056, 0.055, 0.035))
+      }
     }
     if (t === 'golem') {
       for (let k of [-1, 1]) {
@@ -1634,7 +2117,22 @@ export function model(def, instance = {}, resolve) {
         box(c, k * 0.164, 0.311, 0.029, 0.236, 0.179, 0.294)
         box(b, k * 0.156, 0.448, 0, 0.181, 0.199, 0.217)
         beam(b, k * 0.397, 0.867, 0, k * 0.523, 0.48 + phase, phase, 0.185)
-        bud(l, k * 0.402, 0.918, 0.012, 0.468, 0.421, 0.492)
+        piece('rock', l, k * 0.402, 0.918, 0.012, 0.468, 0.421, 0.492)
+        cyl(b, k * 0.417, 0.765, 0.03, 0.343, 0.081, 0.963, 8)
+        box(l, k * 0.53, 0.525 + phase, phase + 0.159, 0.198, 0.113, 0.029)
+        gem(a, k * 0.53, 0.525 + phase, phase + 0.176, 0.083, 0.084, 0.051)
+        box(l, k * 0.18, 0.083, 0.227, 0.153, 0.062, 0.034)
+        for (let j = 0; j < 2; j++)
+          beam(
+            gold,
+            k * (0.244 + 0.055 * j),
+            0.94 - 0.067 * j,
+            0.18,
+            k * (0.177 + 0.036 * j),
+            0.844 - 0.063 * j,
+            0.245,
+            0.038,
+          )
         box(c, k * 0.528, 0.477 + phase, phase, 0.293, 0.29, 0.308)
         for (let j = -1; j < 2; j++) box(b, k * 0.529 + j * 0.081, 0.329 + phase, phase + 0.07, 0.072, 0.161, 0.192)
         if (!i || i === 2) bud(green, k * 0.419, 1.043, -0.068, 0.321, 0.176, 0.369)
@@ -1644,7 +2142,11 @@ export function model(def, instance = {}, resolve) {
       box(b, 0, 1.151, 0.014, 0.434, 0.291, 0.381)
       box(l, 0, 1.297, -0.027, 0.441, 0.121, 0.412)
       box(c, 0, 1.076, 0.162, 0.298, 0.11, 0.112)
-      eyes(1.197, 0.209, 0.1)
+      for (let j of [-1, 1]) {
+        box(l, j * 0.109, 1.249, 0.202, 0.212, 0.061, 0.078, 0, 0, j * 0.196)
+        box(c, j * 0.161, 1.129, 0.209, 0.086, 0.126, 0.05, 0, 0, j * 0.163)
+      }
+      eyes(1.183, 0.214, 0.096)
       gem(gold, 0, 0.799, 0.236, 0.284, 0.368, 0.13)
       halo(() => gem(a, 0, 0.804, 0.293, 0.161, 0.229, 0.076))
       for (let j = -1; j <= 1; j++)
@@ -1662,6 +2164,8 @@ export function model(def, instance = {}, resolve) {
           if (t === 'eye') {
             beam(b, x * 0.46, 0.75 + y * 0.46, 0, x, 0.752 + y, 0.114, 0.105)
             ball(l, x, 0.754 + y, 0.123, 0.192, 0.192, 0.192)
+            bud(ivory, x, 0.754 + y, 0.202, 0.122, 0.114, 0.059)
+            bud(black, x, 0.754 + y, 0.23, 0.047, 0.082, 0.022)
           } else gem(a, x, 0.75 + y, 0, 0.139, 0.212, 0.14)
         }
       } else if (t === 'ooze' || t === 'cube') {
@@ -1686,6 +2190,11 @@ export function model(def, instance = {}, resolve) {
         for (let j = 0; j < 7; j++)
           bud(j % 2 ? c : l, sin(j) * 0.094, j * 0.145 + 0.114, 0, 0.14 + j * 0.076, 0.373, 0.14 + j * 0.069)
         for (let k of [-1, 1]) gem(a, k * 0.421, 0.692 + phase, 0.11, 0.266, 0.57, 0.248, 0, 0, -0.3 * k)
+        for (let k of [-1, 1]) {
+          limb(l, k * 0.139, 0.782, 0.011, k * 0.393, 0.641 + phase, 0.083, 0.129, 0.52)
+          cone(k === 1 ? l : b, 0.14 * k, 1.145, -0.026, 0.193, 0.513, 0.209, -0.369, 0, -k * 0.306)
+          bud(a, 0.253 * k, 1.123, -0.049, 0.061, 0.157, 0.051, -0.409)
+        }
         eyes(0.94, 0.245)
       } else {
         for (let k of [-1, 1]) {
@@ -1715,13 +2224,19 @@ export function model(def, instance = {}, resolve) {
     } else if (['spider', 'beetle'].includes(t)) {
       ball(c, 0, 0.344, -0.147, 0.673, 0.61, 0.8)
       ball(b, 0, 0.277, 0.317, 0.414, 0.423, 0.426)
+      for (let k of [-1, 1]) {
+        cone(ivory, k * 0.081, 0.19, 0.518, 0.069, 0.197, 0.079, 2.77)
+        bud(black, k * 0.061, 0.388, 0.49, 0.044, 0.05, 0.044)
+        gem(v.accent || wine, k * 0.092, 0.62, -0.049, 0.129, 0.102, 0.221, 0.165)
+      }
       eyes(0.306, 0.493)
       for (let k of [-1, 1])
         for (let j = 0; j < 4; j++) {
           let z = j * 0.241 - 0.382,
             x = (0.587 + 0.083 * sin(j)) * k
-          beam(b, 0, 0.331, z * 0.71, x, 0.491, z, 0.064)
-          beam(c, x, 0.491, z, x * 1.243, 0, z * 1.344, 0.062)
+          limb(b, 0, 0.331, z * 0.71, x, 0.491, z, 0.088, 0.671)
+          bud(tint(c, 0.83), x, 0.491, z, 0.102, 0.101, 0.101)
+          limb(c, x, 0.491, z, x * 1.243, 0, z * 1.344, 0.076, 0.18)
         }
       if (t === 'beetle') for (let k of [-1, 1]) bud(a, k * 0.167, 0.487, -0.137, 0.389, 0.421, 0.751)
     } else if (t === 'worm') {
@@ -1735,85 +2250,206 @@ export function model(def, instance = {}, resolve) {
           0.282,
           0.359,
         )
-      eyes(0.918, 0.535)
+      for (let k of [-1, 1]) {
+        cone(ivory, k * 0.073, 0.801, 0.531, 0.042, 0.13, 0.051, PI)
+        beam(l, k * 0.081, 0.954, 0.435, k * 0.141, 0.975, 0.362, 0.045)
+      }
+      eyes(0.918, 0.496, 0.098)
     } else if (t === 'owl' || t === 'bat') {
       ball(c, 0, 0.624, 0, 0.534, 0.743, 0.547)
       ball(l, 0, 0.914, 0.065, 0.587, 0.48, 0.457)
-      eyes(0.951, 0.25)
-      gem(gold, 0, 0.834, 0.296, 0.138, 0.211, 0.14)
+      for (let k of [-1, 1]) {
+        bud(t === 'bat' ? b : ivory, k * 0.112, 0.938, 0.249, 0.234, 0.254, 0.103)
+        ball(t === 'bat' ? a : gold, k * 0.112, 0.951, 0.292, 0.143, 0.154, 0.056)
+        ball(black, k * 0.112, 0.951, 0.319, 0.089, 0.102, 0.027)
+        bud(ivory, k * 0.112 + 0.02, 0.971, 0.334, 0.032, 0.034, 0.019)
+        limb(b, k * 0.038, 1.05, 0.305, k * 0.26, 1.14, 0.125, 0.061, 0.72)
+        for (let j = -1; j <= 1; j++) bud(gold, 0.108 * k + 0.035 * j, 0.329, 0.149, 0.045, 0.082, 0.182, -0.277)
+      }
+      if (t === 'bat') {
+        bud(b, 0, 0.821, 0.29, 0.149, 0.066, 0.089)
+        for (let k of [-1, 1]) cone(ivory, 0.041 * k, 0.786, 0.291, 0.045, 0.106, 0.033, PI)
+      } else gem(gold, 0, 0.834, 0.296, 0.138, 0.211, 0.14)
       wings(c, 0.456, -0.095, 1, t === 'bat')
       for (let k of [-1, 1]) cone(c, 0.213 * k, 1.133, 0, 0.151, 0.289, 0.227)
     } else {
-      const dragon = ['dragon', 'drake', 'wyvern'].includes(t),
-        big = ['bear', 'bull', 'boar', 'lion', 'dragon', 'griffin'].includes(t)
-      const legs = t === 'horse' || t === 'stag' || t === 'pegasus' ? 0.51 : 0.298
-      ball(c, 0, legs + 0.193, 0, big ? 0.715 : 0.544, big ? 0.632 : 0.511, 1.098)
-      for (let k of [-1, 1])
-        for (let j of [-1, 1]) {
-          const x = k * (big ? 0.205 : 0.163),
-            z = j * 0.279,
-            move = v.pose === 'run' ? k * j * 0.134 : 0
-          beam(b, x, legs + 0.174, z, x, 0.089, z + move, 0.134)
-          box(l, x, 0.068, z + move + 0.036, 0.151, 0.128, 0.204)
+      // Quadruped proportions, gait, joints and muzzle depend on anatomy.
+      const dragon = ['dragon', 'drake', 'wyvern'].includes(t)
+      const heavy = ['bear', 'bull', 'boar', 'lion', 'dragon', 'griffin'].includes(t)
+      const horse = t === 'horse' || t === 'pegasus',
+        deer = t === 'stag',
+        hooves = horse || deer || t === 'bull' || t === 'boar'
+      const legs = horse || deer ? 0.52 : t === 'boar' ? 0.233 : heavy ? 0.346 : 0.312
+      const radius = heavy ? 0.328 : horse ? 0.277 : 0.239,
+        fy = legs + 0.197,
+        fur = dragon ? l : ivory
+      const feather = t === 'griffin',
+        cat = t === 'lion',
+        canine = t === 'fox' || t === 'wolf'
+      ball(c, 0, fy, 0, radius * 2.19, radius * 1.91, 1.059)
+      ball(tint(c, 1.256), 0, fy - 0.09, 0.029, radius * 1.6, radius * 1.364, 0.769)
+      for (const k of [-1, 1])
+        for (const j of [-1, 1]) {
+          const x = radius * 0.671 * k,
+            z = j * 0.296,
+            step = v.pose === 'run' ? k * j * 0.186 : k * j * 0.031,
+            ankle = z + step
+          const knee = z + step * 0.532 + (j > 0 ? 0.046 : -0.084),
+            H = legs * 0.584,
+            width = radius * (hooves ? 0.432 : 0.556)
+          bud(j > 0 ? c : tint(c, 0.884), x, fy - 0.043, z, 0.254 + 0.09 * Number(heavy), legs + 0.095, 0.337)
+          limb(c, x, fy, z, x, H, knee, width * 1.32, 0.702)
+          bud(b, x, H, knee, width * 0.93, width, 0.121)
+          limb(b, x, H, knee, x, 0.073, ankle, width * 0.783, 0.73)
+          if (hooves) cyl(black, x, 0.055, ankle + 0.023, 0.136, 0.113, 0.741, 8, 0.165)
+          else {
+            bud(c, x, 0.079, ankle + 0.041, 0.185, 0.139, 0.248)
+            for (let toe = -1; toe <= 1; toe++) {
+              bud(tint(c, 1.16), x + 0.044 * toe, 0.057, ankle + 0.13, 0.063, 0.085, 0.087)
+              if (dragon || feather || t === 'bear')
+                cone(ivory, x + 0.045 * toe, 0.042, ankle + 0.183, 0.039, 0.104, 0.037, PI / 2 + 0.226)
+            }
+          }
         }
       if (['pegasus', 'dragon', 'wyvern', 'griffin'].includes(t))
-        wings(t === 'pegasus' ? ivory : c, legs + 0.307, -0.228, 1.1, dragon)
-      const y = legs + 0.403 + (dragon ? 0.184 : 0),
-        z = 0.512
-      bud(c, 0, y - 0.158, 0.355, 0.449, 0.578, 0.444, 0.29)
-      if (t === 'lion' || t === 'griffin') ball(b, 0, y, 0.36, 0.714, 0.752, 0.548)
-      ball(t === 'griffin' ? ivory : c, 0, y, z, 0.46, 0.479, 0.483)
-      ball(t === 'griffin' ? gold : l, 0, y - 0.096, z + 0.169, 0.334, 0.23, 0.376)
-      bud(black, 0, y - 0.051, z + 0.349, 0.111, 0.087, 0.079)
-      eyes(y + 0.027, z + 0.199)
-      for (let k of [-1, 1]) {
-        cone(
-          t === 'fox' ? b : c,
-          0.155 * k,
-          y + 0.218,
-          z - 0.031,
-          0.176,
-          t === 'fox' ? 0.338 : 0.196,
-          0.125,
+        wings(t === 'pegasus' ? ivory : c, legs + 0.318, -0.147, t === 'wyvern' ? 1.336 : 1.123, dragon)
+      const y = fy + (dragon ? 0.495 : horse || deer ? 0.468 : t === 'boar' ? 0.083 : 0.249) + (attack ? -0.057 : 0)
+      const z = (horse || deer ? 0.472 : dragon ? 0.613 : 0.546) + (attack ? 0.114 : 0)
+      const face = feather ? ivory : c
+      const reach = horse || deer ? 0.296 : dragon ? 0.334 : feather ? 0.248 : t === 'bear' ? 0.16 : 0.213
+      const snoutY = y - (horse ? 0.165 : deer ? 0.134 : 0.083)
+      limb(c, 0, fy, 0.222, 0, y, z, radius * 1.684, 0.745)
+      ball(face, 0, y, z, horse || deer ? 0.382 : 0.486, 0.482, 0.483)
+      if (cat || feather || canine || horse) {
+        const m = feather ? ivory : horse || cat ? b : fur
+        if (horse) {
+          for (let j = 0; j < 8; j++)
+            bud(j % 2 ? b : tint(c, 0.33), 0, fy + 0.174 + j * 0.068, 0.142 + j * 0.039, 0.143, 0.193, 0.198, 0.168)
+        } else {
+          for (let j = -4; j <= 4; j++) {
+            const ang = j * (cat ? 0.671 : 0.438)
+            const d = cat ? 0.275 : 0.194
+            bud(
+              tint(m, 1 + 0.126 * sin(j * 5)),
+              d * sin(ang),
+              y - d * cos(ang),
+              z - 0.084,
+              0.215,
+              cat ? 0.335 : 0.266,
+              0.243,
+              0,
+              0,
+              ang,
+            )
+          }
+        }
+      }
+      if (feather) {
+        bud(gold, 0, y - 0.061, z + 0.223, 0.218, 0.137, 0.25)
+        cone(gold, 0, y - 0.129, z + 0.304, 0.076, 0.142, 0.09, 2.804)
+      } else {
+        const jaw = canine ? ivory : dragon ? c : t === 'boar' ? b : l
+        if (horse || deer) limb(l, 0, y, z + 0.082, 0, snoutY, z + reach, 0.278, 0.694)
+        ball(
+          jaw,
           0,
-          0,
-          -k * 0.263,
+          snoutY,
+          z + reach,
+          horse || deer ? 0.243 : dragon ? 0.348 : 0.294,
+          dragon ? 0.182 : 0.196,
+          dragon ? 0.333 : 0.259,
+          horse ? 0.39 : 0,
         )
-        if (['stag', 'bull'].includes(t) || dragon) {
-          beam(ivory, k * 0.123, y + 0.129, 0.463, k * 0.278, y + 0.429, 0.33, 0.056)
-          if (t === 'stag')
+        if (dragon) {
+          bud(black, 0, snoutY - 0.046, z + reach + 0.031, 0.311, 0.094, 0.293)
+          bud(l, 0, snoutY - 0.106, z + reach - 0.032, 0.323, 0.118, 0.371, -0.19)
+          for (let k of [-1, 1]) {
             for (let j = 0; j < 3; j++)
-              beam(
+              cone(
                 ivory,
-                k * (0.156 + 0.052 * j),
-                y + 0.208 + 0.076 * j,
-                0.393,
-                k * (0.236 + 0.058 * j),
-                y + 0.326 + 0.078 * j,
-                0.521,
-                0.04,
+                k * (0.142 - 0.018 * j),
+                snoutY - 0.069,
+                z + reach - 0.022 + 0.051 * j,
+                0.035,
+                0.066,
+                0.037,
+                3.251,
+              )
+            bud(b, k * 0.08, snoutY + 0.044, z + reach + 0.119, 0.063, 0.049, 0.058)
+            for (let j = 0; j < 3; j++)
+              gem(a, 0.215 * k, y + 0.03 * j, z + 0.072 - 0.076 * j, 0.104, 0.233, 0.136, -0.47, 0, -k * 0.765)
+          }
+        } else if (hooves) {
+          if (t === 'bull' || t === 'boar') bud('#bb7764', 0, snoutY, z + reach + 0.097, 0.244, 0.133, 0.106)
+          for (const k of [-1, 1]) bud(black, k * 0.054, snoutY + 0.012, z + reach + 0.124, 0.049, 0.052, 0.056)
+          if (t === 'bull') ring(gold, 0, snoutY - 0.064, z + reach + 0.166, 0.114)
+        } else {
+          bud(black, 0, snoutY + 0.044, z + reach + 0.11, 0.119, 0.076, 0.074)
+          for (let k of [-1, 1])
+            beam(b, 0, snoutY - 0.037, z + reach + 0.127, k * 0.077, snoutY - 0.045, z + reach + 0.101, 0.014)
+        }
+      }
+      for (let k of [-1, 1]) {
+        const x = (deer || horse ? 0.115 : 0.13) * k,
+          Z = z + (horse || deer ? 0.161 : 0.195)
+        ball(black, x, y + 0.034, Z, 0.072, 0.087, 0.059)
+        if (dragon || feather) halo(() => bud(v.eyeColor || gold, x, y + 0.029, Z + 0.026, 0.048, 0.053, 0.023))
+        bud(ivory, x + 0.009, y + 0.054, Z + 0.029, 0.021, 0.022, 0.018)
+        if (canine || dragon || feather || cat)
+          limb(dragon ? b : l, x * 0.56, y + 0.073, Z + 0.018, x * 1.53, y + 0.135, Z - 0.089, 0.053, 0.85)
+        if (t === 'bear') {
+          ball(c, k * 0.181, y + 0.179, z - 0.043, 0.181, 0.198, 0.118)
+          bud(b, k * 0.18, y + 0.181, z + 0.014, 0.105, 0.115, 0.031)
+        } else if (!feather && !dragon) {
+          const H = canine ? 0.344 : horse ? 0.224 : 0.177
+          cone(t === 'fox' ? b : c, k * 0.158, y + 0.199, z - 0.059, 0.169, H, 0.152, 0, 0, -k * 0.306)
+          cone(b, k * 0.158, y + 0.195, z - 0.019, 0.095, H * 0.653, 0.094, 0, 0, -k * 0.306)
+        }
+        if (t === 'bull' || deer || dragon) {
+          const X = deer ? 0.287 : t === 'bull' ? 0.398 : 0.289
+          limb(ivory, k * 0.115, y + 0.14, z - 0.073, k * X, y + 0.282, z - 0.174, 0.117, 0.559)
+          limb(
+            ivory,
+            k * X,
+            y + 0.282,
+            z - 0.174,
+            k * (X + 0.064),
+            y + (deer ? 0.538 : 0.469),
+            z + (dragon ? -0.418 : -0.116),
+            0.072,
+            0.047,
+          )
+          if (deer)
+            for (let j = 0; j < 3; j++)
+              limb(
+                ivory,
+                k * (0.186 + j * 0.06),
+                y + 0.174 + j * 0.081,
+                z - 0.087 - j * 0.026,
+                k * (0.265 + j * 0.073),
+                y + 0.343 + j * 0.073,
+                z + 0.074,
+                0.041,
+                0.068,
               )
         }
-        if (t === 'boar' || t === 'bull' || dragon)
-          cone(ivory, k * 0.162, y - 0.052, 0.793, 0.087, 0.222, 0.085, -0.156)
+        if (t === 'boar') limb(ivory, k * 0.104, y - 0.118, z + 0.244, k * 0.184, y + 0.057, z + 0.316, 0.071, 0.08)
       }
       if (dragon) {
-        for (let j = 0; j < 7; j++) {
-          const w = 0.323 - j * 0.037
-          bud(c, 0.152 * sin(j * 0.56), legs + 0.166 - j * 0.029, -0.41 - j * 0.112, w, w, 0.303)
-          cone(a, 0.152 * sin(j * 0.56), legs + 0.422 - j * 0.056, -0.41 - j * 0.112, 0.132, 0.236, 0.173)
+        for (let j = 0; j < 8; j++) {
+          const w = 0.315 - j * 0.036
+          bud(c, 0.173 * sin(j * 0.564), fy - 0.017 - j * 0.029, -0.392 - j * 0.108, w, w, 0.291)
+          cone(a, 0.173 * sin(j * 0.564), fy + 0.196 - j * 0.047, -0.392 - j * 0.108, 0.119, 0.224, 0.133, -0.406)
         }
-      } else
-        bud(
-          t === 'fox' ? ivory : b,
-          0,
-          legs + 0.221,
-          -0.541,
-          t === 'fox' ? 0.269 : 0.127,
-          0.137,
-          0.564,
-          t === 'horse' ? -0.948 : 0.593,
-        )
+        for (let j = 0; j < 5; j++)
+          cone(a, 0, y + 0.163 - j * 0.071, z - 0.132 - j * 0.094, 0.119, 0.192, 0.145, -0.572)
+      } else if (horse) {
+        for (let j = -1; j <= 1; j++) bud(b, j * 0.056, fy - 0.166, -0.585, 0.106, 0.657, 0.178, 0.344, 0, -j * 0.105)
+      } else if (t !== 'bear') {
+        const thick = t === 'fox' ? 0.264 : 0.144
+        bud(c, 0, fy + 0.09, -0.634, thick, thick, 0.502, 0.44)
+        bud(t === 'fox' ? ivory : b, 0, fy + 0.196, -0.854, thick * 0.786, thick * 0.803, 0.272, 0.53)
+      }
     }
     const gear = get(v.weapon),
       suit = get(v.armour)
@@ -1916,6 +2552,7 @@ export function model(def, instance = {}, resolve) {
       k = v.kind
     v = { ...v, color: hex(v.color), variant: i }
     if (t !== 'custom' && t !== 'assembly') {
+      if (drawExpansion(v, kit, false)) return assemble(v, depth)
       if (k === 'hero' || k === 'monster' || k === 'pose') actor(v)
       else if (k === 'wall' || k === 'roof') partition(v)
       else if (k === 'light')
@@ -1955,28 +2592,5 @@ export function model(def, instance = {}, resolve) {
     assemble(v, depth)
   }
   draw({ ...def, ...instance })
-  for (let i = 0; i < 2; i++) {
-    const b = buffers[i]
-    if (!b.p.length) continue
-    const g = new T.BufferGeometry()
-    g.setAttribute('position', new T.Float32BufferAttribute(b.p, 3))
-    g.setAttribute('color', new T.Float32BufferAttribute(b.c, 3))
-    g.computeVertexNormals()
-    g.computeBoundingBox()
-    g.computeBoundingSphere()
-    const material = i
-      ? new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide })
-      : new T.MeshStandardMaterial({
-          vertexColors: true,
-          roughness: 0.87,
-          metalness: 0.035,
-          flatShading: true,
-          side: T.DoubleSide,
-        })
-    const mesh = new T.Mesh(g, material)
-    mesh.castShadow = mesh.receiveShadow = !i
-    mesh.name = def.name || def.id || 'Custom'
-    root.add(mesh)
-  }
-  return root
+  return mesh.finishMesh()
 }

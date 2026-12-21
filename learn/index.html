@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en-AU">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#102d2a" />
+    <title>TableVeil · Walkthroughs</title>
+    <link rel="icon" href="../icons/mark.svg" />
+    <link rel="stylesheet" href="./guide.css" />
+  </head>
+  <body>
+    <header>
+      <a href="../" class="brand" aria-label="Return to TableVeil"
+        ><img src="../icons/mark.svg" alt="" /><span>TableVeil</span></a
+      >
+      <span class="divider"></span>
+      <span class="subtitle">Walkthroughs</span>
+      <button id="lessons" aria-controls="library" aria-expanded="false"><i data-icon="book-open"></i>Lessons</button>
+      <a id="exit" href="../"><i data-icon="arrow-left"></i><span>Back to map</span></a>
+    </header>
+    <main>
+      <div id="shade" hidden></div>
+      <aside id="library" aria-label="Lessons">
+        <div class="heading">
+          <h2>Lessons</h2>
+          <span id="count"></span><button id="close" aria-label="Close lessons"><i data-icon="x"></i></button>
+        </div>
+        <label class="search"
+          ><i data-icon="search"></i
+          ><input type="search" id="search" placeholder="Find a tool or gesture" aria-label="Search lessons"
+        /></label>
+        <nav id="roles" aria-label="Filter by role"></nav>
+        <div id="topics"></div>
+      </aside>
+      <section id="lesson">
+        <div class="intro">
+          <div>
+            <div id="section"></div>
+            <h1 id="title"></h1>
+          </div>
+          <button id="practice" aria-pressed="false"><i data-icon="hand"></i><span>Try it</span></button>
+        </div>
+        <div id="stage">
+          <div id="surface">
+            <canvas id="canvas" aria-label="3D practice scene"></canvas>
+            <div id="fallback" hidden>Enable WebGL 2 to see the 3D map. The lesson controls still work.</div>
+            <div id="labels"></div>
+            <div id="card" hidden></div>
+            <div id="curtain" hidden><img src="../icons/mark.svg" alt="" /><span>Intermission</span></div>
+            <div id="dial" hidden aria-hidden="true">
+              <div class="rim"></div>
+              <div class="needle"></div>
+              <output></output><small>Turn</small>
+            </div>
+            <div id="handles" hidden aria-hidden="true">
+              <span id="lift"><i data-icon="chevrons-up-down"></i>Lift</span>
+              <span id="edge"><i data-icon="chevrons-up-down"></i><b></b></span>
+            </div>
+            <svg id="trail" aria-hidden="true"><path id="path" /></svg>
+            <div id="destination"></div>
+            <div id="start"></div>
+            <div id="hint"></div>
+          </div>
+          <div id="stageBar">
+            <span id="badge"><b></b>Practice map</span><span id="status"></span>
+          </div>
+          <div id="sim"></div>
+          <div id="pointer"><i data-icon="pointer"></i></div>
+          <div id="other"></div>
+        </div>
+        <div id="bottom">
+          <div id="scrub"></div>
+          <div class="step">
+            <span id="counter"></span>
+            <h2 id="action"></h2>
+          </div>
+          <p id="instruction" aria-live="polite"></p>
+          <div id="controls">
+            <button id="again" aria-label="Restart lesson" title="Restart"><i data-icon="rotate-ccw"></i></button>
+            <button id="prev" aria-label="Previous step" title="Previous step">
+              <i data-icon="chevron-left"></i>
+            </button>
+            <button id="play"></button>
+            <button id="next" aria-label="Next step" title="Next step"><i data-icon="chevron-right"></i></button>
+            <button id="speed" title="Playback speed" aria-label="Change playback speed">1×</button>
+          </div>
+          <div class="note">
+            <span id="note">Practice only · Your live session and files stay unchanged.</span
+            ><button id="forward">Next lesson <i data-icon="arrow-right"></i></button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="./guide.js"></script>
+  </body>
+</html>

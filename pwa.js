@@ -1,5 +1,5 @@
 /* App installation and versioned offline cache. Never reload a client on an unsolicited update. */
-export const VERSION = 'v2026.12.22.1';
+export const VERSION = 'v2026.12.22.2';
 const root = new URL('./', import.meta.url)
 const studio = location.href.startsWith(new URL('studio/', root).href)
 const appName = studio ? 'TableVeil Studio' : 'TableVeil'
@@ -239,7 +239,7 @@ async function act(action) {
           ? 'Missing or damaged files include ' +
               r.missing.slice(0, 3).join(', ') +
               '. Reconnect and repair or update.'
-          : 'TableVeil and Studio are ready offline. Open saved worlds on this device to check your own imported content.',
+          : 'TableVeil, Studio and Walkthroughs are ready offline. Open saved worlds on this device to check your own imported content.',
       )
       await storage()
     } else if (action === 'check') {

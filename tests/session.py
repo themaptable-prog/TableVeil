@@ -48,6 +48,145 @@ def waitFrame(p):
 
 errors = []
 tabs = {}
+
+
+# Project coordinates using the running camera. This read-only observer is
+# appended to the in-memory test response, never to the distributed app.
+def observe(request):
+    if request.request.url != base + "app.js":
+        return route(request)
+    source = (root / "app.js").read_text(encoding="utf8")
+    request.fulfill(
+        content_type="text/javascript",
+        body=source
+        + """
+    window.sceneProbe = {
+      hero(id=session.assigned) {
+        const hero=shown.items.find(i=>i.id===id)
+        return hero && {...pos(hero),id:hero.id,rot:hero.rot||0}
+      },
+      point(target=false) {
+        const hero=shown.items.find(i=>i.id===session.assigned)
+        const point=target ? view.project({...hero,x:hero.x-1}) : view.project(hero, .6*hero.scale)
+        return [Math.round(point.x),Math.round(point.y)]
+      },
+      count(){ return session.markers.length }
+    }
+    """,
+    )
+
+
+def drag_touch(device, kind, x=None, y=None):
+    points = [] if kind == "touchEnd" else [{"x": x, "y": y, "id": 1}]
+    device.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+
+def check_player_tools(player, host):
+    dial = player.locator("#facing")
+    pending = player.locator("#labels .pending")
+    trace = player.locator(".tag.distance")
+    marker = "#labels .marker"
+    # The character sheet is available on demand. Focus also centres larger maps.
+    button(player, "pc", ".dock").tap()
+    expect(hPanel(player)).to_contain_text("Character view")
+    player.locator('#sheet button[data-a^="focus:"]').first.tap()
+    expect(panel(player)).not_to_be_visible()
+    player.evaluate(
+        "new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)))"
+    )
+    hero = player.evaluate("sceneProbe.hero()")
+    start = player.evaluate("sceneProbe.point()")
+    target = player.evaluate("sceneProbe.point(true)")
+    log("Touch locations", start, target)
+    device = player.context.new_cdp_session(player)
+
+    # A normal tap on the miniature enables targeting and facing, no menu.
+    player.touchscreen.tap(*start)
+    expect(dial).to_be_visible()
+    expect(pending).to_contain_text("Pick target")
+    expect(panel(player)).not_to_be_visible()
+    rect = dial.bounding_box()
+    cx, cy = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
+    r = int(rect["width"] * 0.34)
+    drag_touch(device, "touchStart", cx, cy + r)
+    drag_touch(device, "touchMove", cx + r * 0.7, cy + r * 0.7)
+    drag_touch(device, "touchMove", cx + r, cy)
+    drag_touch(device, "touchEnd")
+    expected = (hero["rot"] + 90) % 360
+    host.wait_for_function(
+        "([id,angle])=>Math.abs(sceneProbe.hero(id).rot-angle)<2",
+        arg=[hero["id"], expected],
+    )
+    player.wait_for_function(
+        "angle=>Math.abs(sceneProbe.hero().rot-angle)<2", arg=expected
+    )
+    assert all(
+        player.evaluate("sceneProbe.hero()")[k] == hero[k] for k in ("x", "y", "z")
+    )
+    assert abs(float(dial.get_attribute("aria-valuenow")) - expected) < 2
+    assert host.evaluate("sceneProbe.count()") == 0
+    expect(panel(player)).not_to_be_visible()
+    player.touchscreen.tap(*start)
+    expect(dial).not_to_be_visible()
+    expect(pending).to_have_count(0)
+    expect(panel(player)).not_to_be_visible()
+    log("Player toggled aiming, turned 90° and held position")
+
+    # Preview a request without releasing the finger. No remote marker or
+    # menu should appear until release and an explicit send.
+    player.touchscreen.tap(*start)
+    expect(dial).to_be_visible()
+    drag_touch(device, "touchStart", *start)
+    drag_touch(device, "touchMove", *target)
+    expect(trace).to_be_visible()
+    expect(trace).to_contain_text("1 grid")
+    expect(trace).to_contain_text("5 ft")
+    expect(panel(player)).not_to_be_visible()
+    assert host.evaluate("sceneProbe.count()") == 0
+    snap(player, "touch-preview")
+    drag_touch(device, "touchEnd")
+    device.detach()
+    expect(trace).not_to_be_visible()
+    expect(hPanel(player)).to_contain_text("Mark a point")
+    assert host.evaluate("sceneProbe.count()") == 0
+    sheet(player, "marktype:Attack")
+    sheet(player, "send")
+    for tab in (player, host):
+        expect(tab.locator(marker)).to_have_count(1)
+        expect(tab.locator(marker)).to_contain_text("Attack")
+    log("Touch preview stayed local and opened the marker menu on release")
+
+    button(player, "markersVisible", ".rightbar").tap()
+    expect(player.locator(marker)).to_have_count(0)
+    expect(host.locator(marker)).to_have_count(1)
+    assert player.evaluate("sceneProbe.count()") == 1
+    button(player, "markersVisible", ".rightbar").tap()
+    expect(player.locator(marker)).to_have_count(1)
+    press(player, "marks", ".dock")
+    expect(button(player, "clearMarkers", "#panel")).to_contain_text("Clear mine")
+    sheet(player, "clearMarkers")
+    expect(player.locator("#sheet")).to_contain_text("No open requests")
+    expect(host.locator(marker)).to_have_count(0)
+    close(player)
+    log("Marker visibility was local and Clear mine reached the host")
+
+    for action in ("ping", "attack"):
+        press(player, action, ".dock")
+        player.touchscreen.tap(*target)
+        expect(hPanel(player)).to_contain_text("Mark")
+        sheet(player, "send")
+    expect(host.locator(marker)).to_have_count(2)
+    press(host, "marks", ".dock")
+    expect(button(host, "clearMarkers", "#panel")).to_contain_text("Clear all")
+    sheet(host, "clearMarkers")
+    expect(host.locator("#sheet")).to_contain_text("No open requests")
+    expect(player.locator(marker)).to_have_count(0)
+    assert player.evaluate("sceneProbe.count()") == 0
+    close(host)
+    log("Host cleared multiple requests")
+    return hero, target
+
+
 with sync_playwright() as pw:
     browser = launch(pw)
     context = browser.new_context(
@@ -58,9 +197,9 @@ with sync_playwright() as pw:
         service_workers="block",
     )
     context.set_default_timeout(28000)
-    context.route("**/*", route)
+    context.route("**/*", observe)
     context.add_init_script(
-        """localStorage.setItem('tableveil.prefs',JSON.stringify({opts:{quality:'low'}}))"""
+        """localStorage.setItem('tableveil.prefs',JSON.stringify({opts:{quality:'low',reducedMotion:true}}))"""
     )
 
     def page(role="host", path=""):
@@ -125,12 +264,9 @@ with sync_playwright() as pw:
         close(h)
         close(p)
         snap(p, "player")
+        original, target = check_player_tools(p, h)
         press(p, "moveask")
-        for x, y in [(190, 360), (178, 382), (232, 360), (208, 320), (140, 345)]:
-            p.touchscreen.tap(x, y)
-            p.wait_for_timeout(250)
-            if button(p, "send", "#sheet").count():
-                break
+        p.touchscreen.tap(*target)
         expect(hPanel(p)).to_contain_text("Mark")
         snap(p, "aim")
         sheet(p, "send")
@@ -140,6 +276,7 @@ with sync_playwright() as pw:
         snap(h, "marker")
         h.locator('#sheet button[data-a^="approve:"]').first.click()
         expect(h.locator('#sheet button[data-a^="approve:"]')).to_have_count(0)
+        p.wait_for_function("x=>sceneProbe.hero().x===x", arg=original["x"] - 1)
         close(h)
         close(p)
         press(p, "marks", ".dock")

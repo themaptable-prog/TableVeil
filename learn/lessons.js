@@ -1,0 +1,2564 @@
+// Each entry is a small, replayable sequence of controls and map operations.
+// A step can be played forward, practised, or sought to by rebuilding its prior state.
+export const roles = { all: 'All', player: 'Player', host: 'Host', dm: 'Co-DM', table: 'Table', studio: 'Studio' }
+export const starts = { all: 'aim', player: 'aim', host: 'move', dm: 'queue', table: 'display', studio: 'parts' }
+export const lessons = []
+const all = 'host dm player table studio',
+  play = 'host dm player',
+  dm = 'host dm',
+  host = 'host',
+  studio = 'studio',
+  guest = 'player dm table',
+  screen = 'host dm table'
+let group
+function topic(id, who, title, icon, scene, steps, initial = {}) {
+  const search = [title, group, ...steps.flatMap((s) => [s.label, s.help, ...(s.alts || [])])].join(' ').toLowerCase()
+  lessons.push({ id, roles: who.split(' '), title, icon, scene, steps, initial, group, search })
+}
+function step(type, label, help, effect, extras = {}) {
+  return { type, label, help, effect: typeof effect === 'string' ? { status: effect } : effect || {}, ...extras }
+}
+const press = (label, help, effect, ...alts) => step('button', label, help, effect, { alts })
+const tap = (label, from, help, effect) => step('tap', label, help, effect, { from })
+const drag = (label, from, to, help, effect, type = 'drag') => step(type, label, help, effect, { from, to })
+const slide = (label, from, to, max, help, effect, inc = 1, min = 0) =>
+  step('slide', label, help, effect, { from, to, max, min, inc })
+const type = (label, value, help, effect) => step('text', label, help, effect, { value })
+const menu = () => press('Menu', 'Open the menu at the top of the map.', 'TableVeil', 'Session')
+const display = () => press('Display', 'Open View settings for this screen.', 'View settings', 'Lighting')
+const session = () => press('Session', 'Open Session with the group icon at the top of the map.', 'Session', 'Menu')
+const place = () => press('Place', 'Open the catalogue from Move or Build.', 'Place a piece', 'Heroes', 'Pieces')
+const chooseHero = () =>
+  tap('Select Bryn', 'hero', 'Tap the knight to select this miniature.', {
+    pick: ['hero'],
+    dial: 'hero',
+    labels: { hero: 'Bryn' },
+  })
+const chooseTile = () =>
+  tap('Select one tile', 'two', 'Tap a grid face once. The gold outline marks exactly one square.', {
+    pick: ['two'],
+    status: '1 tile',
+  })
+const details = () =>
+  press(
+    'Details',
+    'Open the selected piece’s details to change its state.',
+    { dial: null, status: 'Piece details' },
+    'Move',
+  )
+const playerAim = () =>
+  tap(
+    'Tap your hero',
+    'hero',
+    'Tap Bryn once. Your dial appears and a line points to the target. Tap Bryn again to cancel.',
+    { aim: true, attention: true, dial: 'hero', status: 'Aiming', labels: null },
+  )
+const pin = () =>
+  tap('Set the target', 'three', 'Tap the end of the line to place a tentative marker. Its controls open now.', {
+    aim: false,
+    dial: null,
+    pin: true,
+    status: 'Mark a point',
+  })
+const spin = (limited) =>
+  drag(
+    'Drag the dial',
+    'hero',
+    'hero',
+    limited
+      ? 'Drag around the ring to change your facing. The host shares the turn without moving your miniature.'
+      : 'Drag around the ring. DMs can turn a selected piece freely.',
+    { turn: 180, dial: 'hero', status: 'Facing changed' },
+    'turn',
+  )
+const send = () =>
+  press(
+    'Send marker',
+    'Send your request. Your hero stays in place until a DM approves a move.',
+    { status: 'Sent to DM' },
+    'Cancel',
+  )
+
+group = 'Playing at the table'
+topic(
+  'aim',
+  play,
+  'Aim from your hero',
+  'crosshair',
+  'party',
+  [
+    playerAim(),
+    pin(),
+    press(
+      'Move',
+      'Choose the request type. Move asks the DM to place you at the marked point.',
+      { attention: false, status: 'Move · 3 grids by ground' },
+      'Attention',
+      'Attack',
+    ),
+    send(),
+    press('Marks', 'Review your open markers. A DM can resolve your request from Requests.', '1 request', 'Hero'),
+  ],
+  { labels: { hero: 'Bryn' } },
+)
+topic('spin', play, 'Face a new direction', 'rotate-3d', 'party', [
+  playerAim(),
+  spin(true),
+  drag(
+    'Keep turning',
+    'hero',
+    'hero',
+    'Player turns start fast. After about ten seconds of sustained spinning the rate slows to 60° per second.',
+    { turn: 240, status: 'Slower turn rate' },
+    'turn',
+  ),
+  press(
+    'Rest 30 seconds',
+    'This rehearsal skips the wait. A 30-second break restores five seconds of fast turning. Further spins postpone it.',
+    '30 seconds · Recovering',
+  ),
+  press('Rest 60 seconds', 'After a full minute at rest the fast turn allowance resets.', 'One minute · Full speed'),
+  tap('Tap Bryn again', 'hero', 'Dismiss the dial and aiming line without placing a request.', {
+    aim: false,
+    dial: null,
+    status: 'Aim off',
+  }),
+])
+topic('trace', play, 'Drag to aim and measure', 'ruler', 'party', [
+  playerAim(),
+  press(
+    'Attack',
+    'Tap the current action to cycle through Attention, Attack and Move. You can also use the action toolbar.',
+    { attack: true, attention: false, status: 'Attack' },
+  ),
+  drag(
+    'Drag to the wolf',
+    'two',
+    'wolf',
+    'Drag across the map to preview targets. The direct line and the route over tiles use the world’s grid scale.',
+    { aim: false, dial: null, pin: true, status: 'Attack · 4 grids by ground' },
+  ),
+  press(
+    'Cancel',
+    'Cancel the point to leave the map unchanged. Attack markers communicate intent without applying game rules.',
+    { pin: false, status: 'No request sent' },
+    'Send marker',
+  ),
+])
+topic('targets', play, 'Attack, attention and height', 'map-pin', 'party', [
+  press(
+    'Attention',
+    'Choose Attention to point something out. Mark a visible surface, object or character.',
+    { attention: true, aim: true },
+    'Attack',
+    'Move',
+  ),
+  pin(),
+  drag(
+    'Drag above the tile',
+    'three',
+    'highGoal',
+    'Drag vertically after placing the point. The upright segment shows how far the point floats above ground.',
+    { lift: 1, status: 'Height +1 grid' },
+  ),
+  slide(
+    'Height above target',
+    1,
+    2,
+    4,
+    'Fine tune the height to 2 grids. The direct line reaches the floating point. The ground line ends at its anchor.',
+    { lift: 2, status: '3 grids · 15 ft direct' },
+    0.25,
+  ),
+  press(
+    'Cancel',
+    'Dismiss the preview without sending it.',
+    { lift: 0, pin: false, attention: false },
+    'Send marker',
+  ),
+  press(
+    'Attack',
+    'Choose Attack before tapping an enemy, or switch types in the marker panel.',
+    { aim: true, attack: true },
+    'Attention',
+    'Move',
+  ),
+  tap('Mark the wolf', 'wolf', 'A request can only start on something your character can see.', {
+    aim: false,
+    pin: true,
+  }),
+  send(),
+])
+topic(
+  'clear',
+  play,
+  'Hide or clear markers',
+  'eye-off',
+  'party',
+  [
+    press(
+      'Markers',
+      'Toggle the on-map marker control off. Hiding markers keeps your requests intact.',
+      { pin: false, multiMark: false, status: 'Hidden on this screen' },
+      'Cutaway',
+    ),
+    press(
+      'Markers',
+      'Turn the display back on to see the same markers.',
+      { pin: true, multiMark: true, status: '2 requests' },
+      'Cutaway',
+    ),
+    press('Marks', 'Open Marks as a player or Requests as a DM.', 'Move · Attention', 'Hero'),
+    press('Find', 'Frame the selected request to check its destination.', { panX: 1, zoom: 0.65 }, 'Clear'),
+    press('Clear', 'Remove just this request.', { pin: false, panX: 0, zoom: 1, status: '1 remaining' }, 'Find'),
+    press(
+      'Clear mine',
+      'Clear all of your own markers. A DM with move permission uses Clear all to remove the table’s requests.',
+      { multiMark: false, status: 'No requests' },
+    ),
+  ],
+  { pin: true, multiMark: true },
+)
+topic(
+  'requests',
+  dm,
+  'Resolve movement requests',
+  'flag',
+  'party',
+  [
+    press('Requests', 'In Move, check the player name and the action they sent.', 'Bryn · Move', 'Pieces'),
+    press(
+      'Find',
+      'Check the direct distance and the surface path. Review raised markers carefully before moving.',
+      { panX: 1, zoom: 0.8, status: 'Surface · 3 grids' },
+      'Clear',
+    ),
+    press(
+      'Move character',
+      'Approve the requested destination. If the hero or target has changed, ask for a fresh marker.',
+      { pin: false, heroAt: [1, 0], zoom: 1, panX: 0, status: 'Bryn moved' },
+      'Clear',
+    ),
+    press(
+      'Clear',
+      'Attention and Attack are signals. Clear them after the group acts.',
+      { multiMark: false, status: 'No requests' },
+      'Find',
+    ),
+  ],
+  { pin: true, multiMark: true },
+)
+topic('focus', 'player', 'Find or edit your character', 'focus', 'party', [
+  press('Hero', 'Open Hero from the Play toolbar. You can only select your assigned character.', 'Character view'),
+  press(
+    'Bryn',
+    'Tap your name to focus on your miniature.',
+    { zoom: 0.64, panX: -1, labels: { hero: 'Bryn' } },
+    'Edit character',
+  ),
+  press('Hero', 'Open Hero again to access the miniature editor.', 'Character view'),
+  press(
+    'Edit character',
+    'Change your miniature and choose Send to DM. Only the host can apply the updated appearance.',
+    { status: 'Waiting for DM', look: { head: 'hood', color: '#648b76' } },
+  ),
+])
+topic(
+  'view',
+  dm,
+  'See through a character’s eyes',
+  'scan-eye',
+  'gate',
+  [
+    press(
+      'Play',
+      'Switch from the full DM scene to a filtered view. The marked trap is private.',
+      { filtered: 'party', labels: {}, status: 'Whole party' },
+      'Build',
+      'Move',
+    ),
+    press('View as', 'Select a single character to preview only that viewpoint.', 'Character view'),
+    press(
+      'Bryn',
+      'The closed door blocks the wolf. Camera movement never grants sight through a door.',
+      { filtered: 'hero', labels: { hero: 'Bryn' } },
+      'Whole party',
+    ),
+    press('Move', 'Return to the DM view to operate the door.', { filtered: null, labels: { trap: 'Host only' } }),
+    tap('Select the door', 'door', 'Choose the door, then open Details.', { pick: ['door'] }),
+    press('Open', 'Rotate the door out of the sight line.', { open: true, pick: [] }, 'Lock'),
+    press('Play', 'Preview Bryn again. An open door now permits sight of the wolf.', {
+      filtered: 'hero',
+      labels: { wolf: 'Visible' },
+    }),
+  ],
+  { labels: { trap: 'Host only' } },
+)
+
+group = 'Camera and display'
+topic('camera', play, 'Pan, orbit and zoom', 'hand', 'brook', [
+  drag(
+    'Pan the map',
+    'screen',
+    'screenRight',
+    'Drag empty ground with one finger or the left mouse button. The world moves with you.',
+    { panX: -1.3 },
+  ),
+  drag(
+    'Orbit the view',
+    'screen',
+    'screenRight',
+    'Drag with two fingers or the right mouse button to rotate around the scene.',
+    { angleCam: 1.17, panX: 0 },
+    'orbit',
+  ),
+  drag(
+    'Pinch to zoom',
+    'screen',
+    'screenRight',
+    'Spread two fingers or scroll the mouse wheel to zoom in. Pinch together to zoom out.',
+    { zoom: 0.65 },
+    'pinch',
+  ),
+  press('Overhead', 'Tap the compass to look straight down.', { pitch: 1.566, angleCam: 0, zoom: 1 }, 'Frame map'),
+  press(
+    'Frame map',
+    'Re-centre the camera whenever you lose your place.',
+    { pitch: 0.7, angleCam: 0.37, zoom: 1 },
+    'Overhead',
+  ),
+])
+topic('swap', play, 'Swap camera controls', 'rotate-cw', 'brook', [
+  menu(),
+  display(),
+  press(
+    'Swap controls',
+    'Swap both touch and mouse gestures. Pinch and wheel zoom stay the same.',
+    'One finger · Orbit',
+    'Cutaway',
+  ),
+  drag(
+    'Orbit with one finger',
+    'screen',
+    'screenRight',
+    'Drag with one finger or the left button to turn the view. Two fingers or the right button now pan.',
+    { angleCam: 1.28 },
+  ),
+  press('Swap controls', 'Switch back to one-finger and left-button panning.', 'One finger · Pan'),
+])
+topic(
+  'screen',
+  play,
+  'Grid, names and screenshots',
+  'grid-3x3',
+  'brook',
+  [
+    menu(),
+    display(),
+    slide(
+      'Grid opacity',
+      0.35,
+      0,
+      1,
+      'Fade the grid to zero for a clean composition. Raise it again to reveal the lines.',
+      { grid: 0 },
+      0.05,
+    ),
+    press('Names', 'Switch name labels off for an uncluttered view.', { labels: {} }, 'Grid'),
+    press('Fullscreen', 'Use more of the available display where supported.', { zoom: 0.84 }, 'Hide tools'),
+    press(
+      'Hide tools',
+      'Hide the toolbars. The remaining restore icon brings them back.',
+      'Tools hidden',
+      'Fullscreen',
+    ),
+    press('Show tools', 'Return to the display options.', 'Tools visible'),
+    press(
+      'Save image',
+      'Save the 3D view. A DM image may show private pieces. This example leaves your files alone.',
+      'Example · TableVeil-map.png',
+    ),
+  ],
+  { labels: { hero: 'Bryn', friend: 'Ash' }, grid: 0.35 },
+)
+topic(
+  'detail',
+  play,
+  'Manage detail and motion',
+  'settings-2',
+  'brook',
+  [
+    menu(),
+    display(),
+    press(
+      'Low',
+      'Select Low detail to reduce rendering work on a phone. Visibility permissions stay the same.',
+      'Detail · Low',
+      'Auto',
+      'High',
+    ),
+    press('Still effects', 'Freeze motion locally without changing anyone else’s weather.', {
+      still: true,
+      status: 'Still effects on',
+    }),
+    press('Still effects', 'Resume moving water and particles on your screen.', {
+      still: false,
+      status: 'Motion on',
+    }),
+  ],
+  { weather: 'rain' },
+)
+topic(
+  'keys',
+  dm,
+  'Desktop shortcuts',
+  'laptop',
+  'party',
+  [
+    press('B', 'Press B for Build. G toggles grid lines.', { status: 'Build' }),
+    press('G', 'Toggle the grid. Press G again to show it.', { grid: 0, status: 'Grid hidden' }),
+    press('M', 'Press M to return to Move.', { status: 'Move' }),
+    tap('Select a crate', 'crate', 'Select a piece with a click.', { pick: ['crate'] }),
+    press(
+      'Delete',
+      'Delete removes the selected piece when editing is allowed. Escape closes a sheet or cancels a tool.',
+      { pick: [], noBox: true },
+    ),
+    press('Ctrl + Z', 'Undo with Ctrl or Cmd plus Z. Add Shift for Redo.', { noBox: false }),
+    press('P', 'P previews a character or party in Play. F frames the map.', { filtered: 'party', status: 'Play' }),
+    press('F', 'Recover the full scene in the current view.', { zoom: 1, angleCam: 0.37 }),
+  ],
+  { zoom: 0.72 },
+)
+topic(
+  'cutaway',
+  dm,
+  'Look past roofs and floors',
+  'layers',
+  'build',
+  [
+    press('Cutaway', 'Toggle the on-map cutaway control. Centre the camera on the area you need to see.', {
+      roof: false,
+      status: 'Roof out of the way',
+    }),
+    press('Cutaway', 'Restore the obstructing roof. This changes your camera only.', { roof: true }),
+    display(),
+    press(
+      'Lower',
+      'Under Floors, slice the view below a roof to reach a covered surface.',
+      { roof: false, status: 'Lower level' },
+      'Raise',
+      'All',
+    ),
+    press('Raise', 'Bring the next height into view.', { roof: true, status: 'Upper level' }, 'Lower', 'All'),
+    press('All', 'Restore all levels when you finish editing.', 'All levels'),
+  ],
+  { wall: true, roof: true },
+)
+
+group = 'Moving pieces'
+topic('move', dm, 'Move and turn a miniature', 'move', 'party', [
+  press('Move', 'Use Move for pieces. Structural changes belong in Build.', 'Move mode', 'Build', 'Play'),
+  chooseHero(),
+  spin(false),
+  drag(
+    'Drag Bryn',
+    'hero',
+    'three',
+    'Press the miniature, drag to the target tile and release. Start on clear ground to pan instead.',
+    { heroAt: [1, 0], dial: null, status: 'Moved · 1 piece' },
+  ),
+  press(
+    'Details',
+    'Open Details for precision controls. A tap on a miniature can stay focused on the map.',
+    'Bryn · Details',
+    'Move',
+  ),
+  slide(
+    'Elevation',
+    0,
+    1,
+    4,
+    'Raise the miniature by one grid. Use X and Z for horizontal adjustments.',
+    { heroAt: [1, 0, 1] },
+    0.25,
+  ),
+  press('Undo', 'Undo the most recent edit. This returns Bryn to ground level.', { heroAt: [1, 0] }, 'Redo'),
+])
+topic('queue', dm, 'Move several pieces in order', 'rows-3', 'party', [
+  press(
+    'Multi',
+    'Enable multiple selection in Move. The order of your taps becomes the placement order.',
+    'Select pieces',
+  ),
+  tap('Choose Bryn', 'hero', 'Select the knight first.', { pick: ['hero'], numbered: true, status: '1 · Bryn' }),
+  tap('Add the wolf', 'wolf', 'Tap the wolf second. Tap a selected piece again to remove it from the group.', {
+    pick: ['hero', 'wolf'],
+    status: '1 Bryn · 2 Wolf',
+  }),
+  press(
+    'Move in order',
+    'The first piece waits for a destination. Co-DMs queue moves in a draft.',
+    { status: 'Next · Bryn' },
+    'Cancel',
+  ),
+  tap('Place Bryn', 'one', 'Tap a tile to place Bryn. The wolf is now next.', {
+    heroAt: [-1, 0],
+    pick: ['wolf'],
+    status: 'Next · Wolf',
+  }),
+  press(
+    'Undo step',
+    'Undo the placement to return Bryn to the front of the queue.',
+    { heroAt: [-1, 1], pick: ['hero', 'wolf'], status: 'Next · Bryn' },
+    'Cancel',
+  ),
+  tap('Place Bryn again', 'two', 'Choose a different tile. Cancel stops the remaining placements.', {
+    heroAt: [0, 0],
+    pick: ['wolf'],
+    status: 'Next · Wolf',
+  }),
+  tap('Place the wolf', 'three', 'Finish the ordered move by selecting the last destination.', {
+    wolfAt: [1, 0],
+    pick: [],
+    status: 'Queue complete',
+  }),
+  press('Done', 'Choose Done for a live move. In a draft, choose Review draft and Apply when ready.', {
+    status: 'Two pieces moved',
+  }),
+])
+topic(
+  'skip',
+  dm,
+  'Skip or cancel queued moves',
+  'flag',
+  'party',
+  [
+    press('Group', 'After using Multi, open Group to check placement order.', 'Selected pieces'),
+    press(
+      '2 · Wolf',
+      'Tap a name under Placement order to remove it. Tap that piece on the map to add it back at the end.',
+      { pick: ['hero', 'crate'], status: 'Bryn · Crate' },
+    ),
+    press('Move in order', 'Start with the first piece in the remaining list.', { status: 'Next · Bryn' }),
+    press(
+      'Skip',
+      'Leave the current piece where it is and continue with the next one.',
+      { pick: ['crate'], status: 'Next · Crate' },
+      'Undo step',
+      'Cancel',
+    ),
+    press(
+      'Cancel',
+      'Cancel stops placement. Earlier moves stay in the map or draft. Use Undo step before cancelling to undo a placement.',
+      { pick: [], status: 'Queue closed' },
+      'Skip',
+    ),
+  ],
+  { pick: ['hero', 'wolf', 'crate'], numbered: true },
+)
+topic(
+  'group',
+  dm,
+  'Edit several pieces at once',
+  'layers',
+  'light',
+  [
+    press('Multi', 'Use Multi to collect pieces, including lights and effects.', { status: 'Tap each piece' }),
+    tap('Select the lantern', 'lamp', 'Add the light.', { pick: ['lamp'], numbered: true }),
+    tap('Add the crate', 'crate', 'Select the crate. The dial turns a multi-selection together.', {
+      pick: ['lamp', 'crate'],
+      dial: 'crate',
+    }),
+    drag(
+      'Turn the group',
+      'crate',
+      'crate',
+      'Drag around the dial. Each selected piece rotates around its own centre.',
+      { groupTurn: true, turn: 180 },
+      'turn',
+    ),
+    press(
+      'Group',
+      'Open the group controls. Hide and Show change shared visibility. Host-only restrictions remain in force.',
+      { dial: null },
+      'Move in order',
+    ),
+    press(
+      'Raise',
+      'Raise each piece by one grid step. Lower reverses the direction.',
+      { crateAt: [-2, 0, 0.5], lampAt: [0, 0, 0.5] },
+      'Lower',
+    ),
+    press(
+      'Lights off',
+      'Power changes apply to the selected lights and effects. Other objects keep their state.',
+      { lit: false },
+      'Lights on',
+    ),
+    press(
+      'Copy',
+      'Copy the group. The copies are now selected.',
+      { groupCopy: true, pick: ['clone', 'copy'] },
+      'Clear',
+    ),
+    press(
+      'Delete',
+      'Confirm removal of the copies. Clear would only drop the selection.',
+      { groupCopy: false, pick: [] },
+      'Clear',
+    ),
+  ],
+  { night: true },
+)
+topic('destination', dm, 'Choose a destination by tapping', 'map-pin', 'party', [
+  chooseHero(),
+  press(
+    'Move',
+    'Instead of dragging a miniature, select Move. A pending tag remains until you choose a destination.',
+    { pending: 'hero', pendingText: '1 · Pick destination', pick: [], labels: null, dial: null },
+    'Details',
+  ),
+  tap('Choose a tile', 'three', 'Tap the supporting surface to move. Cancel leaves the piece where it was.', {
+    heroAt: [1, 0],
+    pending: null,
+    status: 'Bryn moved',
+  }),
+])
+topic('catalogue', dm, 'Find and place a prop', 'box', 'build', [
+  place(),
+  press(
+    'Prop',
+    'Choose a category. The collection filter narrows the list further.',
+    'Category · Prop',
+    'Monster',
+    'Hero',
+  ),
+  press('Wilds', 'Use Wilds for trees and shrubs. The page arrows browse more variations.', 'Collection · Wilds'),
+  type('Search', 'pine', 'Type pine to search across categories.', 'Pine · Wilds'),
+  press('Pine', 'Pick a design thumbnail to take it to the map.', 'Tap a surface', 'Birch'),
+  tap('Place the pine', 'two', 'Tap a supporting tile. End placement when you have enough copies.', {
+    place: 'pine',
+    status: 'Pine placed',
+  }),
+  press('Cancel tool', 'Leave the placement tool. Recent designs stay available in the catalogue.', 'Select mode'),
+])
+topic('details', dm, 'Edit, copy and delete', 'copy', 'party', [
+  tap('Select the crate', 'crate', 'Tap the crate, then open Details.', { pick: ['crate'] }),
+  details(),
+  type('Display name', 'Supplies', 'Name this instance so you can find it through Pieces.', {
+    labels: { crate: 'Supplies' },
+  }),
+  press('Main colour', 'Choose a new colour for this piece.', { box: { color: '#488492' } }),
+  slide('Size', 1, 1.5, 3, 'Scale the object without editing its source design.', { boxScale: 1.5 }, 0.05),
+  press('Copy', 'Duplicate the selected piece. Move the copy into its own space.', { copy: 'crate', pick: ['copy'] }),
+  press('Delete piece', 'Remove the duplicate. Undo and Redo are available from Menu.', { copy: null, pick: [] }),
+  press('Undo', 'Restore the deleted copy.', { copy: 'crate' }, 'Redo'),
+])
+topic('roster', dm, 'Find and highlight pieces', 'list-filter', 'party', [
+  press('Pieces', 'When a piece is hard to see, open the roster in Move.', 'Scene pieces', 'Place'),
+  type('Find', 'wolf', 'Search by name. The list also shows the piece’s group and position.', 'Wolf · Monster'),
+  press('Wolf', 'Open the wolf from the roster to frame it and inspect its properties.', {
+    pick: ['wolf'],
+    zoom: 0.58,
+    panX: 1,
+  }),
+  press('Group', 'Assign a group such as NPC, Monster, Trap or Important.', {
+    labels: { wolf: 'Important' },
+    zoom: 1,
+    panX: 0,
+  }),
+  press(
+    'Favourite',
+    'Pin the design to Favourites in the catalogue. This is separate from freezing a revision.',
+    'Saved to Favourites',
+  ),
+  display(),
+  press('Important', 'Under Highlight choose one or more groups. Toggle a group again to remove the emphasis.', {
+    pick: ['wolf'],
+    labels: { wolf: 'Important' },
+  }),
+])
+topic('doors', dm, 'Doors, locks and chests', 'door-open', 'light', [
+  tap('Select the chest', 'chest', 'Select a chest or door with an opening state.', { pick: ['chest'] }),
+  details(),
+  press('Lock', 'Lock the moving part. Unlock it before changing the angle.', 'Chest locked', 'Open'),
+  press('Unlock', 'Allow the part to move again.', 'Chest unlocked', 'Open'),
+  press(
+    'Open',
+    'Open the lid. Doors can change a character’s sight as they move.',
+    { open: true, angle: 90 },
+    'Lock',
+  ),
+  slide('Opening angle', 90, 45, 115, 'Set the opening angle to 45 degrees for a half-open chest.', { angle: 45 }),
+  press('Close', 'Return the lid to its resting state.', { open: false, angle: 0 }),
+])
+topic('carrier', dm, 'Link a rider to a boat', 'link', 'boat', [
+  chooseHero(),
+  details(),
+  press('Move with another piece', 'Choose the rider first, then select the boat as its carrier.', {
+    labels: null,
+    pending: 'hero',
+    pendingText: '1 · Pick carrier',
+  }),
+  tap('Tap the boat', [0.63, 0, 0.18], 'The rider now keeps its offset from the boat.', {
+    pick: ['boat'],
+    pending: null,
+    status: 'Rider linked',
+  }),
+  drag(
+    'Sail together',
+    [0.53, 0, 0.22],
+    'right',
+    'Drag the carrier. Linked pieces travel with it and turn together.',
+    { heroAt: [1.5, 0, 0.29], boatAt: [1.5, 0, 0], status: 'Both pieces moved' },
+  ),
+  press('Detach from carrier', 'Select the rider and detach it in Details to move it independently.', {
+    pick: ['hero'],
+    status: 'Detached',
+  }),
+])
+topic(
+  'senses',
+  dm,
+  'Lighting and special sight',
+  'eye',
+  'gate',
+  [
+    press('Normal', 'In a dark room Bryn sees the nearby lantern. The wolf is outside its normal reach.', {
+      filtered: 'hero',
+      sight: 'normal',
+      status: 'Normal sight',
+    }),
+    press('Low', 'Give Bryn low light sight. Light sources reach twice as far for that character.', {
+      sight: 'low',
+      status: 'Low light',
+    }),
+    press('Dark', 'Dark sight lets a character see nearby targets even in darkness.', {
+      sight: 'dark',
+      status: 'Dark sight',
+    }),
+    press('Invisible', 'Set the wolf to Invisible in the DM view. Here is Bryn’s resulting view.', {
+      invisible: true,
+      status: 'Wolf concealed',
+    }),
+    press('True', 'True sight reveals invisible pieces in range. Obstacles and host-only secrets still apply.', {
+      sight: 'true',
+      status: 'Wolf visible',
+    }),
+  ],
+  { night: true, noDoor: true },
+)
+topic('private', host, 'Keep a surprise private', 'lock', 'party', [
+  place(),
+  press(
+    'Place privately',
+    'Enable this before placing a new secret. A previously shared piece may already be known.',
+    { status: 'Private placement' },
+  ),
+  press('Trap', 'Choose a trap from the catalogue.', 'Tap to place privately'),
+  tap('Place the trap', 'next', 'The DM gets a private indicator. Even co-DMs do not receive this piece.', {
+    trap: true,
+    labels: { trap: 'Host only' },
+  }),
+  press('Preview Table', 'Check the published view. Both the trap and hidden pieces stay off the table.', {
+    trap: false,
+    labels: {},
+    status: 'Public view',
+  }),
+  press('Pieces', 'Back in Move use Pieces to return to the secret.', { trap: true, labels: { trap: 'Host only' } }),
+  press('Host only', 'Toggle Host only off when ready to share. A hidden piece also needs Hidden switched off.', {
+    labels: { trap: 'Shared' },
+  }),
+])
+
+group = 'Building maps'
+topic('sculpt', dm, 'Sculpt one grid face', 'mountain', 'build', [
+  press(
+    'Build',
+    'Enter Build. Start with the sculpting tool to change terrain height.',
+    'Build mode',
+    'Move',
+    'Play',
+  ),
+  tap('Select one tile', 'two', 'Tap one grid face. The Lift and side handles appear on the map.', {
+    pick: ['two'],
+    handles: 'North',
+  }),
+  drag(
+    'Pull the height handle',
+    'lift',
+    'liftUp',
+    'Drag Lift upward to raise the selected tile. Drag down to lower it, or use the hand tool in Sculpt.',
+    { rise: 1, status: 'Height +1 grid' },
+  ),
+  press('Lower', 'Use the down control for a smaller adjustment.', { rise: 0.75, status: 'Height +¾ grid' }, 'Raise'),
+  press(
+    'Grid step',
+    'In Sculpt set the step to half a grid. A quarter or three-quarter step also works.',
+    'Step · ½',
+  ),
+  press(
+    'Raise',
+    'Each press now raises the selected tile by half a grid.',
+    { rise: 1.25, status: 'Height +1¼ grids' },
+    'Lower',
+  ),
+])
+topic(
+  'plane',
+  dm,
+  'Select a connected plane',
+  'layers',
+  'build',
+  [
+    chooseTile(),
+    tap(
+      'Tap the face again',
+      'two',
+      'Expand to touching faces on this plane. Raised ledges stay outside the selection.',
+      { pick: ['one', 'two', 'three'], status: 'Connected plane' },
+    ),
+    tap('Remove the middle', 'two', 'Multi switches on automatically. Tap a selected tile to toggle it out.', {
+      pick: ['one', 'three'],
+      status: '2 tiles',
+    }),
+    tap('Add a separate tile', 'left', 'Pick another surface to extend the selection.', {
+      pick: ['one', 'three', 'left'],
+      status: '3 tiles',
+    }),
+    press('Cancel tool', 'Clear the group before selecting another area.', { pick: [] }),
+  ],
+  { plane: true },
+)
+topic('box', dm, 'Select opposite corners', 'square-dashed', 'build', [
+  press('Box', 'Use Box to select a rectangle instead of a single tile.', 'Choose first corner', 'Multi'),
+  tap(
+    'Set the first corner',
+    'start',
+    'The first corner stays marked while TableVeil waits for the opposite corner.',
+    { pending: 'start', pendingText: '1 · Pick opposite corner', pick: ['start'], status: 'Choose second corner' },
+  ),
+  tap('Set the second corner', 'end', 'The outline expands to the complete rectangle.', {
+    pending: null,
+    pick: ['start', 'one', [-1, -1], 'two', [0, 1], [0, -1], 'three', 'next', 'end'],
+    status: '9 tiles',
+  }),
+  press('Cancel tool', 'Clear the completed selection or cancel a pending corner.', { pick: [] }),
+])
+topic(
+  'handle',
+  dm,
+  'Use the side handle',
+  'chevrons-up-down',
+  'build',
+  [
+    tap(
+      'Choose the block',
+      [0, 0, 1],
+      'Select a raised block in Sculpt. The handle next to Lift shows the active edge.',
+      { pick: ['two'], handles: 'North' },
+    ),
+    tap('Tap the edge', 'edge', 'Tap to cycle North, East, South and West. Stop on East.', {
+      handles: 'East',
+      side: true,
+    }),
+    drag('Drag right', 'edge', 'edgeOut', 'Drag the edge handle right to pull the block out by one grid.', {
+      extend: true,
+      pick: ['three'],
+      status: 'Pulled out',
+    }),
+    drag('Drag left', 'edge', 'edgeIn', 'Drag the same handle left to remove the outer layer.', {
+      extend: false,
+      pick: ['two'],
+      status: 'Pushed in',
+    }),
+  ],
+  { rise: 1 },
+)
+topic(
+  'sides',
+  dm,
+  'Push and pull block sides',
+  'cuboid',
+  'build',
+  [
+    tap(
+      'Pick a side',
+      [0.48, 0, 0.68],
+      'Aim at a raised block’s side. The horizontal control follows the chosen face.',
+      { pick: ['two'], side: true, status: 'East side' },
+    ),
+    drag(
+      'Pull outward',
+      [0.48, 0, 0.66],
+      [1.5, 0, 0.66],
+      'Pull out one block beyond the selected side. You can also use Pull out in Sculpt.',
+      { extend: true, pick: ['three'], status: 'Extended east' },
+    ),
+    press('Push in', 'Remove the outside layer from that direction.', { extend: false, pick: ['two'] }, 'Pull out'),
+  ],
+  { rise: 1, angleCam: 0.94 },
+)
+topic('slope', dm, 'Make a ramp or corner', 'triangle', 'build', [
+  chooseTile(),
+  press('Sculpt', 'In Gradient, choose the side or corner you want to lift.', 'Gradient', 'Surfaces'),
+  press('North side', 'Choose the two north corners together. The other end stays level.', {
+    status: 'North side · ½ grid',
+  }),
+  press('Slope +', 'Raise the north side by half a grid.', { slope: 0.5, status: 'Half slope' }, 'Slope −'),
+  press(
+    'Slope +',
+    'Raise it another half grid to create a full-height ramp.',
+    { slope: 1, status: 'One-grid ramp' },
+    'Slope −',
+  ),
+  press('Flatten', 'Reset all four corners to their base elevation.', { slope: 0, status: 'Level surface' }),
+])
+topic('ceiling', dm, 'Cut a tile and stack floors', 'square-stack', 'build', [
+  chooseTile(),
+  press('Delete', 'Remove the selected tile. Move any characters clear before removing their support.', {
+    hole: true,
+    pick: [],
+  }),
+  tap('Select empty space', 'two', 'Tap the blank cell at the current working height.', { pick: ['two'] }),
+  press('Build on empty space', 'Add a block at the empty location.', { hole: false }),
+  press('Ceiling +3', 'Stack a ceiling above this tile. Use floor slicing to reach the lower level.', {
+    ceiling: true,
+    status: 'Upper level · +3',
+  }),
+])
+topic(
+  'surface',
+  dm,
+  'Change a single surface',
+  'paint-bucket',
+  'build',
+  [
+    tap('Choose the top', [0, 0, 1], 'Select the top face of a raised block.', { pick: ['two'] }),
+    press('Surfaces', 'Browse textures or select a material from the list.', 'Material', 'Sculpt'),
+    press('Planks', 'Select planks and keep Face set to Top.', 'Top · Planks', 'Stone'),
+    press(
+      'One face',
+      'Apply wood to the top. The sides keep their original material.',
+      { face: 'planks' },
+      'Whole block',
+    ),
+    press(
+      'Whole block',
+      'Replace the block’s material on every face. Face overrides are cleared.',
+      { face: null, block: 'planks' },
+      'One face',
+    ),
+  ],
+  { rise: 1 },
+)
+for (const [id, title, icon, name, source, fx] of [
+  ['paint', 'Paint a path', 'paintbrush', 'Paving', 'Surfaces', { brush: 'paving' }],
+  ['trees', 'Paint a row of trees', 'trees', 'Pine', 'Place', { brushProp: 'pine' }],
+  ['flames', 'Paint fire and effects', 'flame', 'Fire', 'Effects', { effects: 'fire', many: true }],
+]) {
+  topic(id, dm, title, icon, 'build', [
+    press(source, 'In Build, choose the kind of brush you want to use.', source),
+    press(name, 'Select ' + name.toLowerCase() + ' as your brush.', 'Brush · ' + name),
+    press('Paint', 'Enable continuous painting. Start on the first tile of the stroke.', { status: 'Paint on' }),
+    drag(
+      'Paint across three tiles',
+      'one',
+      'three',
+      'Press and drag across the highlighted route. Lift to finish this stroke.',
+      { ...fx, status: 'Stroke applied' },
+    ),
+    press(
+      'Undo',
+      'Undo the last stroke to recover the previous tiles.',
+      { brush: null, brushProp: null, effects: null, status: 'Stroke undone' },
+      'Redo',
+    ),
+    press(
+      'Redo',
+      'Redo the stroke. Leave Paint when you want to move the camera again.',
+      { ...fx, status: 'Stroke restored' },
+      'Undo',
+    ),
+  ])
+}
+topic('brush', dm, 'Control brush size and spacing', 'brush', 'build', [
+  press(
+    'Brush settings',
+    'Select Pine from Place. Before painting, use the gear beside Paint or the Brush button.',
+    'Paint brush',
+    'Paint',
+  ),
+  press(
+    '3 tiles',
+    'Set Brush width. Choose one, three, five or seven tiles and a round or square shape.',
+    { status: '3 tiles' },
+    '1 tile',
+    '5 tiles',
+  ),
+  press('Square', 'Choose Square to reach across the entire brush footprint.', { status: '3 × 3 tiles' }, 'Round'),
+  press('2 grids', 'Set Min. spacing so neighbouring trees have room.', { status: 'Spacing · 2 grids' }, '1 grid'),
+  press(
+    'Vary size & turn',
+    'Vary individual trees for a natural line. Allow stacking lets you paint over occupied spots.',
+    { status: 'Variation on' },
+    'Allow stacking',
+  ),
+  press('Paint', 'Start the brush. Leave the brush to resume normal camera controls.', 'Paint · Pine'),
+  drag('Plant a grove', 'one', 'three', 'Paint a short row. Release to commit the stroke in one edit.', {
+    brushWide: true,
+    status: 'Grove planted',
+  }),
+  press('Done', 'Leave painting mode. Use Undo to remove the whole stroke.', 'Brush stopped', 'Undo'),
+])
+topic('masonry', dm, 'Paint walls and roofs', 'brick-wall', 'build', [
+  place(),
+  press('Stone wall', 'In Build, open Place, select the Wall category and choose stone wall.', 'Tap to place'),
+  press('Brush settings', 'Set the brush width and choose the edge for the wall.', 'Grid line', 'Paint'),
+  press('North', 'Use the north grid line for each touched tile.', { status: 'North edge' }, 'East'),
+  press('Paint', 'Enable the brush. Matching segments follow the selected grid line.', 'Wall brush'),
+  drag('Paint the wall', 'one', 'three', 'Drag over the row and release to build the wall.', { wall: true }),
+  press(
+    'Straw roof',
+    'Leave the brush, choose a roof in Place and enable Paint again. Roof height follows the surface.',
+    { status: 'Roof brush' },
+  ),
+  drag('Paint the roof', 'one', 'three', 'Sweep across the row again. Remove unneeded segments from Walls.', {
+    roof: true,
+  }),
+  press('Done', 'Return to ordinary selection.', 'Brush stopped'),
+])
+topic(
+  'river',
+  dm,
+  'Carve a stream or a pool',
+  'waves',
+  'build',
+  [
+    press('Surfaces', 'Start with a line of selected tiles. Open Surfaces.', '3 tiles', 'Sculpt'),
+    press('Water', 'Pick water, acid or lava. Each has its own animated surface.', 'Water', 'Acid', 'Lava'),
+    slide('Liquid depth', 0.25, 0.75, 2, 'Set the channel depth to three quarters of a grid.', { depth: 0.75 }, 0.05),
+    press(
+      'Dig & fill',
+      'Dig into the chosen tiles and fill the trench. Fill alone leaves the ground elevation unchanged.',
+      { river: true, pick: [], status: 'Water · ¾ grid' },
+      'Fill',
+    ),
+    slide(
+      'Current direction',
+      60,
+      90,
+      360,
+      'Align the current with the channel. Direction is measured in degrees.',
+      { flow: 90 },
+      15,
+    ),
+    slide('Flow speed', 1, 0, 3, 'Set flow speed to zero for a still pool.', { flowSpeed: 0 }, 0.1),
+    press('Drain liquid', 'Remove the liquid while retaining the trench.', { river: false, drained: true }),
+  ],
+  { pick: ['one', 'two', 'three'] },
+)
+topic(
+  'walls',
+  dm,
+  'Construct a door and roof',
+  'brick-wall',
+  'build',
+  [
+    press('Walls', 'With a row selected, choose the wall type and the grid line to build on.', 'Walls & roofs'),
+    press('North', 'Choose North for one edge. Perimeter follows the outside of an area.', 'North edge', 'Perimeter'),
+    press('Build', 'Create one wall segment on each selected grid line.', { wall: true, pick: [] }, 'Remove'),
+    tap('Choose the centre', 'two', 'Select the centre tile, then choose Door in Structure.', { pick: ['two'] }),
+    press('Door', 'Use Build on the same grid line to replace that section with a door.', { wall: 'door', pick: [] }),
+    press('Roof', 'Select the row again and choose a roof. Build places it above the tiles.', { roof: true }),
+    press('Remove', 'Choose the matching structure type and remove it from those tiles.', { roof: false }, 'Build'),
+  ],
+  { pick: ['one', 'two', 'three'] },
+)
+topic(
+  'stamp',
+  dm,
+  'Stamp a copied area',
+  'copy-plus',
+  'build',
+  [
+    chooseTile(),
+    press('More', 'Open Build tools. Selected pieces, materials and heights travel together.', 'Build tools'),
+    press(
+      'Copy area',
+      'Capture the current selection. Here the square contains a pine.',
+      '1 tile · 1 piece',
+      'Stamp',
+    ),
+    press(
+      'Stamp',
+      'Start placement. Stamping replaces the destination surface and adds copies of the pieces.',
+      { pending: 'place', pendingText: '1 · Pick stamp location' },
+      'Copy area',
+    ),
+    tap('Choose a destination', 'three', 'Place the duplicate beside the original. Undo reverses the edit.', {
+      copy: 'pine',
+      pick: [],
+      pending: null,
+    }),
+  ],
+  { place: 'pine' },
+)
+topic(
+  'scatter',
+  dm,
+  'Scatter natural props',
+  'trees',
+  'build',
+  [
+    press('More', 'Select an area and open More. Under Scatter choose an object.', 'Scatter'),
+    press('Pine', 'Select a pine or another prop that fits the location.', 'Object · Pine'),
+    slide(
+      'Coverage',
+      0.35,
+      0.65,
+      1,
+      'Raise coverage to make an area denser. Leave space for miniatures.',
+      { status: '65% coverage' },
+      0.05,
+    ),
+    press('Fill selection', 'Scatter copies through the area. Undo before trying a different density.', {
+      scatter: true,
+      pick: [],
+      status: 'Pines scattered',
+    }),
+  ],
+  { pick: ['start', 'one', [-1, -1], 'two', [0, 1], [0, -1], 'three', 'next', 'end', 'left'] },
+)
+topic(
+  'seal',
+  host,
+  'Withhold an area',
+  'lock',
+  'build',
+  [
+    press('More', 'Select the surfaces to withhold before sharing your world.', 'Build tools'),
+    press(
+      'Host only',
+      'Withhold selected tiles and their current contents. The host keeps the full map.',
+      { status: 'Host only · 2 tiles' },
+      'Share tiles',
+    ),
+    press('Preview Table', 'Check the published result. The stored private area stays on the host.', {
+      privateArea: true,
+      pick: [],
+      place: null,
+      status: 'Public preview',
+    }),
+    press(
+      'Share tiles',
+      'Back in Build, reselect the area and share it. Separately private pieces need their own reveal.',
+      { privateArea: false, place: 'chest', status: 'Area shared' },
+    ),
+  ],
+  { pick: ['two', 'three'], place: 'chest' },
+)
+
+group = 'Light, weather and effects'
+topic('sun', dm, 'Set the sun and work light', 'sun', 'brook', [
+  press(
+    'Lighting',
+    'Open Lighting in Menu. These settings affect the shared scene when published.',
+    'Light & weather',
+  ),
+  press('Dusk', 'Use a preset as your starting point.', { warm: true, sun: 1.1, ambient: 0.92 }, 'Day', 'Night'),
+  slide(
+    'Sun direction',
+    135,
+    270,
+    360,
+    'Turn the light around the map. Sun colour controls its tint.',
+    { sunX: -10 },
+    15,
+  ),
+  slide('Sun elevation', 47, 15, 90, 'Lower the angle for light from the horizon.', { elevation: 2 }),
+  slide(
+    'Ambient light',
+    0.45,
+    0.2,
+    1.6,
+    'Reduce the background light to .2. Sun strength controls the direct light.',
+    { ambient: 0.42 },
+    0.05,
+  ),
+  press(
+    'Work light',
+    'In Build, temporarily brighten your own view while you edit.',
+    { work: true, status: 'Builder view' },
+    'Cursor lamp',
+  ),
+  press(
+    'Cursor lamp',
+    'Turn off Work light and try a cursor lamp. Move the cursor away to inspect the true lighting.',
+    { work: false, cursor: true, status: 'Temporary lamp' },
+  ),
+])
+topic('weather', dm, 'Set weather and haze', 'cloud-rain', 'brook', [
+  press('Lighting', 'Open Weather inside Light & weather. Choose conditions for the whole scene.', 'Weather'),
+  press('Rain', 'Rain falls across exposed tiles.', { weather: 'rain' }, 'Wind', 'Snow'),
+  press(
+    'Storm',
+    'Combine rain and lightning. Choose Still effects in Display to freeze motion.',
+    { weather: 'storm', warm: true },
+    'Clear',
+  ),
+  slide('Haze', 0.1, 0.6, 1, 'Increase haze to soften distant objects.', { fog: true }, 0.05),
+  press('Clear', 'Return to clear weather. Reset haze separately if needed.', { weather: 'clear', fog: false }),
+])
+topic(
+  'lamp',
+  dm,
+  'Adjust a lantern',
+  'lightbulb',
+  'light',
+  [
+    tap('Select the lantern', 'lamp', 'Choose an existing light, or use Light sources to place one.', {
+      pick: ['lamp'],
+    }),
+    details(),
+    press('Turn on', 'Toggle the light on. Carried torches and lanterns can also be switched.', { lit: true }),
+    slide(
+      'Light reach',
+      2,
+      6,
+      12,
+      'Set the range to six grids. Double-check the result from a character’s perspective.',
+      { reach: 6 },
+      0.5,
+    ),
+    slide('Intensity', 1, 3, 5, 'Raise intensity for a brighter centre.', { brightness: 6 }, 0.1),
+    press('Light colour', 'Choose a cooler tint. Beam width and Falloff further shape a light.', {
+      lightColour: '#69cbff',
+    }),
+    press('Turn off', 'Switch the lantern off without deleting it.', { lit: false }),
+  ],
+  { night: true, lit: false, reach: 2 },
+)
+topic('effects', dm, 'Shape a local effect', 'sparkles', 'build', [
+  press('Effects', 'Choose an effect in Build. An effect is a movable piece on your map.', 'Effects'),
+  press('Smoke', 'Select a smoke volume.', 'Tap a surface', 'Fire', 'Mist'),
+  tap('Place smoke', 'two', 'Place one effect at the centre. Find it again through Pieces if needed.', {
+    effects: 'smoke',
+  }),
+  slide(
+    'Height',
+    1,
+    2,
+    4,
+    'In Details set the effect’s height. Radius controls its width.',
+    { fx: { height: 2, radius: 1.2 } },
+    0.1,
+  ),
+  slide(
+    'Density',
+    0.6,
+    1,
+    1,
+    'Increase particle density. Speed and opacity control movement and transparency.',
+    { fx: { height: 2, radius: 1.2, density: 1 } },
+    0.05,
+  ),
+  press('Turn off', 'Turn off the effect to keep it ready for later.', { effects: null }),
+])
+topic(
+  'cues',
+  dm,
+  'Record and replay a cue',
+  'sparkle',
+  'light',
+  [
+    press(
+      'Scene cues',
+      'In Build → More, capture lighting, weather, poses and supported object states.',
+      'Scene cues',
+    ),
+    press(
+      'Save current scene',
+      'Save the current lit lantern and shut chest. Cues stay on this device.',
+      'Name the cue',
+    ),
+    type('Name', 'Arrival', 'Choose a memorable cue name.', 'Arrival saved'),
+    press('Open', 'Change the chest and switch the lantern off in Details.', {
+      open: true,
+      lit: false,
+      status: 'Changed state',
+    }),
+    press(
+      'Arrival',
+      'Run the saved cue. Existing pieces return to the recorded state without changing position or secrecy.',
+      { open: false, lit: true, status: 'Cue recalled' },
+    ),
+    press('Delete cue', 'Remove the cue when it is no longer needed. The map stays as it is.', 'Cue removed'),
+  ],
+  { night: true },
+)
+
+group = 'Miniatures and the waiting room'
+const panel = (heading, detail, status = heading, icon = 'check') => ({ status, card: [heading, detail, icon] })
+const buildA = { body: 'broad', arms: 'bracers', legs: 'greaves', skin: '#a36a48' }
+const faceA = { head: 'hair', pose: 'stand', weapon: 'none', hair: '#7b3c1b', eyeColor: '#387e86' }
+const lookA = { ...faceA, face: 'smiling', eyeSpacing: 1.2 }
+topic('hero', play, 'Make a character', 'user-round-plus', 'hero', [
+  press(
+    'Hero',
+    'Open Choose character while waiting, or Heroes in Move. Start on the Hero tab.',
+    'Character creator',
+    'Body',
+    'Face',
+  ),
+  press(
+    'Mage',
+    'Pick Mage as your starting style. Changing styles resets clothing and proportions.',
+    { actor: 'mage' },
+    'Knight',
+    'Scout',
+  ),
+  type('Name', 'Sage', 'Give the miniature a name. Here we’ll call our mage Sage.', { labels: { hero: 'Sage' } }),
+  press(
+    'Wave',
+    'Choose a pose. The staff follows the arm when the pose changes.',
+    { look: { pose: 'wave' } },
+    'Guard',
+    'Run',
+  ),
+  drag(
+    'Orbit the model',
+    'screen',
+    'screenRight',
+    'In the character creator, drag to turn the preview. Pinch or use + and − to zoom.',
+    { angleCam: 2.9 },
+  ),
+  press(
+    'Frame',
+    'Frame returns the miniature to view. Spin rotates the preview automatically.',
+    { angleCam: 0.35, zoom: 1 },
+    'Spin',
+  ),
+  press('Save', 'Keep Sage and the scene on this device. You can return to either from Saved.', {
+    status: 'Saved locally',
+  }),
+])
+topic(
+  'body',
+  play,
+  'Adjust build and proportions',
+  'person-standing',
+  'hero',
+  [
+    press('Body', 'Choose Body to change the silhouette and skin colour.', 'Body', 'Hero', 'Face'),
+    press(
+      'Broad',
+      'Choose Broad in Build. Try different builds before tuning the proportions.',
+      { look: { body: 'broad' } },
+      'Slim',
+      'Stout',
+    ),
+    press('Bracers', 'Set Arms to Bracers, Legs to Greaves and choose a skin colour.', { look: buildA }),
+    slide(
+      'Height',
+      1,
+      1.2,
+      1.4,
+      'Set height to 1.2 for a taller miniature.',
+      { look: { ...buildA, heightScale: 1.2 } },
+      0.05,
+      0.7,
+    ),
+    slide(
+      'Width',
+      1,
+      0.8,
+      1.4,
+      'Narrow the torso to .8. Head size has its own control.',
+      { look: { ...buildA, heightScale: 1.2, widthScale: 0.8 } },
+      0.05,
+      0.7,
+    ),
+    press('Save', 'Save the new proportions. You can also keep several versions in Saved.', 'Proportions saved'),
+  ],
+  { actor: 'hero' },
+)
+topic(
+  'face',
+  play,
+  'Sculpt a face',
+  'palette',
+  'hero',
+  [
+    press(
+      'Face',
+      'The Face tab centres the head. The pose and held item are temporarily set aside.',
+      { zoom: 0.38, panY: 1.26, look: faceA },
+      'Body',
+      'Gear',
+    ),
+    press(
+      'Smiling',
+      'Choose a head and expression. Hair, eyes and skin each have a colour picker.',
+      { look: { ...faceA, face: 'smiling' } },
+      'Calm',
+      'Stern',
+    ),
+    slide(
+      'Eye spacing',
+      1,
+      1.2,
+      1.3,
+      'Widen eye spacing. For a stronger expression also adjust brow tilt.',
+      { look: lookA },
+      0.05,
+      0.75,
+    ),
+    slide(
+      'Hair length',
+      1,
+      1.45,
+      1.5,
+      'Lengthen the hair and try a lighter colour. Nose and mouth size adjust independently.',
+      { look: { ...lookA, hairLength: 1.45, hair: '#dcaa46' } },
+      0.05,
+      0.3,
+    ),
+    press('Hero', 'Return to the full miniature. The held item and pose reappear.', {
+      zoom: 1,
+      panY: 0.63,
+      look: { ...lookA, hairLength: 1.45, hair: '#dcaa46', weapon: 'sword', pose: 'guard' },
+    }),
+  ],
+  { actor: 'hero' },
+)
+topic('gear', play, 'Dress and equip a hero', 'shield', 'hero', [
+  press('Gear', 'Open Gear in the miniature creator. Choose a weapon or a handheld light.', 'Gear', 'Face', 'Scene'),
+  press(
+    'Lantern',
+    'Equip a lantern in Weapon or light. It follows the hand.',
+    { look: { weapon: 'lantern' } },
+    'Axe',
+    'Sword',
+  ),
+  press(
+    'None',
+    'Choose None under Armour to see the entire outfit.',
+    { look: { weapon: 'lantern', armour: 'none' } },
+    'Leather',
+    'Plate',
+  ),
+  press('Clothing', 'Choose a deep red fabric. Trim controls the accent colour.', {
+    look: { weapon: 'lantern', armour: 'none', color: '#95354c', accent: '#ffd07a' },
+  }),
+  press('Cloak', 'Try a cloak, then turn the miniature to inspect the fit from the back.', {
+    look: { weapon: 'lantern', armour: 'cloak', color: '#95354c' },
+    angleCam: 2.7,
+  }),
+  press('Save', 'Keep the new outfit in your local gallery.', 'Outfit saved'),
+])
+topic(
+  'diorama',
+  play,
+  'Set the scene around a hero',
+  'tent-tree',
+  'hero',
+  [
+    press(
+      'Scene',
+      'The Scene tab lets you stage a portrait independently of the battle map.',
+      'Scenery preset',
+      'Gear',
+      'Saved',
+    ),
+    press(
+      'Glen',
+      'Pick a preset to replace the scenery. Ground and sky colours adjust separately.',
+      { scene: true },
+      'Night camp',
+    ),
+    press('Add prop', 'Choose a rock under New prop and add it. You can include up to twelve props.', {
+      sceneProp: true,
+      propAt: [0.35, 0.85],
+    }),
+    slide(
+      'Left / right',
+      0.35,
+      1,
+      1.7,
+      'Move the selected rock to the right. Back / front, Turn and Size adjust its placement.',
+      { propAt: [1, 0.85] },
+      0.05,
+      -1.7,
+    ),
+    press('Remove', 'Remove just the selected prop. The other scenery stays.', { sceneProp: false }, 'Add prop'),
+    press(
+      'Save',
+      'Save a copy of this setting with your character. Only the miniature is sent to a DM.',
+      'Portrait saved',
+    ),
+  ],
+  { actor: 'ranger' },
+)
+topic('gallery', play, 'Manage saved characters', 'archive', 'hero', [
+  press(
+    'Saved',
+    'Save your edits before switching characters. Open Saved to see the local gallery.',
+    panel('2 characters', 'Bryn · Sage', 'Gallery', 'archive'),
+  ),
+  press(
+    'Use',
+    'Select Use beside Sage to load the character and stage.',
+    { actor: 'mage', scene: true, card: null, labels: { hero: 'Sage' } },
+    'Delete',
+  ),
+  press(
+    'Save as copy',
+    'In Saved, create an independent copy before changing Sage.',
+    panel('3 characters', 'Original and copy are separate', 'Copy saved', 'copy'),
+    'New hero',
+  ),
+  press(
+    'Delete',
+    'Select Delete beside the extra copy. Confirm appears only for that entry.',
+    panel('Remove the copy?', 'Bryn and Sage will stay', 'Check entry', 'trash-2'),
+    'Use',
+  ),
+  press(
+    'Confirm',
+    'Confirm to remove that saved copy from this device.',
+    panel('2 characters', 'Bryn · Sage', 'Copy removed', 'archive'),
+  ),
+  press('New hero', 'Start another miniature with a fresh look. Save it to add it to this gallery.', {
+    actor: 'hero',
+    scene: false,
+    labels: null,
+    card: null,
+  }),
+])
+topic('sendhero', 'player', 'Request a seat for your hero', 'user-round', 'hero', [
+  press('Choose character', 'Join as Player. While the host prepares the map, choose a character.', 'Waiting room'),
+  press(
+    'Saved',
+    'Pick a local character or create a new one.',
+    panel('Gallery', 'Bryn · Sage', 'Saved characters', 'archive'),
+  ),
+  press('Use', 'Use Sage in this example. Check the name and equipment.', {
+    actor: 'mage',
+    scene: true,
+    card: null,
+    labels: { hero: 'Sage' },
+  }),
+  press(
+    'Send to DM',
+    'Ask the DM to place Sage. Your scenery stays on your device.',
+    { scene: false, ...panel('Sage requested', 'Waiting for placement', 'Sent', 'user-round') },
+    'Save',
+  ),
+  press('Edit character', 'Change a waiting miniature and resend if needed. The host assigns the seat.', {
+    card: null,
+    scene: true,
+    status: 'Editing Sage',
+  }),
+])
+topic('equip', dm, 'Fit gear and change poses', 'sword', 'hero', [
+  chooseHero(),
+  details(),
+  press(
+    'Weapon',
+    'Choose Weapon and select a staff in the catalogue. Supported creatures can equip items too.',
+    { look: { weapon: 'staff' } },
+    'Armour',
+  ),
+  press('Armour', 'Choose Armour and select Leather. Inspect the fit from different angles.', {
+    look: { weapon: 'staff', armour: 'leather' },
+  }),
+  press(
+    'Kneel',
+    'Set Pose to Kneel on a miniature supporting that pose. The equipped items follow.',
+    { look: { weapon: 'staff', armour: 'leather', pose: 'kneel' } },
+    'Stand',
+    'Prone',
+  ),
+  press(
+    'Empty hand',
+    'Remove the held item. No armour similarly removes worn gear.',
+    { look: { weapon: 'none', armour: 'leather', pose: 'kneel' } },
+    'No armour',
+  ),
+  press(
+    'Apply look',
+    'For a larger change, use Customise miniature in Details, change the appearance and apply it.',
+    { look: { ...buildA, pose: 'stand', weapon: 'none', armour: 'none' } },
+  ),
+])
+
+group = 'Worlds and publishing'
+const worlds = () =>
+  press(
+    'Worlds',
+    'Tap the map name, or choose Worlds from Menu.',
+    panel('Your worlds', 'Briarwater · Mill Crossing', 'Saved on this device', 'map'),
+  )
+topic('worlds', host, 'Start a world and set scale', 'map', 'brook', [
+  worlds(),
+  press(
+    'New world',
+    'Create a separate world. Choose a smaller grid on slower devices.',
+    panel('New world', '9 × 9 to 33 × 33', 'Grid size', 'grid-3x3'),
+    'Import',
+  ),
+  press(
+    '13 × 13',
+    'Choose thirteen grids per side. The demonstration shows just the centre.',
+    panel('13 × 13', 'Choose a starting arena', '169 tiles', 'grid-3x3'),
+    '9 × 9',
+    '21 × 21',
+  ),
+  press('Blank grid', 'Start empty or choose a themed arena. Players need a public character to see this map.', {
+    empty: true,
+    card: null,
+    blank: true,
+  }),
+  type('Name', 'Meadow', 'Reopen Worlds and name the new map.', { status: 'Meadow' }),
+  slide(
+    'Feet per grid',
+    5,
+    10,
+    30,
+    'Set ten feet per square. Marker distances use this scale.',
+    panel('2 grids · 20 ft', 'Scale changed for this map', '10 ft per grid', 'ruler'),
+    1,
+    1,
+  ),
+  press(
+    'Duplicate',
+    'Create another copy before trying changes. Switch maps under On this device.',
+    panel('Meadow copy', 'Saved alongside Meadow', '2 versions', 'copy'),
+  ),
+])
+topic('backup', host, 'Back up and recover a world', 'file-archive', 'brook', [
+  worlds(),
+  press(
+    'Back up',
+    'Save a private .tvworld file with map, hidden pieces and referenced designs. Keep it off public sites.',
+    panel('Mill Crossing.tvworld', 'Private backup · Example only', 'Backed up', 'lock'),
+    'Duplicate',
+  ),
+  press(
+    'Import',
+    'On another host choose Import. Review any changed designs before accepting.',
+    panel('Mill Crossing.tvworld', 'Review the world and designs', 'Import preview', 'file-up'),
+  ),
+  press('Mill Crossing', 'Select a saved world from the list to load it.', {
+    card: null,
+    weather: 'snow',
+    snow: true,
+  }),
+  press(
+    'Previous save',
+    'Use Previous save for limited recovery. A separate backup is the safer way to preserve an old scene.',
+    { snow: false, weather: 'clear', status: 'Earlier scene' },
+  ),
+  press(
+    'Delete',
+    'Delete removes a saved world. Check the selected world and your backup before confirming.',
+    panel('Delete this world?', 'This example stops before deletion', 'Confirm name', 'triangle-alert'),
+    'Back up',
+  ),
+])
+topic('draft', dm, 'Stage, apply or undo edits', 'undo-2', 'party', [
+  press(
+    'Go draft',
+    'Use Menu → Go draft to hold changes off the public screen. Other DMs may see a selection preview.',
+    'Draft · 0',
+    'Undo',
+    'Redo',
+  ),
+  drag('Move Bryn', 'hero', 'three', 'Move a miniature. The public table keeps the old location while you edit.', {
+    heroAt: [1, 0],
+    status: 'Draft · 1',
+  }),
+  drag('Move the crate', 'crate', 'one', 'Stage another edit. These changes can go out together.', {
+    crateAt: [-1, 0],
+    status: 'Draft · 2',
+  }),
+  press(
+    'Undo',
+    'Undo the last edit. On desktop use Ctrl or Cmd + Z.',
+    { crateAt: [2, 1], status: 'Draft · 1' },
+    'Redo',
+  ),
+  press(
+    'Redo',
+    'Redo restores it. On desktop add Shift to the undo shortcut.',
+    { crateAt: [-1, 0], status: 'Draft · 2' },
+    'Undo',
+  ),
+  press(
+    'Apply',
+    'Apply together or choose Discard to drop the draft. A co-DM may need host review.',
+    { status: 'Edits applied' },
+    'Discard',
+  ),
+  press(
+    'Live edits',
+    'Session shows whether edits apply immediately. Save or apply drafts before leaving.',
+    'Live edits',
+  ),
+])
+topic('collaboration', dm, 'Build while another DM moves', 'users-round', 'party', [
+  press('Build', 'As the builder, choose a shared area. A second DM can work elsewhere in Move.', {
+    pick: ['two'],
+    labels: { two: 'Building', hero: 'Moving' },
+  }),
+  drag(
+    'Move Bryn',
+    'hero',
+    'one',
+    'The second DM moves Bryn. Each device receives the published changes it can see.',
+    { heroAt: [-1, 0] },
+  ),
+  press('Place', 'The builder adds a pine in the selected square. Keep edits on separate pieces and tiles.', {
+    place: 'pine',
+    pick: [],
+    labels: { two: 'Shared edit' },
+  }),
+  session(),
+  press(
+    'Review saved draft',
+    'If another edit changed your target, review your saved draft against the current map. This replaces any current draft.',
+    { pick: ['two'], labels: null, status: 'Check changed area' },
+  ),
+  press(
+    'Discard',
+    'Discard a conflicting draft and redo the change on the latest map, or apply it after review.',
+    { pick: [], status: 'Latest scene' },
+    'Apply',
+  ),
+])
+
+group = 'Sessions and shared screens'
+const invite = () =>
+  press(
+    'Invite',
+    'Start from the host’s map. Keep this device awake throughout play.',
+    panel('Host a session', 'Choose a connection', 'Host', 'wifi'),
+  )
+const join = () =>
+  press(
+    'Join a table',
+    'Open Menu → Join a table. Use the same TableVeil release as the host.',
+    panel('Join a session', 'Choose your seat', 'Guest', 'users-round'),
+  )
+const cloud = () =>
+  press(
+    'PeerJS',
+    'Choose PeerJS · Wi-Fi with internet. Cloud signalling introduces the devices.',
+    'Wi-Fi with internet',
+    'Offline',
+  )
+const manual = () =>
+  press(
+    'Offline',
+    'Choose Offline · two-way pairing. Both devices need a saved offline copy and a shared network.',
+    panel('Offline pairing', 'One offer per device', 'No server', 'wifi-off'),
+    'PeerJS',
+  )
+const room = panel('P6QK-8M4N', 'Example room · QR or code', 'Inviting', 'qr-code')
+const connect = () =>
+  press(
+    'Request to join',
+    'Send your name and role to the host. Wait for approval.',
+    panel('Robin · Player', 'Waiting for host approval', 'Requested', 'user-round'),
+  )
+const cast = () =>
+  press('Table', 'DMs with camera access open Move → Table or Menu → Table display.', 'Table display', 'Pieces')
+topic('host', host, 'Invite a group over Wi-Fi', 'wifi', 'brook', [
+  invite(),
+  cloud(),
+  press('Start session', 'The host gets a room code and QR. Keep them within the group.', room),
+  press(
+    'Copy code',
+    'Let a guest scan the QR or give them the code or invite link.',
+    { ...room, status: 'Code copied' },
+    'Copy invite link',
+  ),
+  press(
+    'Approve',
+    'Check each name and role. Approve this player, Robin, or decline an unexpected request.',
+    panel('Robin · Player', 'Waiting for a character', '1 connected', 'user-round'),
+    'Decline',
+  ),
+  press(
+    'Pause invitations',
+    'Stop accepting new guests. Resume invitations when someone else arrives.',
+    panel('1 connected', 'New invitations paused', 'Invites paused', 'lock'),
+  ),
+  press('Resume invitations', 'Reopen the invitation screen while keeping existing guests.', room),
+])
+topic(
+  'join',
+  guest,
+  'Join by QR, link or code',
+  'scan-qr-code',
+  'brook',
+  [
+    join(),
+    type(
+      'Your name',
+      'Robin',
+      'Enter a name your host will recognise.',
+      panel('Robin', 'Choose a role', 'Guest', 'user-round'),
+    ),
+    press(
+      'Player',
+      'In Join as, choose your actual role. For this demonstration use Player.',
+      panel('Robin · Player', 'Enter the room invitation', 'Wi-Fi with internet', 'wifi'),
+      'Co-DM',
+      'Table screen',
+    ),
+    press(
+      'Scan QR',
+      'Keep the host’s QR in frame and allow camera access. If you prefer, paste the invitation link or use the code below.',
+      room,
+    ),
+    type(
+      'Room code',
+      'P6QK8M4N',
+      'To enter a room manually, type its eight characters here. A successful scan fills this for you.',
+      room,
+    ),
+    connect(),
+    press(
+      'Back to the table',
+      'After approval, return to the table. Players await placement at the campfire.',
+      panel('At the campfire', 'Choose character', 'Connected', 'tent-tree'),
+    ),
+    press(
+      'Leave session',
+      'Use Session → Leave session when finished. Only your seat disconnects.',
+      panel('Disconnected', 'Return through Join a table', 'Left session', 'wifi-off'),
+    ),
+  ],
+  { empty: true },
+)
+topic('pair', 'host ' + guest, 'Pair without internet', 'wifi-off', 'brook', [
+  invite(),
+  manual(),
+  press(
+    'Start session',
+    'The host starts a session and shows a single-use offer QR.',
+    panel('Host offer', 'Show this code to the guest', 'Host', 'qr-code'),
+  ),
+  press(
+    'Scan QR',
+    'On the guest device, choose Join a table, set name and role, choose Offline and scan the host offer.',
+    panel('Offer received', 'Make an answer for this host', 'Guest', 'scan-qr-code'),
+  ),
+  press(
+    'Make answer',
+    'The guest generates an answer and shows its QR to the host.',
+    panel('Guest answer', 'Show this code to the host', 'Guest', 'qr-code'),
+  ),
+  press(
+    'Scan answer',
+    'The host scans the answer. For a text exchange, use Copy pairing text in both directions and choose Connect.',
+    panel('Robin · Player', 'Verify before admitting', 'Host', 'user-round'),
+    'Connect',
+  ),
+  press(
+    'Approve',
+    'Check the name and seat. These two devices now share the map directly.',
+    panel('Robin · Player', 'Connected locally', 'Host', 'check'),
+    'Decline',
+  ),
+  press(
+    'Create new offer',
+    'Use a new offer for every other guest or reconnection. Retry on Wi-Fi that permits local traffic.',
+    panel('Fresh offer', 'Ready for the next guest', 'Host', 'qr-code'),
+  ),
+])
+topic('lan', 'host ' + guest, 'Use a local PeerServer', 'globe', 'brook', [
+  press(
+    'Local PeerServer',
+    'Under Connection choose Local PeerServer · LAN. The host needs a trusted HTTPS server reachable by every guest.',
+    panel('Local PeerServer', 'Use the host’s LAN address', 'Local network', 'globe'),
+    'PeerJS',
+  ),
+  type(
+    'Server URL',
+    'https://lan.example',
+    'Supply your real server address, including port and path if needed. This is an example only.',
+    panel('https://lan.example', 'Example address only', 'Host', 'globe'),
+  ),
+  press(
+    'Start session',
+    'The host starts a room. Its QR and link include the chosen server.',
+    panel('L4GM-H6T7', 'Local room · Example', 'Inviting', 'qr-code'),
+  ),
+  press(
+    'Scan QR',
+    'On a guest device check the server address before joining. With a code, also enter the address separately.',
+    panel('L4GM-H6T7', 'https://lan.example', 'Guest', 'scan-qr-code'),
+  ),
+  connect(),
+])
+topic('tabs', 'host ' + guest, 'Rehearse in a second tab', 'laptop', 'brook', [
+  invite(),
+  press(
+    'This browser',
+    'Choose This browser · second tab. Use a trusted tab in the same browser profile. Saved data is shared.',
+    panel('Private rehearsal', 'Two tabs · One browser', 'Host', 'laptop'),
+    'PeerJS',
+  ),
+  press(
+    'Start session',
+    'Start the rehearsal without an external server.',
+    panel('B5TK-9S7Q', 'Example room · Same browser', 'Inviting', 'ticket'),
+  ),
+  press(
+    'Copy invite link',
+    'Paste the link in a second tab of this same browser. Keep the first tab open.',
+    panel('Second tab', 'Join as Table screen', 'Guest', 'monitor'),
+    'Copy code',
+  ),
+  press(
+    'Request to join',
+    'Select Table screen to test what the group would see.',
+    panel('Table screen', 'Waiting for approval', 'Requested', 'monitor'),
+  ),
+  press('Approve', 'Approve on the first tab and compare views. Use a separate device to keep saves private.', {
+    filtered: 'party',
+    card: null,
+    status: 'Second tab',
+  }),
+])
+topic('assign', host, 'Assign and place players', 'user-round-plus', 'party', [
+  session(),
+  press(
+    'Character',
+    'Find Robin under Connected devices. Each character can have one seat.',
+    panel('Robin · Waiting', 'Choose a public character', 'Connected devices', 'user-round'),
+  ),
+  press(
+    'Bryn',
+    'Assign Bryn from the list. Robin now receives Bryn’s view.',
+    { labels: { hero: 'Robin · Bryn' }, pick: ['hero'], card: null },
+    'Waiting',
+  ),
+  press('Waiting', 'Return the player to the waiting room. The miniature remains on the map.', {
+    labels: null,
+    pick: [],
+    ...panel('Robin · Waiting', 'Requested Sage', 'Waiting room', 'tent-tree'),
+  }),
+  press('Place Sage', 'With Live edits on, choose Place Sage to use Robin’s requested miniature.', {
+    card: null,
+    status: 'Choose a public tile',
+  }),
+  tap('Place Sage', 'two', 'Tap a public tile. The host places Sage and assigns Robin to that character.', {
+    place: 'mage',
+    labels: { place: 'Robin · Sage' },
+    status: 'Assigned',
+  }),
+  press('Apply requested look', 'If Robin resends a look while assigned, apply it to their current miniature.', {
+    place: 'ranger',
+    status: 'Look updated',
+  }),
+])
+topic('permissions', dm, 'Grant roles and review edits', 'shield-check', 'party', [
+  press(
+    'Build shared areas',
+    'At approval the host chooses which controls a co-DM receives. Enable shared building.',
+    panel('Jules · Co-DM', 'Build', 'Permissions', 'hammer'),
+  ),
+  press(
+    'Move pieces',
+    'Allow movement and resolving marker requests. Keep publishing off to review changes first.',
+    panel('Jules · Co-DM', 'Build · Move', 'Permissions', 'move'),
+  ),
+  press(
+    'Direct camera',
+    'Grant Direct the Table camera if this co-DM should also guide the TV.',
+    panel('Jules · Co-DM', 'Build · Move · TV', 'Permissions', 'monitor'),
+  ),
+  press(
+    'Approve',
+    'Verify the name. A co-DM can see shared construction beyond player sight. Host-only data stays local.',
+    { card: null, status: 'Co-DM admitted' },
+    'Decline',
+  ),
+  session(),
+  press(
+    'Publish',
+    'Review Jules’s proposal under Edit proposals. Publish adds the tree to the shared scene. Decline would discard this proposal.',
+    { place: 'pine', status: 'Proposal published' },
+    'Decline',
+  ),
+  press(
+    'Publish shared edits',
+    'Under Connected devices toggle Publish to allow direct shared changes. Hidden edits still require host review.',
+    panel('Jules · Co-DM', 'Build · Move · TV · Publish', 'Connected devices', 'shield-check'),
+  ),
+])
+topic('end', host, 'Disconnect one seat or all', 'circle-stop', 'party', [
+  session(),
+  press(
+    'Remove device',
+    'Find the guest in Connected devices and choose Remove device to disconnect just that seat.',
+    panel('Robin disconnected', 'One other guest remains', '1 connected', 'user-round'),
+  ),
+  press(
+    'End session',
+    'End session affects everyone. Resolve outstanding edits and save your work first.',
+    panel('End this session?', 'All guests will disconnect', 'Check before ending', 'triangle-alert'),
+  ),
+  press(
+    'OK',
+    'Confirm to end the session. Your saved world remains on this host.',
+    panel('Session ended', 'You can invite a new group', 'Offline', 'wifi-off'),
+    'Cancel',
+  ),
+])
+topic(
+  'tv-controls',
+  'table',
+  'Use the Table screen controls',
+  'monitor',
+  'party',
+  [
+    drag(
+      'Pan the view',
+      'screen',
+      'screenRight',
+      'On the shared display, drag with one finger or the left button to pan.',
+      { panX: -0.8 },
+    ),
+    drag(
+      'Orbit the view',
+      'screen',
+      'screenRight',
+      'Use two fingers or right-drag to orbit. A directing DM can also reframe this camera.',
+      { angleCam: 1.35, panX: 0 },
+      'orbit',
+    ),
+    drag(
+      'Zoom in',
+      'screen',
+      'screenRight',
+      'Spread two fingers or use the mouse wheel to zoom in.',
+      { zoom: 0.78 },
+      'pinch',
+    ),
+    press(
+      'Swap camera controls',
+      'Use the hand icon to switch one-finger and two-finger controls. Mouse buttons switch too.',
+      'One finger · Orbit',
+    ),
+    press('Toggle markers', 'Use the flag icon to hide markers on this display. The group’s requests stay active.', {
+      pin: false,
+      status: 'Markers hidden',
+    }),
+    press('Cutaway', 'Hide a roof blocking the camera. Character sight still limits this display.', {
+      roof: false,
+      status: 'Cutaway on',
+    }),
+    press(
+      'Disconnect',
+      'Use the exit control to disconnect just this display.',
+      panel('Leave the session?', 'The host and players stay connected', 'Table screen', 'monitor'),
+    ),
+  ],
+  { pin: true, roof: true },
+)
+topic(
+  'display',
+  screen,
+  'Direct a shared TV',
+  'monitor',
+  'gate',
+  [
+    press(
+      'Table screen',
+      'On a laptop connected to the TV, join as Table screen. Show only that window to the group.',
+      { filtered: 'party', status: 'TV · Whole party' },
+    ),
+    cast(),
+    press(
+      'Whole party',
+      'In Broadcast choose Whole party. The table shows only what all placed public characters can see, including unassigned ones.',
+      { filtered: 'party', status: 'Party overlap' },
+      'Bryn',
+    ),
+    press(
+      'Bryn',
+      'Choose Bryn to share just this hero’s sight. This can reveal more to the room.',
+      { filtered: 'hero', status: 'TV · Bryn' },
+      'Whole party',
+    ),
+    press('Direct camera', 'The DM chooses Direct camera. Following you means the TV tracks that DM’s camera.', {
+      status: 'Following you',
+    }),
+    drag(
+      'Pan the TV',
+      'screen',
+      'screenRight',
+      'Pan on the DM device to reframe the TV. Tap Following you to stop directing.',
+      { panX: -0.9, zoom: 0.9 },
+    ),
+    press('Blackout', 'Pause the public display before changing a scene.', { blackout: true, status: 'TV paused' }),
+    press('Resume TV', 'Restore the selected public view when the group is ready.', {
+      blackout: false,
+      status: 'TV · Bryn',
+    }),
+  ],
+  { open: true },
+)
+topic('handover', host, 'Preview or pass one phone', 'smartphone', 'gate', [
+  cast(),
+  press('Preview Table', 'Check the current published table view locally. Draft changes stay out of the preview.', {
+    filtered: 'party',
+    status: 'Preview',
+  }),
+  press('Return to DM', 'Use the return control to get back to the DM map.', { filtered: null, status: 'DM view' }),
+  press(
+    'Hand over this phone',
+    'From Table display, create a temporary 4–12 digit passcode. This rehearsal uses a dummy code.',
+    { filtered: 'party', status: 'DM controls locked' },
+  ),
+  press(
+    'Return to DM',
+    'Take the phone back, then choose the return control to enter the temporary passcode.',
+    panel('Return to the DM view', '••••', 'Locked', 'lock'),
+  ),
+  press(
+    'Unlock',
+    'Enter your passcode and unlock. Use a separate device for stronger privacy.',
+    { filtered: null, card: null, status: 'DM view' },
+    'Back to table',
+  ),
+])
+
+group = 'Install, update and transfer'
+topic('offline', all, 'Install and verify offline files', 'download', 'brook', [
+  press(
+    'Install & updates',
+    'Open TableVeil over HTTPS in Chrome. In Menu choose Install & updates.',
+    panel('TableVeil', 'Install on this device', 'Device', 'smartphone'),
+  ),
+  press(
+    'Install TableVeil',
+    'Use the install prompt if available, or the install option in Chrome’s menu. Repeat for Studio if needed.',
+    panel('Installed', 'Check offline availability', 'App installed', 'download'),
+  ),
+  press(
+    'Verify offline files',
+    'Keep the app open until verification finishes. This example finds one missing file.',
+    panel('1 file missing', 'Reconnect to repair the cache', 'Repair needed', 'triangle-alert'),
+  ),
+  press(
+    'Repair offline files',
+    'While online, repair missing files and verify again. Try reopening the map with the network off.',
+    panel('Offline files verified', 'Ready for offline play', 'Verified', 'check'),
+  ),
+  press(
+    'Request persistent storage',
+    'If offered, request persistent storage to reduce eviction risk. Continue making private world backups.',
+    panel('Storage requested', 'Keep separate backups', 'Device storage', 'database'),
+  ),
+])
+topic('updates', all, 'Check for a new release', 'refresh-cw', 'brook', [
+  press(
+    'Install & updates',
+    'Reconnect to the network and open Install & updates. Verify the version on each device.',
+    panel('Current release', 'v2026.12.22.1 · Example', 'Installed build', 'smartphone'),
+  ),
+  press(
+    'Check for updates',
+    'Check the published files. Build numbers restart at 1 on a new date.',
+    panel('Update available', 'v2026.12.22.2 · Example', 'Ready to install', 'download'),
+  ),
+  press(
+    'Restart & update',
+    'Save drafts, finish the live session and return here. Restart only when your work is safe.',
+    panel('Restarted', 'v2026.12.22.2 · Example', 'Updated', 'refresh-cw'),
+  ),
+  press(
+    'Verify offline files',
+    'Verify the new files. If publishing is still in progress, retry when every file is online.',
+    panel('Offline files verified', 'Ready to play', 'Verified', 'check'),
+  ),
+])
+const assets = () =>
+  press(
+    'Manage assets',
+    'Open Menu → Manage assets, or Import / export in Studio.',
+    panel('Design library', 'Select a design', 'Library', 'library-big'),
+  )
+topic('export', 'host studio', 'Export one design or a pack', 'file-down', 'studio', [
+  assets(),
+  type('Search', 'lantern', 'Search by name and filter by category. Select the lantern to send to another editor.', {
+    card: null,
+    status: 'Lantern selected',
+  }),
+  press(
+    'Export',
+    'Export a single design as a .tvasset. The registration ID identifies its linked uses.',
+    panel('Lantern.tvasset', 'Example export · 1 design', 'Single file', 'file-down'),
+    'Clear',
+  ),
+  press(
+    'Select all',
+    'Select the matching designs for a bulk transfer. Clear removes the selection.',
+    panel('Lantern designs', 'Multiple selected', 'Bulk selection', 'boxes'),
+    'Clear',
+  ),
+  press(
+    'Export',
+    'Export the selected designs and dependencies as a .tvpack. Check shared designs for private details first.',
+    panel('Lanterns.tvpack', 'Designs and dependencies', 'Pack ready', 'file-archive'),
+  ),
+])
+topic(
+  'import',
+  'host studio',
+  'Import and restore revisions',
+  'file-up',
+  'studio',
+  [
+    assets(),
+    press(
+      'Import files',
+      'Select the edited .tvasset files or a .tvpack. Review the listed IDs, revisions and conflicts.',
+      panel('Lantern · Rev 2', 'Updates linked uses', 'Review import', 'file-up'),
+    ),
+    press(
+      'Apply',
+      'Update linked uses. Choose Import copies for independent IDs or conflicting versions.',
+      { card: null, lightColour: '#67ccff', look: { color: '#69bdee' }, status: 'Linked uses updated' },
+      'Import copies',
+    ),
+    press(
+      'Make a copy',
+      'For a separate design without another import, select one entry and choose Make a copy.',
+      panel('Lantern copy', 'New ID · Rev 1', 'Independent design', 'copy'),
+    ),
+    press(
+      'Restore previous',
+      'Reselect the original. Check which design will be restored.',
+      panel('Lantern · Rev 2', 'Restore earlier appearance?', 'Check selection', 'history'),
+    ),
+    press('Confirm restore', 'Restoring creates another revision. Individual piece states remain in place.', {
+      look: {},
+      lightColour: '#ffbf60',
+      card: null,
+      status: 'Lantern · Rev 3',
+    }),
+  ],
+  { night: true },
+)
+topic(
+  'freeze',
+  host,
+  'Pin a design to one piece',
+  'pin',
+  'light',
+  [
+    tap('Select the lantern', 'lamp', 'Select a placed light before updating its design.', { pick: ['lamp'] }),
+    details(),
+    press(
+      'Freeze design',
+      'Pin this instance to the current revision. Other linked instances keep receiving changes.',
+      { labels: { lamp: 'Frozen · Rev 1' } },
+    ),
+    press('Designs', 'The host library gets a new revision. The pinned piece keeps its old appearance.', {
+      status: 'Library · Rev 2',
+    }),
+    press(
+      'Follow updates',
+      'Reconnect the piece to the latest revision. Guests receive the visible updates they need.',
+      { look: { color: '#2880fa' }, lightColour: '#5ebafa', labels: { lamp: 'Linked · Rev 2' } },
+    ),
+  ],
+  { night: true },
+)
+
+group = 'TableVeil Studio'
+const assembly = { part: true, beam: true, socket: true, linked: true }
+topic('parts', studio, 'Assemble a hanging lantern', 'component', 'studio', [
+  press(
+    '+ New',
+    'In Studio open Library → New. Select Empty assembly and name the design.',
+    panel('Lane light', 'Empty assembly', 'New design', 'component'),
+  ),
+  press('Create draft', 'Open Parts. Shape the base into a narrow cylinder and set Height to 1.3 and Y to .65.', {
+    part: true,
+    card: null,
+    status: 'Post',
+  }),
+  press(
+    '+ Part',
+    'Add a box. Attach it to the post using Attached to. Adjust Width, Height and Depth to form a beam.',
+    { beam: true, status: 'Beam added' },
+    '+ Socket',
+  ),
+  press(
+    '+ Socket',
+    'Name the socket Hook. Attach it to the beam and adjust its X and Y until it sits near the end.',
+    { socket: true, status: 'Hook attached' },
+    '+ Part',
+  ),
+  press(
+    '+ Asset',
+    'Find a published lantern. Set Attached to to Hook and adjust Y, scale and rotation. Replace link swaps its design.',
+    { linked: true, status: 'Lantern mounted' },
+    '+ Part',
+  ),
+  press(
+    'Duplicate',
+    'Select the post, duplicate it and resize the duplicate to make a foot.',
+    { duplicate: true, status: 'Foot added' },
+    'Remove',
+  ),
+  press(
+    'Remove',
+    'Remove the foot to compare the result. Undo and Redo let you revisit changes.',
+    { duplicate: false, status: 'Foot removed' },
+    'Duplicate',
+  ),
+])
+topic(
+  'studio-camera',
+  studio,
+  'Inspect an assembly',
+  'rotate-3d',
+  'studio',
+  [
+    drag(
+      'Orbit the preview',
+      'screen',
+      'screenRight',
+      'Drag to orbit this model. Pinch or use + and − for a closer look.',
+      { angleCam: 1.9 },
+    ),
+    press('Front', 'Set a straight-on view to compare heights.', { angleCam: 0, pitch: 0 }, 'Top'),
+    press('Top', 'Look down to check depth offsets and alignment.', { pitch: 1.55 }, 'Front'),
+    press(
+      'Fit',
+      'Centre and frame the model. Spin gives an automatic turntable view.',
+      { pitch: 0.35, angleCam: 0.64 },
+      'Spin',
+    ),
+    press('Grid', 'Toggle the preview grid when judging dimensions.', { grid: 0 }, 'Fit'),
+    press('Anchors', 'Reveal attachment points to check the position of a child part.', { showAnchor: true }, 'Grid'),
+    drag(
+      'Resize inspector',
+      'screen',
+      'screenUp',
+      'On phones, drag the divider above the inspector tabs to give the fields more room.',
+      panel('Inspector', 'Design · Parts · Poses · Data', 'Inspector expanded', 'panel-bottom-close'),
+    ),
+  ],
+  { ...assembly, showAnchor: false },
+)
+topic(
+  'design',
+  studio,
+  'Create a design variant',
+  'swatch-book',
+  'studio',
+  [
+    press(
+      'Library',
+      'Filter by asset type, Studio drafts or Published changes. Search for a starting design.',
+      panel('Asset library', 'Search by name, type or ID', 'Library', 'library-big'),
+    ),
+    type('Search', 'lantern', 'Open the lantern from the results.', { card: null, status: 'Lantern' }),
+    press(
+      'Design',
+      'Choose Type and Base model. Switching the published type requires a separate copy.',
+      'Design parameters',
+      'Parts',
+      'Poses',
+    ),
+    type(
+      'Design name',
+      'Frost light',
+      'Give the new design a name. Set Base, Accent and Variant to differentiate it.',
+      { look: { color: '#669dee', accent: '#d7f9ff', variant: 2 } },
+    ),
+    press('Light colour', 'Set a cool emission colour. Lit controls the default power state.', {
+      lightColour: '#60c7ff',
+    }),
+    slide(
+      'Brightness',
+      1,
+      3,
+      5,
+      'Increase brightness. Reach, Falloff and Beam spread control the pool of light.',
+      { brightness: 6 },
+      0.1,
+    ),
+    press(
+      'Publish',
+      'Review whether existing linked pieces should change.',
+      panel('Frost light', 'Update linked uses or fork', 'Review design', 'lightbulb'),
+    ),
+    press(
+      'Publish as copy',
+      'Create an independent design and leave existing lanterns untouched.',
+      panel('Frost light · Rev 1', 'New registration ID', 'Published', 'check'),
+    ),
+  ],
+  { night: true },
+)
+topic(
+  'studio-actors',
+  studio,
+  'Set creature defaults',
+  'person-standing',
+  'hero',
+  [
+    press(
+      'Design',
+      'Open a hero or monster design and choose the base model. Appearance options depend on the model.',
+      'Appearance',
+    ),
+    press('Build', 'Set Build, Head, Arms and Legs. Adjust the skin and hair colour.', {
+      look: { ...buildA, head: 'horns' },
+    }),
+    press('Face', 'Set Face and Pose. Additional size controls adjust body, head and facial proportions.', {
+      look: { ...buildA, head: 'horns', face: 'stern', pose: 'attack' },
+    }),
+    press('Weapon', 'Choose the weapon and armour defaults. Rotate the preview to check for overlap.', {
+      look: { ...buildA, head: 'horns', face: 'stern', pose: 'attack', weapon: 'hammer', armour: 'leather' },
+      angleCam: 1,
+    }),
+    press('Blocks sight', 'Check the Family and whether this item should block sight before publishing.', {
+      status: 'Placement settings',
+    }),
+  ],
+  { actor: 'barbarian' },
+)
+topic('studio-effects', studio, 'Tune a surface or effect', 'waves', 'build', [
+  press(
+    'Design',
+    'Choose a terrain or effect template in Design. These previews use the terrain renderer.',
+    'Surface',
+  ),
+  press('Liquid', 'For terrain, set Material family, Liquid and Roughness. Try a channel of water.', {
+    river: true,
+    flowSpeed: 0,
+  }),
+  slide(
+    'Speed',
+    0,
+    2,
+    4,
+    'Animate the surface at speed 2. Flow direction sets the travel angle.',
+    { flowSpeed: 2, flow: 90 },
+    0.1,
+  ),
+  press('Effect', 'Select an effect template to edit Density, Height and Radius in Effect volume.', {
+    river: false,
+    effects: 'smoke',
+  }),
+  slide(
+    'Opacity',
+    1,
+    0.5,
+    1,
+    'Reduce opacity. Sight attenuation independently affects visibility through the volume.',
+    { fx: { opacity: 0.5, radius: 1.1, height: 1.3 } },
+    0.05,
+  ),
+  press(
+    'Publish',
+    'Review and publish the design. Continuous motion is configured in Design.',
+    panel('Smoke', 'Effect volume', 'Review design', 'wind'),
+  ),
+])
+topic(
+  'poses',
+  studio,
+  'Animate a state or pose',
+  'rotate-cw',
+  'studio',
+  [
+    press(
+      'Parts',
+      'Select the hanging lantern. Use State or Pose under Show this part to restrict when it appears.',
+      'Lantern selected',
+    ),
+    press(
+      'Poses',
+      'Set default Open, Switched on and Body pose. Some models also support an opening angle.',
+      'Part animation',
+      'Parts',
+    ),
+    press(
+      'Open',
+      'Choose Open as the Transform key for this part. Base position is the ordinary placement.',
+      { status: 'Editing Open' },
+      'Closed',
+      'On',
+    ),
+    slide('Rotation X', 0, 28, 90, 'Adjust an axis to store a transform override for this key.', {
+      open: true,
+      status: 'Override added',
+    }),
+    press(
+      'Preview selected key',
+      'Preview is temporary. Set the defaults separately to publish the starting state.',
+      { angleCam: 1.13, status: 'Preview · Open' },
+    ),
+    press('Remove transform override', 'Remove the override to restore this part’s base transform for Open.', {
+      open: false,
+      status: 'Base transform',
+    }),
+  ],
+  assembly,
+)
+topic(
+  'data',
+  studio,
+  'Validate and publish a draft',
+  'file-plus',
+  'studio',
+  [
+    press(
+      'Data',
+      'Use Data to edit the design definition directly. Keep the registration ID and revision history intact.',
+      panel('Lane light', 'Local definition · 3 parts', 'Local draft', 'file-plus'),
+      'Design',
+    ),
+    press(
+      'Format',
+      'Format the definition for inspection. Apply pending changes before switching tabs.',
+      panel('Lane light', 'shape · custom   /   parts · 3', 'Formatted', 'rows-3'),
+    ),
+    press(
+      'Apply data',
+      'Validate the definition and rebuild the preview. Correct any reported fields before publishing.',
+      { card: null, status: 'Data applied' },
+    ),
+    press(
+      'Publish',
+      'Review the design. Existing designs can update linked uses or publish as independent copies.',
+      panel('Lane light', 'New design · Local draft', 'Review design', 'component'),
+    ),
+    press(
+      'Add to library',
+      'Add this new design on the current device. Use Export to transfer it to the host.',
+      panel('Lane light · Rev 1', 'Stored on this device', 'Published', 'library-big'),
+    ),
+    press(
+      'Discard local draft',
+      'For unwanted later edits choose Discard local draft. Confirm only to remove the draft and its undo history.',
+      panel('Discard draft?', 'Published versions are kept', 'Review first', 'triangle-alert'),
+      'Export',
+    ),
+  ],
+  assembly,
+)

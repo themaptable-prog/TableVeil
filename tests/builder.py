@@ -48,10 +48,12 @@ with sync_playwright() as pw:
         ok("start")
         click("mode:Build")
         click("terrain")
-        click("close")
+        click("tilebox")
         p.touchscreen.tap(166, 400)
         p.touchscreen.tap(260, 470)
         ok(get("cells.length"))
+        assert get("cells.length") > 1
+        click("terrain")
         click("up")
         print(get("w.cells.filter(c=>_test.cells.includes(c.id)).map(c=>c.y)"))
         click("slopeup")

@@ -11,6 +11,11 @@ root = Path(__file__).resolve().parent
 for required in (
     "index.html",
     "studio/index.html",
+    "learn/index.html",
+    "learn/guide.js",
+    "learn/stage.js",
+    "learn/guide.css",
+    "learn/lessons.js",
     "pwa.js",
     "sw.js",
     "manifest.webmanifest",

@@ -1,7 +1,38 @@
 // TableVeil session. The transport authenticates seats; the host alone evaluates edits,
 // illumination, focus, protected layers, placement and what each device needs to draw.
 import { Link } from './link.js'
-import { copy, uid, same, patch, difference, sightWorld, dist } from './world.js'
+import { copy, uid, same, patch, difference, sightWorld, dist, keepFacing, lights } from './world.js'
+import { SpinLimiter, heading } from './spin.js'
+
+// Immediate first turn, then just the newest sample per interval. The final
+// angle is delivered even when the user lets go between network updates.
+class TurnStream {
+  constructor(send) {
+    this.send = send
+    this.due = 0
+    this.timer = null
+    this.latest = null
+  }
+  enqueue(value) {
+    this.latest = value
+    if (this.timer !== null) return true
+    const delay = this.due - performance.now()
+    if (delay <= 0) return this.flush()
+    this.timer = setTimeout(() => this.flush(), delay)
+    return true
+  }
+  flush() {
+    const value = this.latest
+    this.timer = this.latest = null
+    this.due = performance.now() + 100
+    return this.send(value)
+  }
+  cancel() {
+    clearTimeout(this.timer)
+    this.timer = this.latest = null
+    this.due = 0
+  }
+}
 
 const numeric = (v, bound = 5000) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= bound
 const plain = (o) => o && typeof o === 'object' && !Array.isArray(o)
@@ -283,6 +314,10 @@ export class Session {
     this.publications = 0
     this.cam = null
     this.inFlight = new Set()
+    this.turns = new Map()
+    this.outgoingTurns = new TurnStream(
+      (packet) => this.assigned === packet.pc && this.remote?.id === packet.wid && this.link.send('host', packet),
+    )
     this.link = new Link({
       onJoin: (m) => {
         this.cache.delete(m.id)
@@ -291,6 +326,7 @@ export class Session {
         this.change()
       },
       onLeave: (id) => {
+        for (const row of this.turns.values()) if (row.seat === id) row.stream.cancel()
         this.cache.delete(id)
         this.pending = this.pending.filter((p) => p.author !== id)
         this.markers = this.markers.filter((p) => p.owner !== id)
@@ -298,6 +334,7 @@ export class Session {
         this.change()
       },
       onReady: () => {
+        this.outgoingTurns.cancel()
         this.sequence = 0
         this.received.clear()
         this.remote = null
@@ -313,6 +350,7 @@ export class Session {
           this.change()
         }
         if (this.me && !this.link.connected && this.remote) {
+          this.outgoingTurns.cancel()
           this.remote = null
           this.markers = []
           this.ghost = null
@@ -344,6 +382,7 @@ export class Session {
     return this.api.world?.()
   }
   end() {
+    this.resetTurns()
     this.hosted = false
     this.remote = null
     this.markers = []
@@ -362,6 +401,7 @@ export class Session {
   }
   reset() {
     if (this.me) return false
+    this.resetTurns()
     // Clear suspended seats as well. A reconnect must never restore an old character.
     for (const { seat } of this.link.resumes.values()) seat.pc = null
     this.pending = []
@@ -387,6 +427,7 @@ export class Session {
       return false
     }
     if (pc) for (const { seat } of this.link.resumes.values()) if (seat !== member && seat.pc === pc) seat.pc = null
+    if (member.pc !== pc) this.turns.get(member.pc)?.stream.cancel()
     member.pc = pc || null
     const previous = this.markers.length
     this.markers = this.markers.filter((m) => m.owner !== id)
@@ -411,16 +452,49 @@ export class Session {
   publish() {
     if (this.link.mode !== 'host') return
     this.publications++
+    const turn = this.turnDelta
+    this.turnDelta = null
     if (this.markers.length) {
       const alive = new Set(this.world().items.map((i) => i.id))
       this.markers = this.markers.filter((a) => !a.pc || alive.has(a.pc))
     }
     const fresh = new Map()
-    for (const m of this.members.values()) this.push(m, false, fresh)
+    const world = this.world()
+    const rotating = turn && world.id === turn.wid && world.rev === turn.rev + 1 && world.items.includes(turn.next)
+    for (const m of this.members.values()) {
+      if (!rotating || !this.pushHeading(m, turn)) this.push(m, false, fresh)
+    }
+  }
+  // Only ever patch a miniature that is already in this seat's filtered
+  // scene. Copy from that projection so host-only fields cannot be sent.
+  pushHeading(m, { wid, rev, next }) {
+    const row = this.cache.get(m.id)
+    const scene = row?.world
+    if (!scene || scene.id !== wid || scene.rev !== rev) return false
+    const index = scene.items.findIndex((i) => i.id === next.id)
+    if (index >= 0) {
+      const old = scene.items[index]
+      const updated = { ...old, rot: next.rot }
+      const packet = {
+        t: 'state',
+        ...row.state,
+        seq: row.seq + 1,
+        rev: rev + 1,
+        keys: [...row.keys],
+        defs: [],
+        ops: [{ bucket: 'items', id: old.id, old, next: updated }],
+      }
+      if (!this.link.send(m.id, packet)) return true
+      row.seq++
+      scene.items[index] = updated
+    }
+    scene.rev = rev + 1
+    return true
   }
   push(m, full = false, fresh = new Map()) {
     const w = this.world()
     if (m.pc && !w?.items.some((i) => i.id === m.pc && i.role === 'pc' && !i.hidden && !i.private)) {
+      this.turns.get(m.pc)?.stream.cancel()
       m.pc = null
       full = true
     }
@@ -515,6 +589,7 @@ export class Session {
       this.markers = msg.markers
       this.blackout = !!msg.blackout
       this.focus = msg.focus || 'party'
+      if (this.assigned !== msg.seat.pc) this.outgoingTurns.cancel()
       Object.assign(this.me, msg.seat)
       this.change()
     } catch (e) {
@@ -560,6 +635,13 @@ export class Session {
       }
       case 'mark':
         if (m.role !== 'table') this.addMarker(packet.value, m)
+        break
+      case 'turn':
+        this.receiveTurn(m, packet)
+        break
+      case 'clearMarkers':
+        if (packet.wid === this.world()?.id && (m.role === 'player' || dm))
+          this.clearOwnedMarkers(dm && cap.move ? null : m.id)
         break
       case 'dismiss': {
         const a = this.markers.find((x) => x.id === packet.id)
@@ -654,7 +736,7 @@ export class Session {
     }
     for (const change of raw) {
       if (!plain(change)) return null
-      const { bucket, id, old, next } = change
+      const { bucket, id, old, next } = keepFacing(change, projected.items.get(change.id))
       if (!idOK(id) || seen.has(bucket + ':' + id) || !['items', 'cells', 'settings'].includes(bucket)) return null
       seen.add(bucket + ':' + id)
       if (bucket === 'settings') {
@@ -662,7 +744,9 @@ export class Session {
         if (id === 'weather' || id === 'sunColor') {
           if (
             !validName(next) ||
-            (id === 'weather' && !weather.includes(next) && !allowedAsset(next)) ||
+            (id === 'weather' &&
+              !weather.includes(next) &&
+              (!allowedAsset(next) || this.reg.get(next)?.kind !== 'effect')) ||
             (id === 'sunColor' && !/^#[0-9a-f]{6}$/i.test(next))
           )
             return null
@@ -776,18 +860,86 @@ export class Session {
     }
     return copy(out)
   }
-  commit(ops, label, author) {
+  commit(ops, label, author, turning = false) {
     const before = this.publications
     const accepted = this.api.commit?.(ops, label, author)
     if (accepted) {
-      if (before === this.publications) this.publish()
-      this.change()
+      if (before === this.publications) {
+        this.publish()
+        this.change()
+      } else if (!turning) this.change()
     }
     return !!accepted
   }
   character(value) {
     if (this.me?.role !== 'player') return false
     return this.link.send('host', { t: 'character', value: pick(value, ['name', 'asset', ...look]) })
+  }
+  resetTurns() {
+    this.outgoingTurns.cancel()
+    this.turnDelta = null
+    for (const row of this.turns.values()) row.stream.cancel()
+    this.turns.clear()
+  }
+  turn(pc, degrees) {
+    if (
+      this.me?.role !== 'player' ||
+      !this.link.connected ||
+      !pc ||
+      this.assigned !== pc ||
+      !Number.isFinite(degrees) ||
+      !this.remote?.items.some((i) => i.id === pc && i.role === 'pc')
+    )
+      return false
+    return this.outgoingTurns.enqueue({ t: 'turn', wid: this.remote.id, pc, rot: heading(degrees) })
+  }
+  receiveTurn(m, packet) {
+    // Read only the angle. A turn cannot change coordinates, a parent, a
+    // carried item, or any other property even if the guest sends one.
+    const pc = m.pc
+    if (
+      m.role !== 'player' ||
+      !pc ||
+      pc !== packet.pc ||
+      packet.wid !== this.world()?.id ||
+      !numeric(packet.rot, 360) ||
+      packet.rot < 0
+    )
+      return false
+    let row = this.turns.get(pc)
+    if (!row) {
+      const limiter = new SpinLimiter(false)
+      const stream = new TurnStream(({ seat, world, angle }) => {
+        if (seat !== this.members.get(seat.id) || seat.pc !== pc || seat.role !== 'player') return false
+        const w = this.world()
+        if (!w || w.id !== world || !this.cache.get(seat.id)?.world?.items.some((i) => i.id === pc)) return false
+        const old = w.items.find((i) => i.id === pc && i.role === 'pc' && !i.hidden && !i.private)
+        if (!old) return false
+        const rot = limiter.turn(old.rot || 0, angle)
+        if (rot === old.rot) return true
+        const next = { ...old, rot }
+        const get = (id, revision) => this.reg.get(id, revision)
+        const d = get(old.asset, old.pin)
+        // Facing has no effect on sight for ordinary miniatures. Rotating a
+        // beam, sight blocker or unusual PC still needs a full visibility pass.
+        if (
+          d?.kind === 'hero' &&
+          !d.blocker &&
+          !['smoke', 'fog'].includes(d.shape) &&
+          !lights({ items: [old] }, get).some((light) => light.spread < 355)
+        )
+          this.turnDelta = { wid: w.id, rev: w.rev, next }
+        try {
+          return this.commit([{ bucket: 'items', id: pc, old, next }], 'Turn miniature', seat.id, true)
+        } finally {
+          this.turnDelta = null
+        }
+      })
+      row = { stream }
+      this.turns.set(pc, row)
+    }
+    row.seat = m.id
+    return row.stream.enqueue({ seat: m, world: packet.wid, angle: packet.rot })
   }
   edit(ops, label = 'Shared edit') {
     if (!this.me) return this.commit(ops, label, 'host')
@@ -878,6 +1030,21 @@ export class Session {
       return true
     }
     return false
+  }
+  clearMarkers() {
+    if (this.me) {
+      if (this.me.role === 'table' || !this.remote) return false
+      return this.link.send('host', { t: 'clearMarkers', wid: this.remote.id })
+    }
+    return this.clearOwnedMarkers(null)
+  }
+  clearOwnedMarkers(owner) {
+    const kept = owner ? this.markers.filter((m) => m.owner !== owner) : []
+    if (kept.length === this.markers.length) return true
+    this.markers = kept
+    this.publish()
+    this.change()
+    return true
   }
   camera(v) {
     if (!cameraOK(v)) return false

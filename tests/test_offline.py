@@ -191,6 +191,27 @@ def run_page(ctx, label, studio, offline):
     page.close()
 
 
+def run_guide(ctx):
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(e.stack))
+    response = page.goto(root + "learn/?role=player#aim", wait_until="domcontentloaded")
+    assert response.ok and response.from_service_worker
+    page.wait_for_function("drawCount('#canvas')>0")
+    assert not page.evaluate("navigator.onLine")
+    expect(page.locator("#title")).to_contain_text("Aim")
+    page.locator("#practice").tap()
+    expect(page.locator("#practice")).to_have_attribute("aria-pressed", "true")
+    page.locator("#lessons").tap()
+    page.locator("#search").fill("face")
+    assert page.locator("#topics button").count() > 0
+    assert not errors, errors
+    print(
+        "PASS · Standalone walkthrough rendered offline with role selection and practice mode."
+    )
+    page.close()
+
+
 with TemporaryDirectory(prefix="tableveil-cold-") as temp:
     base = Path(temp)
     app = base / "site" / "Games" / "TableVeil"
@@ -246,6 +267,8 @@ with TemporaryDirectory(prefix="tableveil-cold-") as temp:
             ctx = launch(pw, base / "profile", True)
             try:
                 run_page(ctx, name + "-offline", studio, True)
+                if studio:
+                    run_guide(ctx)
             finally:
                 ctx.close()
     print(

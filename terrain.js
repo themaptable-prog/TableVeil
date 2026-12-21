@@ -1,6 +1,7 @@
 // TableVeil • Shared terrain, water and particle renderer for TableVeil and Studio.
 // Grid centres are integral. The NW-SE diagonal used for picking is also the render diagonal.
 import * as T from './vendor/three.js'
+import { materialIndex, effectTypes } from './biomes.js'
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 const num = (n, fallback = 0) => (Number.isFinite(n) ? n : fallback)
@@ -52,6 +53,7 @@ const WATER = 10,
   ACID = 12
 function family(d, id) {
   const s = String(d.shape || d.family || id || d.name || '').toLowerCase()
+  if (materialIndex.has(s)) return materialIndex.get(s)
   if (/lava|magma|molten/.test(s)) return LAVA
   if (/acid|toxic liquid/.test(s)) return ACID
   if (/water|lagoon|river|ocean|lake|stream|pool/.test(s)) return WATER
@@ -102,12 +104,16 @@ class Batch {
   col = []
   meta = []
   info = []
+  tint = []
+  accent = new T.Color('#ffffff')
   faces = []
   tri(a, b, c, A, B, C, ref, meta, info) {
     this.p.push(...a, ...b, ...c)
     this.col.push(A.r, A.g, A.b, B.r, B.g, B.b, C.r, C.g, C.b)
     this.meta.push(...meta, ...meta, ...meta)
     this.info.push(...info, ...info, ...info)
+    const { r, g, b: blue } = this.accent
+    this.tint.push(r, g, blue, r, g, blue, r, g, blue)
     this.faces.push(ref)
   }
   mesh(mat, focus) {
@@ -117,6 +123,7 @@ class Batch {
       ['color', this.col, 3],
       ['tvCell', this.meta, 3],
       ['tvStyle', this.info, 4],
+      ['tvAccent', this.tint, 3],
     ])
       g.setAttribute(name, new T.Float32BufferAttribute(buf, size))
     g.computeVertexNormals()
@@ -126,7 +133,6 @@ class Batch {
     // Reject hidden roof hits at the source, including in raw ray tests.
     const ray = mesh.raycast
     mesh.raycast = function (r, out) {
-      if (!focus.w) return ray.call(this, r, out)
       const hits = []
       ray.call(this, r, hits)
       for (const h of hits) if (terrainHit(h)) out.push(h)
@@ -143,25 +149,36 @@ function terrainMaterial(uniforms, liquid) {
     transparent: liquid,
     depthWrite: true,
   })
-  mat.customProgramCacheKey = () => (liquid ? 'tv-liquid-3' : 'tv-ground-3')
+  // Water is one thin sheet. Drawing separate front and back passes can double the
+  // cost of every frame on mobile without adding any useful transparency ordering.
+  mat.forceSinglePass = true
+  mat.customProgramCacheKey = () => (liquid ? 'tv-liquid-4' : 'tv-ground-4')
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms)
     const shared = `
       varying vec3 tvPos;
       varying vec3 tvPivot;
       varying vec4 tvKind;
+      varying vec3 tvInk;
       uniform vec4 tvFocus;
       uniform float tvClock;
       uniform float tvGrid;
+      uniform float tvRain;
+      uniform float tvGust;
     `
     s.vertexShader =
-      'attribute vec3 tvCell;attribute vec4 tvStyle;' +
+      'attribute vec3 tvCell;attribute vec3 tvAccent;attribute vec4 tvStyle;' +
       shared +
       s.vertexShader.replace(
         '#include <begin_vertex>',
         `
       #include <begin_vertex>
-      tvPos=position;tvPivot=tvCell;tvKind=tvStyle;
+      tvPos=position;tvPivot=tvCell;tvKind=tvStyle;tvInk=tvAccent;
+      if(tvStyle.x==-48.&&tvStyle.z>.5&&tvGust>0.){
+        float arm=max(0.,position.y-tvStyle.y);
+        float bend=sin(3.1*tvClock+dot(tvCell.xz,vec2(.79,1.73)));
+        transformed.xz+=vec2(.31,.13)*arm*(.44+bend)*tvGust;
+      }
     `,
       )
     s.fragmentShader =
@@ -197,10 +214,21 @@ function terrainMaterial(uniforms, liquid) {
       vec2 stream=tvKind.yz; float rate=length(stream);
       vec2 along=rate<.0001?normalize(vec2(.72,1.)):stream/rate;
       vec2 ripple=vec2(dot(uvG,vec2(-along.y,along.x)),dot(uvG,along)-tvClock*rate*.42);
+      bool lip=tvKind.x<0.;
+      if(lip)ripple=vec2(tvPos.x+tvPos.z,-tvPos.y-tvClock*.85*rate);
       float swell=tvNoise(ripple*vec2(3.,1.3)+.11*tvClock);
       float swell2=tvNoise(ripple*vec2(9.,3.)-.17*tvClock);
-      float wave=smoothstep(.73,.88,swell2+.18*swell);
-      float light=smoothstep(.88,.93,swell2+.1*swell);
+      float ridge=sin(ripple.y*22.+swell*7.+ripple.x*3.+tvClock*1.7);
+      float wave=smoothstep(.69,.92,swell2+.14*swell+.07*ridge);
+      float stripe=sin(ripple.y*48.-ripple.x*5.+2.*swell+2.7*tvClock);
+      float light=smoothstep(.86,.98,swell2+.115*stripe+.042*swell)*detail;
+      float ring=0.;
+      if(tvRain>0.&&!lip){
+        vec2 drops=uvG*2.4;
+        float phase=fract(tvClock*1.65+tvHash(floor(drops))*5.);
+        float dist=length(fract(drops)-.5);
+        ring=tvRain*phase*(1.-phase)*(1.-smoothstep(.015,.071,abs(dist-.48*phase)));
+      }
       vec4 banks=mod(floor(abs(tvKind.w)/vec4(1.,2.,4.,8.)),2.);
       vec4 gap=vec4(.5+delta.y,.5-delta.x,.5-delta.y,.5+delta.x);
       vec4 foam=banks*(1.-smoothstep(vec4(0.),vec4(.08+.1*swell2),gap));
@@ -210,11 +238,18 @@ function terrainMaterial(uniforms, liquid) {
         float cracks=smoothstep(.21,.3,abs(swell*.66+swell2*.34-.53));
         float crust=smoothstep(.61,.78,swell*.7+swell2*.3);
         diffuseColor.rgb=mix(diffuseColor.rgb*(.47+swell*.82),vec3(.083,.039,.026),crust);
-        totalEmissiveRadiance=(vec3(1.,.12,.02)*(.16+.38*swell)+vec3(1.,.55,.045)*cracks)*(1.-crust);
+        totalEmissiveRadiance=((tvInk*.4+vec3(.53,.058,.002))*(.22+.58*swell)+vec3(1.,.62,.065)*cracks)*(1.-crust);
       }else{
-        float highlight=clamp(.14*wave+.16*light+.47*surf,0.,.84);
-        diffuseColor.rgb=mix(diffuseColor.rgb*(.8+swell*.42),style>11.5?vec3(.94,1.,.32):vec3(.74,.98,1.),highlight);
-        totalEmissiveRadiance+=diffuseColor.rgb*(style>11.5?.38:.047)+vec3(.14*light);
+        float fresnel=clamp(1.-abs(normalize(cameraPosition-tvPos).y),0.,1.);
+        vec3 glint=style>11.5?mix(tvInk,vec3(.85,1.,.24),.3):vec3(.74,.98,1.);
+        vec3 bed=diffuseColor.rgb*(.73+swell*.45+.17*swell2);
+        float shine=dot(normalize(cameraPosition-tvPos),vec3(.25,.7,.65));
+        float glare=smoothstep(.66,.98,shine+.12*ridge);
+        float foamBand=surf*smoothstep(.12,.93,swell2+.3*ridge);
+        float highlight=clamp(.055*wave+(.11+.29*glare)*light+.32*surf+.35*foamBand+ring,0.,.95);
+        if(lip)highlight=.085+.17*wave+.15*ridge;
+        diffuseColor.rgb=mix(mix(bed,glint,.25*fresnel*fresnel),glint,max(0.,highlight));
+        totalEmissiveRadiance+=diffuseColor.rgb*(style>11.5?.38:.048)+glint*(.07+glare*.33)*light;
       }
       diffuseColor.a=tvKind.w<0.?1.:clamp(fract(tvKind.w)*2.+surf*.14,0.,1.);
       `
@@ -223,8 +258,126 @@ function terrainMaterial(uniforms, liquid) {
       vec2 stoneUV=sidewall?vec2(uvG.x+uvG.y,tvPos.y):uvG;
       float fleck=tvHash(floor(stoneUV*vec2(25.,28.)));
       float broad=tvNoise(stoneUV*3.3);
-      float paint=(floor(broad*5.)-2.)*.022+(fleck-.5)*detail*.065;
-      if(style==4. || style==5.){
+      float paint=(broad-.5)*.11+(fleck-.5)*detail*.075;
+      float mark=0.;
+      float shine=0.;
+      vec2 v=stoneUV;
+      float aa=clamp(max(pix.x,pix.y),.003,.05);
+      float coarse=tvHash(floor(v*3.));
+      if(sidewall&&style!=48.){
+        float cliff=tvPivot.y-tvPos.y;
+        float strata=tvNoise(vec2(v.x*1.2,v.y*7.+broad));
+        if(style==1.||(style>=16.&&style<=23.)){
+          float mud=smoothstep(.08,.16,cliff-.08*broad);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.245,.126,.057),mud);
+        }
+        paint+=.16*(strata-.5)+.055*cos(floor(v.y*11.+strata*2.));
+      }
+      if(style>=16.&&style<=23.){
+        // Tufted turf and fine debris. All grain is locked to the world.
+        float moss=tvNoise(v*8.+broad);
+        float tufts=tvHash(floor(v*vec2(49.,23.)+broad));
+        paint+=.23*(moss-.5)+detail*(tufts-.5)*.145;
+        if(style==20.||style==21.||style==22.){
+          vec2 q=v*7.;
+          vec2 off=fract(q)-.5;
+          float a=tvHash(floor(q))*6.283;
+          off=mat2(cos(a),sin(a),-sin(a),cos(a))*off;
+          off.x*=style==21.?5.:1.7;
+          mark=.48*(1.-smoothstep(.21,.32,length(off)))*step(.45,moss);
+        }
+      }else if(style==24.){
+        float crest=sin(v.y*26.+broad*2.+sin(v.x*5.+v.y*4.)*.74);
+        paint+=crest*.09;
+        mark=.28*smoothstep(.54,1.,crest);
+      }else if(style==25.||style==26.||style==27.||style==31.){
+        vec2 q=v*vec2(style==31.?3.1:2.9,3.8)+(broad-.5)*.24;
+        vec2 co=fract(q)-.5;
+        float grout=max(abs(co.x),abs(co.y));
+        if(style==31.||style==27.)grout=mix(grout,length(co),.31);
+        if(style==26.)grout=max(grout,abs(co.x+co.y)*.59);
+        float edge=smoothstep(.42,.47+aa*2.,grout);
+        if(style==26.||style==25.)mark=edge*.8;
+        else{
+          paint+=((tvHash(floor(q))-.5)*.43-.43*edge+co.y*.29)*detail;
+          mark=.17*(1.-edge)*smoothstep(.25,.46,co.y);
+        }
+      }else if(style==28.||style==29.||style==30.){
+        float seam=abs(sin(v.y*(style==28.?16.:6.)+broad*4.+v.x*2.));
+        mark=1.-smoothstep(.015,.13+aa*2.,seam);
+        if(style==29.)mark*=smoothstep(.31,.81,fleck+.3*broad);
+        if(style==28.)paint+=floor(seam*5.)*.048-.11;
+        if(style==30.)paint+=.17*coarse;
+      }else if(style==32.){
+        vec2 q=v*3.;
+        vec2 a=vec2(1.,1.732);
+        vec2 u=mod(q,a)-.5*a,w=mod(q+.5*a,a)-.5*a;
+        vec2 h=dot(u,u)<dot(w,w)?u:w;
+        float rim=max(abs(h.x),dot(abs(h),vec2(.5,.866)));
+        paint+=h.y*.18;
+        mark=smoothstep(.42,.45+aa,rim);
+        paint-=.35*smoothstep(.47,.49+aa,rim);
+      }else if(style==33.){
+        vec2 q=v*2.;
+        mark=mod(floor(q.x)+floor(q.y),2.);
+        paint-=.4*smoothstep(.459,.50,max(abs(fract(q.x)-.5),abs(fract(q.y)-.5)))*detail;
+      }else if(style==34.||style==35.){
+        vec2 p=v*(style==34.?1.5:4.);
+        if(mod(floor(p.x)+floor(p.y),2.)<1.)p=p.yx;
+        float board=abs(fract(p.y*4.)-.5);
+        float gap=max(board,abs(fract(p.x)-.5));
+        float shade=tvHash(floor(p*vec2(1.,4.)));
+        paint+=.33*(shade-.5)+.06*sin(p.y*126.+broad*5.);
+        paint-=.35*smoothstep(.43,.51,gap)*detail;
+        mark=smoothstep(.3,.44,board)*.32;
+      }else if(style==36.||style==37.||style==38.||style==39.){
+        vec2 p=abs(fract(v+.5)-.5);
+        float square=max(p.x,p.y), diamond=p.x+p.y;
+        float frame=abs(square-.44);
+        if(style==36.){
+          mark=1.-smoothstep(.014,.028+aa,min(abs(diamond-.27),abs(square-.21)));
+          mark+=.7*smoothstep(.18,.22,p.x)*smoothstep(.18,.22,p.y);
+          paint+=.2*(tvHash(floor(v*12.))-.5)*detail;
+        }else if(style==37.){
+          paint-=.125*smoothstep(.85,.96,sin(v.y*14.+v.x*3.+broad*5.));
+          mark=1.-smoothstep(.006,.013+aa,min(frame,abs(frame-.038)));
+        }else if(style==38.){
+          mark=1.-smoothstep(.003,.023+aa,min(frame,abs(diamond-.23)));
+          paint+=.12*sin(v.y*142.)*detail;
+        }else{
+          float star=tvHash(floor(v*11.));
+          vec2 pt=abs(fract(v*11.)-.5);
+          shine=step(.87,star)*(1.-smoothstep(.015,.09+aa,min(pt.x,pt.y)))*(1.-smoothstep(.01,.43,length(pt)));
+          mark=.39*broad+.63*shine;
+        }
+      }else if(style==40.||style==41.){
+        vec2 p=abs(fract(v+.5)-.5);
+        float a=style==40.?min(abs(p.x-.24),abs(p.y-.24)):abs(length(p)-.39);
+        float b=style==40.?abs(max(p.x,p.y)-.17):abs(p.x+p.y-.27);
+        mark=1.-smoothstep(.007,.015+aa,min(a,b));
+        shine=mark*.7;
+      }else if(style==42.){
+        vec2 p=v*vec2(6.,8.);
+        p.x+=.5*floor(p.y);
+        float scallop=length(vec2(fract(p.x)-.5,fract(p.y)*.6));
+        mark=smoothstep(.49,.61,scallop);
+        paint+=.36*(scallop-.28);
+      }else if(style==43.){
+        vec2 p=fract(v*2.)-.5;
+        float ang=atan(p.y,p.x);
+        float fossil=abs(fract(length(p)*8.-ang*.1591549)-.5);
+        mark=(1.-smoothstep(.06,.21,fossil))*(1.-smoothstep(.21,.46,length(p)));
+      }else if(style==44.||style==45.){
+        vec2 p=abs(fract(v+.5)-.5);
+        if(style==44.)mark=smoothstep(.53,.79,broad+.16*fleck);
+        else mark=1.-smoothstep(.24,.45,max(abs(fract(v.x*5.)-.5),abs(fract(v.y*5.)-.5)));
+        paint-=.42*smoothstep(.48,.5,max(p.x,p.y))*detail;
+      }else if(style==46.||style==47.){
+        vec2 p=fract(v*6.)-.5;
+        float reef=abs(length(p)-.21);
+        mark=(1.-smoothstep(.01,.069+aa,reef))*smoothstep(.34,.65,broad);
+        if(style==47.)mark*=step(.1,p.y);
+      }else if(style==4. || style==5.){
         vec2 brick=stoneUV*(style==4.?vec2(2.,3.):vec2(.4,4.));
         brick.x+=floor(brick.y)*.5;
         vec2 rim=abs(fract(brick)-.5);
@@ -247,15 +400,15 @@ function terrainMaterial(uniforms, liquid) {
         paint+=detail*(tvHash(floor(fibre))-.5)*.44;
       }else if(style==15.){
         paint+=.18*detail*cos(15.*tvNoise(stoneUV*5.));
-      }else if(sidewall){
-        float depth=tvPivot.y-tvPos.y;
-        paint+=.052*sin(floor(depth*5.+broad)*4.8);
-        if(style==1.)diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.31,.18,.085),smoothstep(.06,.16,depth-.07*broad));
+      }else if(sidewall&&style!=48.){
         if(style==3.)paint+=.065*(tvHash(floor(stoneUV*vec2(3.,4.)+broad*.12))-.5);
       }else if(style==1.||style==2.){
         paint+=.067*(floor(tvNoise(stoneUV*9.)*3.)-1.);
       }
-      diffuseColor.rgb*=1.+paint*(.57+.77*tvKind.w);
+      float ink=clamp(mark*detail,0.,1.);
+      diffuseColor.rgb=mix(diffuseColor.rgb,tvInk,ink);
+      diffuseColor.rgb*=max(.22,1.+paint*(.57+.77*tvKind.w));
+      totalEmissiveRadiance+=tvInk*shine*detail;
       if(tvKind.z>.5 && tvKind.y>tvPos.y)cellLine=0.;
       `
       }
@@ -323,6 +476,112 @@ function projectWater(vertices, h) {
   return out
 }
 
+// Low clusters and scattered chips are visual relief. Each decorative triangle carries
+// a null pick reference so it can never steal the tap intended for a floor or a wall.
+function dressCell(batch, cell, surf, source, meta, rich) {
+  const { x, z } = cell,
+    style = surf.type
+  const turf = style === 1 || (style >= 16 && style <= 19) || style === 23
+  const stone = style === 2 || style === 3 || style === 22 || style === 27 || style === 46 || style === 47
+  const leaves = style === 20 || style === 21
+  if (!turf && !stone && !leaves) return
+  const seed = hash(x, z, 86)
+  if (seed < (turf ? 0.23 : leaves ? 0.24 : 0.55)) return
+  const count = turf ? 1 + Math.floor(seed * (rich ? 3 : 2)) : 1 + Math.floor(seed * 2)
+  const tag = [-48, 0, turf ? 1 : 0, 0]
+  const tri = (a, b, c, A, B = A, C = B) => batch.tri(a, b, c, A, B, C, null, meta, tag)
+  const root = source.clone().multiplyScalar(0.55)
+  const tip = source
+    .clone()
+    .lerp(surf.accent, style === 1 ? 0.48 : 0.14)
+    .multiplyScalar(1.44)
+  const mix = source.clone().lerp(tip, 0.41)
+  const yellow = new T.Color('#f3b844')
+  for (let j = 0; j < count; j++) {
+    const X = x + 0.79 * (hash(x, z, 21 + j) - 0.5),
+      Z = z + 0.79 * (hash(x, z, 31 + j) - 0.5)
+    const Y = heightAt(cell, X, Z)
+    tag[1] = Y
+    const r = hash(x, z, 42 + j)
+    const angle = r * (2 * Math.PI)
+    const P = [X, Y - 0.005, Z]
+    if (turf) {
+      // Bowed leaves with a darker root and sunlit tips. Anchor them to the exact ramp.
+      const height = (0.052 + 0.085 * r + 0.025 * seed) * (style === 23 ? 2.1 : style === 18 ? 1.3 : 1)
+      const blades = rich ? 5 : 4
+      for (let k = 0; k < blades; k++) {
+        const a = angle + k * 2.39,
+          s = Math.sin(a),
+          c = Math.cos(a)
+        const h = height * (0.65 + 0.37 * hash(x, z, 68 + k))
+        const L = h * (0.41 + 0.16 * k),
+          w = 0.015 + 0.008 * r
+        const l = [X - c * w, Y - 0.008, Z + s * w],
+          q = [X + c * w, Y - 0.008, Z - s * w]
+        const joint = [X + 0.36 * L * s + w * c, Y + 0.65 * h, Z + 0.36 * L * c - w * s]
+        const t = [X + s * L, Y + h, Z + c * L]
+        tri(l, q, joint, root, root, mix)
+        tri(l, joint, t, root, mix, tip)
+      }
+      const bloom =
+        style === 16
+          ? 0.36
+          : style === 17
+            ? 0.66
+            : style === 18
+              ? 0.49
+              : style === 19
+                ? 0.65
+                : style === 23
+                  ? 0.72
+                  : 0.875
+      if (r > bloom) {
+        const H = Y + height * 1.19
+        const petal = style === 1 ? new T.Color(r > 0.925 ? '#ffd777' : '#fff8d3') : surf.accent
+        const n = style === 17 ? 3 : style === 23 ? 1 : 5
+        const center = [X, H, Z]
+        tri([X - 0.009, Y, Z], [X + 0.009, Y, Z], center, root, mix, tip)
+        tri([X, Y, Z - 0.009], [X, Y, Z + 0.009], center, root, mix, tip)
+        if (n === 1) {
+          tri([X - 0.017, H - 0.037, Z], [X + 0.017, H - 0.037, Z], [X, H + 0.069, Z], petal)
+          tri([X, H - 0.037, Z - 0.017], [X, H - 0.037, Z + 0.017], [X, H + 0.069, Z], petal)
+        } else {
+          const rad = 0.033 + 0.019 * seed
+          for (let k = 0; k < n; k++) {
+            const a = angle + (k * 2 * Math.PI) / n
+            const l = [X + rad * Math.sin(a), H + 0.017, Z + rad * Math.cos(a)]
+            const m = [X + rad * Math.sin(a + 0.79), H + 0.012, Z + rad * Math.cos(a + 0.79)]
+            tri(center, m, l, yellow, petal, petal)
+          }
+        }
+      }
+    } else if (stone) {
+      const size = (0.018 + 0.056 * r) * (style === 3 || style === 27 ? 1.5 : style === 46 ? 1.13 : 0.78)
+      const side = source.clone().lerp(surf.accent, 0.23).multiplyScalar(0.71)
+      const top = source.clone().lerp(surf.accent, 0.48).multiplyScalar(1.18)
+      const A = [X + size * 0.18, Y + 0.74 * size, Z + size * 0.04]
+      const edge = []
+      for (let k = 0; k < 5; k++) {
+        const a = angle + k * 1.25664,
+          dx = size * Math.sin(a),
+          dz = 0.81 * size * Math.cos(a)
+        edge.push([X + dx, heightAt(cell, X + dx, Z + dz) - 0.006, Z + dz])
+      }
+      for (let k = 0; k < 5; k++) tri(A, edge[k], edge[(k + 1) % 5], top, side, side)
+    } else {
+      const s = 0.072 * Math.sin(angle),
+        c = 0.072 * Math.cos(angle)
+      const width = style === 21 ? 0.14 : 0.48
+      const q = [X + s, Y + 0.018, Z + c]
+      const l = [X + s * 0.44 - c * width, Y + 0.021, Z + c * 0.44 + s * width]
+      const m = [X + s * 0.44 + c * width, Y + 0.016, Z + c * 0.44 - s * width]
+      const tone = surf.accent.clone().multiplyScalar(0.66 + 0.47 * r)
+      tri(P, l, q, mix, tone, tone)
+      tri(P, q, m, tone, tone, mix)
+    }
+  }
+}
+
 export function buildTerrain(world, getDef = () => null, options = {}) {
   const group = new T.Group(),
     ground = new Batch(),
@@ -335,6 +594,18 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
   const uniforms = {
     tvGrid: { value: clamp(num(options.grid, 0.24), 0, 1) },
     tvClock: { value: 0 },
+    tvRain: {
+      value: short || options.reducedMotion ? 0 : world.weather === 'storm' ? 1 : world.weather === 'rain' ? 0.74 : 0,
+    },
+    tvGust: {
+      value: options.reducedMotion
+        ? 0
+        : ['storm', 'wind', 'blizzard', 'sandstorm'].includes(world.weather)
+          ? 1
+          : world.weather === 'rain'
+            ? 0.36
+            : 0,
+    },
     tvFocus: { value: new T.Vector4(0, 0, 0, 0) },
   }
   const timeSteps = []
@@ -350,6 +621,7 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
       d,
       type,
       color,
+      accent: asColor(d.accent, color),
       rough: clamp(num(d.roughness, 0.55), 0, 1),
       liquid: d.liquid ?? (type >= WATER && type <= ACID),
     }
@@ -388,7 +660,9 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
     const points = corners.map(([dx, dz], i) => [x + dx, heights[i], z + dz])
     const near = directions.map(([dx, dz]) => at(x + dx, z + dz))
     const ref = { cell, face: 'top', liquid: false }
-    const source = surf.color.clone().multiplyScalar(0.91 + salt * 0.16)
+    const source = surf.color.clone().multiplyScalar(0.935 + salt * 0.13)
+    const natural = (t) => t <= 3 || t === 6 || (t >= 16 && t <= 30) || t >= 46
+    ground.accent = surf.accent
     const edgeStyles = near.map((stack, i) => {
       let closest,
         dist = 1e7,
@@ -403,20 +677,33 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
         }
         if (other.liquid && Math.abs(other.level - mid) < 0.45) waterline = other.liquid
       }
-      const natural = [1, 2, 3, 6].includes(surf.type)
-      const mix = natural && dist < 0.26 && [1, 2, 3, 6].includes(closest.surf.type) && closest.surf.id !== surf.id
+      const mix = natural(surf.type) && dist < 0.26 && natural(closest.surf.type) && closest.surf.id !== surf.id
+      const shade = stack.some(
+        (n) => n.base < mid + 0.02 && (n.heights[(i + 2) % 4] + n.heights[(i + 3) % 4]) / 2 > mid + 0.08,
+      )
+      const terrace =
+        natural(surf.type) && stack.length && stack.every((n) => n.base > mid + 0.08 || n.y < mid - 0.15)
       let color = source.clone()
-      if (mix) color.lerp(closest.surf.color, 0.43)
+      if (mix) color.lerp(closest.surf.color, 0.46)
+      if (shade) color.multiplyScalar(0.62)
+      if (terrace) color.multiplyScalar(1.13)
       if (waterline) {
         if (waterline.type === LAVA) color.lerp(new T.Color('#6b3722'), 0.44)
         else if (waterline.type === ACID) color.lerp(waterline.color, 0.22)
         else color.multiplyScalar(0.68)
       }
-      return { mix: mix || waterline, color }
+      return { mix: mix || waterline || shade || terrace, color }
     })
     // Planks, paved floors and other deliberate hard joins keep their own edge.
     const blended = !short && !large && edgeStyles.some((e) => e.mix)
-    const colorAt = (i) => (blended ? edgeStyles[i].color.clone().lerp(edgeStyles[(i + 3) % 4].color, 0.5) : source)
+    const colorAt = (i) => {
+      if (!blended) return source
+      const a = edgeStyles[i],
+        b = edgeStyles[(i + 3) % 4]
+      if (!a.mix) return b.color
+      if (!b.mix) return a.color
+      return a.color.clone().lerp(b.color, 0.5)
+    }
     const surfaceInfo = [
       surf.type,
       liquid ? level : surf.liquid ? Math.max(...heights) + 0.02 : 0,
@@ -431,7 +718,11 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
         ground.tri(points[a], points[b], points[c], source, source, source, ref, meta, surfaceInfo)
     } else {
       const middle = [x, heightAt(cell, x, z), z]
-      const inside = points.map(([X, Y, Z]) => [lerp(X, x, 0.36), lerp(Y, middle[1], 0.36), lerp(Z, z, 0.36)])
+      // Move each interior point along its diagonal so blending never deforms a ramp.
+      const inside = points.map(([X, Y, Z], i) => {
+        const amount = 0.23 + hash(x, z, 501 + i) * 0.26
+        return [lerp(X, x, amount), lerp(Y, middle[1], amount), lerp(Z, z, amount)]
+      })
       for (let i = 0; i < 4; i++) {
         const j = (i + 1) % 4,
           a = points[i],
@@ -452,6 +743,7 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
       const bright = material.color.clone().multiplyScalar(0.91 + hash(x, z, i + 32) * 0.12),
         dark = bright.clone().multiplyScalar(0.69)
       const hit = { cell, face: side, liquid: false }
+      ground.accent = material.accent
       sideInfo[0] = -material.type
       sideInfo[3] = material.rough
       visibleBands(a, b, base, near[i], i, (p, q, r, s) => {
@@ -463,6 +755,7 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
     if (!at(x, z).some((n) => n !== data && n.heights.every((h) => h === base))) {
       const pointsB = points.map(([X, Y, Z]) => [X, base, Z])
       const lower = definition(cell.faces?.bottom || cell.mat || surf.id)
+      ground.accent = lower.accent
       const bottomRef = { cell, face: 'bottom', liquid: false },
         C = lower.color
       for (const [a, b, c] of [
@@ -476,6 +769,7 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
         info = d.d,
         tint = d.color,
         type = d.type >= WATER && d.type <= ACID ? d.type : WATER
+      water.accent = d.accent
       const h = liquid ? level : y + 0.011
       const flow = cell.flow ?? info.flow
       const speed = num(cell.speed, num(info.speed, flow == null ? 0.0 : type === LAVA ? 0.45 : 1))
@@ -501,8 +795,14 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
         const clipped = liquid
           ? projectWater([points[a], points[b], points[c]], h)
           : [points[a], points[b], points[c]].map(([X, Y, Z]) => [X, Y + 0.011, Z])
-        for (let j = 1; j < clipped.length - 1; j++)
-          water.tri(clipped[0], clipped[j], clipped[j + 1], tint, tint, tint, hit, meta, params)
+        for (let j = 1; j < clipped.length - 1; j++) {
+          const ps = [clipped[0], clipped[j], clipped[j + 1]]
+          const colours = ps.map(([X, Y, Z]) => {
+            const depth = clamp(Y - heightAt(cell, X, Z), 0, 2)
+            return tint.clone().multiplyScalar(type === WATER ? 1.24 - 0.35 * depth : 1.04 - 0.09 * depth)
+          })
+          water.tri(...ps, ...colours, hit, meta, params)
+        }
       }
       if (liquid)
         for (let i = 0; i < 4; i++) {
@@ -515,55 +815,16 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
           )
           if (floorH >= h) continue
           visibleBands([a[0], h, a[2]], [b[0], h, b[2]], floorH, near[i], i, (p, q, r, s) => {
-            const param = [-type, 0, 1, -1]
+            const param = [-type, 0, Math.max(0.25, speed), -1]
             water.tri(p, q, r, tint, tint, tint, hit, meta, param)
             water.tri(p, r, s, tint, tint, tint, hit, meta, param)
           })
         }
     }
-    // Tiny triangular tufts, flowers and pebbles share the same terrain draw call.
-    if (!short && !large && !liquid && (surf.type === 1 || surf.type === 2) && salt > 0.29) {
-      const count = surf.type === 1 ? 1 + Math.floor(hash(x, z, 6) * 3) : 1
-      for (let j = 0; j < count; j++) {
-        const X = x + 0.79 * (hash(x, z, 21 + j) - 0.5),
-          Z = z + 0.79 * (hash(x, z, 31 + j) - 0.5),
-          Y = heightAt(cell, X, Z)
-        const seed = hash(x, z, 42 + j),
-          length = 0.055 + 0.096 * seed
-        const blade = surf.type === 1
-        const ca = source.clone().multiplyScalar(0.82),
-          cc = asColor(surf.d.accent, surf.color).multiplyScalar(blade ? 1.2 : 0.86)
-        for (let k = 0; k < (blade ? 3 : 1); k++) {
-          const phi = k * 2.1 + seed * 6.28,
-            dx = 0.03 * Math.sin(phi),
-            dz = 0.03 * Math.cos(phi)
-          ground.tri(
-            [X - dx, Y - 0.01, Z - dz],
-            [X + dx, Y - 0.01, Z + dz],
-            [X - dz * 1.55, Y + (blade ? length : 0.036), Z + dx * 1.55],
-            ca,
-            ca,
-            cc,
-            ref,
-            meta,
-            [-7, 0, 0, 0],
-          )
-        }
-        if (blade && seed > 0.88) {
-          const petal = asColor(seed > 0.93 ? '#fee496' : '#fffbe0')
-          ground.tri(
-            [X - 0.04, Y + length - 0.03, Z],
-            [X + 0.023, Y + length - 0.02, Z + 0.02],
-            [X + 0.02, Y + length + 0.032, Z],
-            petal,
-            petal,
-            petal,
-            ref,
-            meta,
-            [-7, 0, 0, 0],
-          )
-        }
-      }
+    // Preserve clean grid edges and flat liquid surfaces.
+    if (!short && !large && !liquid && !surf.liquid) {
+      ground.accent = surf.accent
+      dressCell(ground, cell, surf, source, meta, options.quality === 'high')
     }
   }
   if (ground.faces.length) group.add(ground.mesh(terrainMaterial(uniforms, false), focus))
@@ -595,7 +856,46 @@ const effectIndex = {
   sparkles: 7,
   bubbles: 8,
   waterfall: 9,
+  ...Object.fromEntries(effectTypes),
 }
+// Nominal sprite size in grid units, motion cycles per second, particles per volume.
+// Keep these in the same order as the semantic type indices in biomes.js.
+const sparkProfile = [
+  [0.36, 1.25, 56],
+  [0.099, 0.4, 56],
+  [0.57, 0.48, 56],
+  [2, 0.105, 56],
+  [1.1, 0.31, 56],
+  [0.54, 1.02, 62],
+  [0.052, 0.88, 56],
+  [0.22, 0.7, 56],
+  [0.19, 0.55, 56],
+  [0.47, 1.7, 108],
+  [0.26, 0.34, 48],
+  [1.33, 0.085, 136],
+  [0.78, 0.38, 76],
+  [0.17, 0.34, 64],
+  [0.12, 0.28, 92],
+  [0.94, 0.51, 76],
+  [0.22, 0.64, 92],
+  [0.21, 0.16, 52],
+  [0.46, 0.41, 28],
+  [0.24, 0.37, 110],
+  [0.091, 0.26, 81],
+  [0.21, 0.88, 180],
+  [0.29, 0.94, 121],
+  [0.18, 0.75, 138],
+  [0.73, 0.44, 94],
+  [0.17, 0.22, 158],
+  [0.18, 0.32, 162],
+  [0.31, 0.55, 34],
+  [0.5, 0.14, 102],
+  [0.135, 0.83, 69],
+  [0.19, 1.1, 108],
+  [0.23, 0.53, 64],
+  [0.21, 0.58, 163],
+  [1.14, 0.24, 62],
+]
 const particleVertex = `
  attribute vec4 tvSeed;
  uniform float tvTime;
@@ -609,6 +909,8 @@ const particleVertex = `
  varying float vAlpha;
  varying float vAge;
  varying float vScale;
+ varying float vTwirl;
+ varying float vTone;
  void main(){
    float life=tvTime*tvSpeed;
    float phase=fract(tvSeed.x+life*(.78+.45*tvSeed.y));
@@ -618,7 +920,76 @@ const particleVertex = `
    float pulse=.5+.5*sin(life*2.+tvSeed.y*77.);
    vAlpha=smoothstep(0.,.08,phase)*(1.-smoothstep(.7,1.,phase));
    vec2 dir=vec2(sin(tvFlow),cos(tvFlow));
-   if(tvType==0||tvType==9){
+   const float tau=6.283185307;
+   float orbit=tvSeed.w*tau+life;
+   vTwirl=tvSeed.y*5.+life*1.5;
+   vTone=tvSeed.z;
+   vec2 axis=vec2(dir.y,-dir.x);
+   if(tvType==10||tvType==17){
+     p.y+=h*(.12+.68*tvSeed.y+.15*sin(orbit*3.));
+     p.xz+=vec2(cos(orbit*2.4),sin(orbit*2.))*.2*tvWidth;
+     vAlpha*=tvType==10?.24+.76*pow(pulse,2.):.86;
+   }else if(tvType==11){
+     // A folded curtain of moving vertical strands.
+     float u=tvSeed.x*2.-1.;
+     p.xz=axis*u*tvWidth+dir*.25*tvWidth*sin(u*5.+life*3.);
+     p.y+=h*(tvSeed.z*.68+.21+.1*cos(u*6.+life*4.));
+     vAlpha=.15+.39*pulse;
+   }else if(tvType==12||tvType==22){
+     p.xz*=.12+phase*phase*.58;
+     p.y+=h*(phase*2.-phase*phase)*(.64+tvSeed.z*.4);
+     p.xz+=dir*h*phase*phase*.08;
+     if(tvType==12)size*=.49+phase*1.29;
+   }else if(tvType==13||tvType==14||tvType==20||tvType==21){
+     p.y+=h*(1.-phase);
+     float wind=tvType==21?1.35:tvType==20?.25:.44;
+     p.xz+=tvWidth*(wind*dir*(phase-.5)+axis*sin(orbit*5.+phase*4.)*.11);
+     vTwirl+=1.35*sin(orbit*4.);
+   }else if(tvType==15){
+     p.y+=h*(tvSeed.z*.8+.1+.06*cos(phase*9.+orbit));
+     p.xz+=dir*(phase-.5)*tvWidth*1.33;
+   }else if(tvType==16||tvType==29||tvType==30){
+     p.y+=h*(phase*(1.-phase)*3.9)*(.25+.75*tvSeed.x);
+     p.xz*=.16+phase*.84;
+     p.xz+=dir*tvWidth*phase*.3;
+   }else if(tvType==18||tvType==19||tvType==24||tvType==31){
+     float a=orbit+phase*(tvType==24?21.:9.);
+     float r=tvType==18?.65:tvType==19?1.-phase:tvType==24?.14+.76*phase:.8;
+     p.xz=vec2(sin(a),cos(a))*tvWidth*(r+.08*tvSeed.y);
+     p.y+=h*(tvType==18?.43+.23*sin(orbit*3.):phase);
+     if(tvType==24)size*=.3+phase*.88;
+   }else if(tvType==23){
+     p.y+=h*phase*(1.-phase)*4.*(.7+tvSeed.x*.38);
+     p.xz=vec2(cos(tvSeed.w*tau),sin(tvSeed.w*tau))*tvWidth*phase*(.73+.25*tvSeed.y);
+   }else if(tvType==25||tvType==26||tvType==32){
+     float a=tvSeed.y*tau+life*(tvType==26?3.:.71);
+     float ring=fract(life+floor(tvSeed.z*2.)*.5);
+     if(tvType==25){
+       p.xz=vec2(cos(a),sin(a))*tvWidth*(.91+.08*tvSeed.z);
+       p.y+=.06+h*pow(phase,4.)*.78;
+       vAlpha=.35+.6*pulse;
+     }else if(tvType==26){
+       p.xz=axis*(cos(a)*tvWidth*(.78+.25*tvSeed.z))+dir*.08*tvWidth*phase;
+       p.y+=h*(.5+.45*sin(a));vAlpha=.39+.59*pulse;
+     }else{
+       p.xz=vec2(cos(a),sin(a))*tvWidth*ring;
+       p.y+=.065+h*ring*.16;
+       vAlpha=smoothstep(.0,.22,ring)*(1.-smoothstep(.66,1.,ring));
+     }
+   }else if(tvType==27){
+     p.xz+=vec2(cos(orbit*2.3),sin(orbit*2.1))*.5*tvWidth;
+     p.y+=h*(.52+.35*tvSeed.z+.09*sin(orbit*4.));
+     vTwirl=sin(orbit*48.);
+   }else if(tvType==28){
+     float v=fract(tvSeed.w+life*.11);
+     p.y+=h*v;
+     p.xz=p.xz*(.52-.25*v)+dir*h*(.49-v)*.25;
+     vAlpha=(.09+.22*pulse)*sin(v*3.14);
+   }else if(tvType==33){
+     p.xz*=.88+.19*pulse;
+     p.y+=h*tvSeed.w*.7+.16*h*sin(orbit*3.);
+     size*=1.+.5*pulse;
+   }else if(tvType==0||tvType==9){
      p.y+=h*(1.-phase);
      p.xz+=dir*phase*(tvType==0?.25:.06);
    }else if(tvType==1){
@@ -664,13 +1035,52 @@ const particleFragment = `
  varying float vAlpha;
  varying float vAge;
  varying float vScale;
+ varying float vTwirl;
+ varying float vTone;
  void main(){
    vec2 p=gl_PointCoord.xy*2.-1.;
    float alpha=vAlpha*tvOpacity;
    vec3 tint=tvTint;
    float r=length(p);
    float aa=1./max(vScale,1.);
-   if(tvType==0||tvType==9){
+   if(tvType==10||tvType==17||tvType==18){
+     float glow=1.-smoothstep(.0,.93,r);
+     float kernel=1.-smoothstep(.07,.16+aa,r);
+     alpha*=glow*glow*.58+kernel;
+     tint=mix(tvTint,vec3(1.),kernel*.8);
+   }else if(tvType==11||tvType==28){
+     float u=tvType==11?p.x:p.x-.23*p.y;
+     alpha*=(1.-smoothstep(.01,tvType==11?.18:.41,abs(u)))*(1.-smoothstep(.2,.94,abs(p.y)));
+     if(tvType==11)tint=mix(tvTint,vec3(.16,.43,1.),vTone);
+   }else if(tvType==12||tvType==15||tvType==24||tvType==33){
+     float d=tvType==15?length(vec2(p.x,p.y*2.)):r;
+     alpha*=.43*(1.-smoothstep(.03,.96,d));
+     tint*=.69+.49*vTone;
+   }else if(tvType==13||tvType==14||tvType==20){
+     vec2 leaf=mat2(cos(vTwirl),-sin(vTwirl),sin(vTwirl),cos(vTwirl))*p;
+     float d=length(vec2(leaf.x*(1.4+vTone),leaf.y));
+     alpha*=1.-smoothstep(.63,.84+aa,d);
+     tint*=.79+.51*vTone;
+     if(tvType==13)tint.g*=1.15-abs(leaf.x)*1.3;
+   }else if(tvType==16||tvType==19||tvType==25||tvType==26||tvType==31||tvType==32){
+     vec2 q=tvType==31?p:mat2(cos(vTwirl),-sin(vTwirl),sin(vTwirl),cos(vTwirl))*p;
+     vec2 arm=abs(q);
+     float star=1.-smoothstep(.037,.13+aa,min(arm.x,arm.y));
+     float glow=1.-smoothstep(.02,.98,r);
+     alpha*=glow*(.61*glow+.93*star);
+     tint=mix(tvTint,vec3(1.),.3*star);
+   }else if(tvType==21||tvType==22||tvType==23||tvType==30){
+     float d=tvType==21?length(vec2(p.x,p.y*2.7)):length(vec2(p.x*1.8,p.y));
+     alpha*=1.-smoothstep(.09,.83+aa,d);
+     tint=mix(tvTint,vec3(1.),vTone*.64);
+   }else if(tvType==27){
+     float w=abs(p.x);
+     float wing=abs(p.y+w*vTwirl*.61+.16*sin(w*7.));
+     alpha*=(1.-smoothstep(.1,.18+aa,wing))*(1.-smoothstep(.64,.96,w));
+   }else if(tvType==29){
+     alpha*=1.-smoothstep(.25,.92,length(vec2(p.x*2.6,p.y)));
+     tint=mix(tvTint,vec3(1.,.12,.01),vAge);
+   }else if(tvType==0||tvType==9){
      float span=tvType==0?.05:.13;
      alpha*=(1.-smoothstep(span,span+aa*1.45,abs(p.x+p.y*(tvType==0?.15:.025))))*(1.-abs(p.y));
    }else if(tvType==2){
@@ -707,7 +1117,13 @@ function addEffects(group, world, getDef, options, steps, extent, at) {
       kind = e.shape || e.asset,
       scale = clamp(num(it.scale, 1), 0.04, 40)
     const radius = global ? Math.max(W, D) * 0.5 : clamp(num(e.radius, 1), 0.05, 40) * scale
-    const h = global ? (kind === 'fog' || kind === 'mist' ? 1.6 : 6) : clamp(num(e.height, 1), 0.05, 50) * scale
+    const h = global
+      ? kind === 'fog' || kind === 'mist'
+        ? 1.6
+        : effectTypes.has(kind)
+          ? num(e.height, 2.7)
+          : 6
+      : clamp(num(e.height, 1), 0.05, 50) * scale
     const opacity = clamp(num(e.opacity, 0.85), 0, 1),
       rate = clamp(num(e.speed, 1), 0, 8)
     const intensity = clamp(num(e.density, 0.75), 0, 1)
@@ -767,12 +1183,10 @@ function addEffects(group, world, getDef, options, steps, extent, at) {
       })
       if (kind === 'lightning') return
     }
-    const type = effectIndex[kind] ?? 7
-    const count = Math.ceil(
-      (global ? Math.min(3600, W * D * (type === 3 ? 0.76 : 4.8)) : type === 9 ? 108 : 56) *
-        intensity *
-        (reduced ? 0.44 : 1),
-    )
+    const type = Object.hasOwn(effectIndex, kind) ? effectIndex[kind] : 7
+    const [size, speed, baseCount] = sparkProfile[type]
+    const perTile = type === 3 || type === 15 ? 0.85 : type === 27 ? 0.36 : type === 21 ? 8 : 4.8
+    const count = Math.ceil((global ? Math.min(3600, W * D * perTile) : baseCount) * intensity * (reduced ? 0.44 : 1))
     const positions = [],
       seeds = []
     for (let i = 0; i < count; i++) {
@@ -814,17 +1228,15 @@ function addEffects(group, world, getDef, options, steps, extent, at) {
       '#b8e2ff',
       '#9cd8eb',
     ][type]
-    const size = [0.36, 0.099, 0.57, 2, 1.1, 0.54, 0.052, 0.22, 0.19, 0.47][type]
-    const speed = [1.25, 0.4, 0.48, 0.105, 0.31, 1.02, 0.88, 0.7, 0.55, 1.7][type]
     const uniforms = {
       tvTime: { value: 0 },
       tvType: { value: type },
       tvPixels: { value: 720 },
       tvHeight: { value: h },
-      tvTint: { value: asColor(e.color, tint) },
+      tvTint: { value: asColor(e.color, tint || '#f6d58b') },
       tvOpacity: { value: opacity },
-      tvFlow: { value: (num(e.flow, num(e.rot, 0)) * Math.PI) / 180 },
-      tvWidth: { value: global ? radius * 0.3 : radius },
+      tvFlow: { value: ((num(e.flow) + num(e.rot)) * Math.PI) / 180 },
+      tvWidth: { value: global ? Math.min(radius * 0.3, 2.2) : radius },
       tvSpeed: { value: speed * rate },
       tvScale: { value: size * scale },
     }
@@ -836,7 +1248,9 @@ function addEffects(group, world, getDef, options, steps, extent, at) {
         fragmentShader: particleFragment,
         transparent: true,
         depthWrite: false,
-        blending: [6, 7].includes(type) ? T.AdditiveBlending : T.NormalBlending,
+        blending: [6, 7, 10, 11, 16, 18, 19, 25, 26, 28, 29, 31, 32].includes(type)
+          ? T.AdditiveBlending
+          : T.NormalBlending,
       }),
     )
     particles.renderOrder = 4

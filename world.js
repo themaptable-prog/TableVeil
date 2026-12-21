@@ -1,3 +1,4 @@
+import { composeLandscape, landscapes } from './scenery.js'
 import { heightAt } from './terrain.js'
 export const uid = () => crypto.randomUUID?.() || [Date.now(), Math.random()].join('-')
 export const copy = (o) => structuredClone(o)
@@ -15,29 +16,7 @@ export const floor = (w, x, z, y) => {
 export const arenas = [
   ['Briarwater', 'grass', 'A riverside village with a mill, forest and bridge'],
   ['Blank grid', 'grass', 'An open square map'],
-  ['Sewers', 'brick', 'Stone sluices and a murky canal'],
-  ['Farm', 'grass', 'Windmill, hay and orchard'],
-  ['Town', 'paving', 'Market streets'],
-  ['City', 'slate', 'Towers and monuments'],
-  ['Forest', 'moss', 'An old woodland clearing'],
-  ['Cliffs', 'limestone', 'A high broken escarpment'],
-  ['Caves', 'shale', 'Crystal grotto'],
-  ['Dungeon', 'stone', 'Torchlit chambers'],
-  ['Jail', 'brick', 'Holding cells and gates'],
-  ['Inferno', 'basalt', 'A winding lava flow'],
-  ['Astral plane', 'runes', 'Floating lights and crystals'],
-  ['Mage tower', 'marble', 'A high wizard’s study'],
-  ['Hills', 'grass', 'Rolling green banks'],
-  ['Mountains', 'granite', 'Snowy heights'],
-  ['Ocean', 'sand', 'Islands and open water'],
-  ['Boats', 'planks', 'Ships and a dock'],
-  ['Road', 'grass', 'A winding trade route'],
-  ['Plains', 'grass', 'A scattered camp'],
-  ['Fields', 'straw', 'Farms and hedges'],
-  ['Frozen lake', 'ice', 'Snow and frozen shores'],
-  ['Desert', 'sand', 'A sandy caravan route'],
-  ['Ruins', 'moss', 'Overgrown ruins'],
-  ['Coast', 'sand', 'Palm trees and a cove'],
+  ...landscapes.map(([name, mat, description]) => [name, mat, description]),
 ]
 function rand(seed) {
   return () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
@@ -61,8 +40,7 @@ export function createWorld(index = 0, size = 17, name) {
       sunColor: '#ffedcf',
       fog: 0.1,
     }
-  let is = (...a) => a.includes(index),
-    used = new Set()
+  const used = new Set()
   function add(asset, x, z, scale = 1, rot = 0, more = {}) {
     if (Math.max(Math.abs(x), Math.abs(z)) > half + 0.3) return
     let role = asset === 'trap' ? 'trap' : 'object'
@@ -72,28 +50,10 @@ export function createWorld(index = 0, size = 17, name) {
   for (let z = -half; z <= half; z++)
     for (let x = -half; x <= half; x++) {
       const c = { id: 'c' + x + '_' + z, x, z, y: 0, mat }
-      const radius = Math.hypot(x, z)
-      if (is(0, 2, 11, 16, 17, 24)) {
-        let river = is(0)
-          ? Math.abs(x - 1 - Math.round(Math.sin((z - 1) * 0.5) * 0.86)) <= 1
-          : is(2)
-            ? Math.abs(x) <= 1
-            : is(16)
-              ? radius > 3 && !(x < -4 && z > 3)
-              : is(17)
-                ? x > 0
-                : is(24)
-                  ? x > Math.sin(z * 0.6) * 1.6 + 1
-                  : Math.abs(x - 2 * Math.sin(z * 0.4)) < 1.2
-        if (river)
-          Object.assign(c, {
-            y: -0.62,
-            mat: 'sand',
-            liquid: is(11) ? 'lava' : is(2) ? 'acid' : 'water',
-            level: -0.11,
-            flow: 0,
-          })
-        else if (is(0)) {
+      if (index === 0) {
+        const river = Math.abs(x - 1 - Math.round(Math.sin((z - 1) * 0.5) * 0.86)) <= 1
+        if (river) Object.assign(c, { y: -0.62, mat: 'sand', liquid: 'water', level: -0.11, flow: 0 })
+        else {
           const edge = Math.max(Math.abs(z), Math.abs(x))
           if (z === 1 || (z === 2 && x <= -1) || (x === -3 && z < 1) || (x === 4 && z <= 1))
             c.mat = (x + z) % 4 ? 'dirt' : 'gravel'
@@ -103,16 +63,6 @@ export function createWorld(index = 0, size = 17, name) {
           } else if (r() > 0.73) c.mat = 'grass-6'
         }
       }
-      if (is(7, 14, 15)) {
-        let h = is(7)
-          ? Math.max(0, x + 1) * 0.85
-          : (Math.sin(x * 0.6) + Math.sin(z * 0.57) + 2) * (is(15) ? 1.4 : 0.48)
-        c.y = Math.round(h * 4) / 4
-        if (is(15) && h > 3) c.mat = 'snow'
-      }
-      if (is(18, 22) && Math.abs(x - Math.sin(z * 0.5) * 2) < 1.4) c.mat = 'dirt'
-      if (is(3, 20) && x > 1 && z < -1) c.mat = x % 2 ? 'straw' : 'dirt'
-      if (is(8, 9, 10, 13)) (w.ambient = 0.16), (w.sun = 0.06)
       w.cells.push(c)
     }
   if (index === 0) {
@@ -125,7 +75,7 @@ export function createWorld(index = 0, size = 17, name) {
     add('cart', -5, 2.4, 0.83, 22)
     add('barrel', -3.58, -1, 0.82)
     add('crate', -2.05, -0.22, 0.6, 9)
-    add('lamp', -0.97, 1.72, 0.98)
+    add('lamp', -1.83, 2.26, 0.98)
     add('streetlight', 3.09, 0.36, 0.8)
     add('sign', -1.5, 0.41, 0.9)
     add('fence', -4.4, 3.45, 1.22)
@@ -167,67 +117,7 @@ export function createWorld(index = 0, size = 17, name) {
     }
     add('knight', -2, 1, 1.13, 48, { role: 'pc', name: 'Bryn', sight: 'normal' })
     add('ranger', -1, 2, 1.14, 28, { role: 'pc', name: 'Ash', sight: 'low' })
-  } else if (index !== 1) {
-    if (is(2, 9, 10, 13, 23))
-      for (let z = -4; z <= 4; z++)
-        for (let x = -4; x <= 4; x++) {
-          if (Math.abs(x) === 4 || z === -4 || (z === 2 && x < 3) || (is(10) && z === -1)) {
-            let across = z === -4 || z === 2 || (z === -1 && is(10))
-            add(across && x === 0 ? 'door' : is(23) ? 'ruin-wall' : 'stone-wall', x, z, 1, across ? 0 : 90)
-          }
-        }
-    let arr = [
-      [],
-      [],
-      ['torch', 'crate', 'barrel', 'rat', 'rock'],
-      ['windmill', 'hay', 'fence', 'fruit-tree', 'cart'],
-      ['house', 'stall', 'well', 'streetlight', 'tent', 'cottage'],
-      ['tower', 'monument', 'house', 'streetlight', 'pillar'],
-      ['oak', 'pine', 'mushroom', 'bush', 'tree'],
-      ['rock', 'boulder', 'pine'],
-      ['crystal', 'stalagmite', 'rock', 'torch'],
-      ['torch', 'chest', 'barrel', 'cage'],
-      ['cage', 'cot', 'torch', 'barrel'],
-      ['spire', 'fire', 'embers', 'brazier'],
-      ['crystal', 'sparkles', 'portal', 'globe'],
-      ['bookshelf', 'globe', 'lectern', 'obelisk'],
-      ['bush', 'oak', 'tree'],
-      ['spruce', 'pine', 'boulder'],
-      ['boat', 'palm', 'raft'],
-      ['ship', 'boat', 'barrel', 'dock'],
-      ['cart', 'sign', 'tree'],
-      ['tent', 'camp', 'bush'],
-      ['hay', 'hedge', 'scarecrow', 'flower'],
-      ['spruce', 'rock', 'pine'],
-      ['cactus', 'tent', 'palm', 'rock'],
-      ['ruin-wall', 'pillar', 'bush', 'altar'],
-      ['palm', 'boat', 'reed', 'rock'],
-    ][index].map((a) => (a === 'rat' ? 'spider' : a === 'scarecrow' ? 'sign' : a))
-    for (let i = 0; i < 100; i++) {
-      let x = Math.round((r() - 0.5) * (size - 1)),
-        z = Math.round((r() - 0.5) * (size - 1)),
-        c = ground(w, x, z),
-        asset = arr[i % arr.length]
-      if (
-        !c ||
-        used.has(cellKey(c)) ||
-        Math.hypot(x, z) < 2 ||
-        !!c.liquid !== ['boat', 'ship', 'raft'].includes(asset) ||
-        (is(9, 10, 13) && Math.max(Math.abs(x), Math.abs(z)) > 4)
-      )
-        continue
-      if (
-        ['ship', 'house', 'windmill', 'tower', 'tent', 'cottage'].includes(asset) &&
-        w.items.some((it) => Math.hypot(it.x - x, it.z - z) < 2.3)
-      )
-        continue
-      add(asset, x, z, 0.62 + r() * 0.5, Math.round(r() * 3) * 90, { y: c.liquid ? c.level : c.y })
-      if (w.items.length > size * (is(6) ? 3.5 : is(16, 17) ? 1 : 2)) break
-    }
-    if (is(21, 15)) w.weather = 'snow'
-    if (is(9, 8, 10, 13)) add('torch', 1, 0)
-    add('ranger', 0, 0, 1, 0, { role: 'pc', name: 'Ash', sight: 'low' })
-  }
+  } else if (index !== 1) composeLandscape(w, index, half, r, uid)
   return w
 }
 export function lights(w, get) {
@@ -431,10 +321,28 @@ export function difference(a, b) {
     if (a[id] !== b[id]) out.push({ bucket: 'settings', id, old: a[id], next: b[id] })
   return copy(out)
 }
+// Facing changes are independent of a DM's move or other unrelated edit.
+// Preserve the live facing for both the edit and its inverse. Any other
+// difference still goes through the normal conflict check.
+export function keepFacing(op, current) {
+  const { old, next } = op
+  if (
+    op.bucket !== 'items' ||
+    current?.role !== 'pc' ||
+    old?.role !== 'pc' ||
+    next?.role !== 'pc' ||
+    old.rot === current.rot ||
+    old.rot !== next.rot ||
+    !same({ ...old, rot: current.rot }, current)
+  )
+    return op
+  return { ...op, old: current, next: { ...next, rot: current.rot } }
+}
 export function patch(w, ops, force = false) {
   const out = { ...w },
     maps = { items: new Map(w.items.map((i) => [i.id, i])), cells: new Map(w.cells.map((i) => [i.id, i])) }
-  for (const { bucket, id, old, next } of ops) {
+  for (const op of ops) {
+    const { bucket, id, old, next } = force ? op : keepFacing(op, maps.items.get(op.id))
     if (bucket === 'settings') {
       if (!force && w[id] !== old) return null
       out[id] = next

@@ -16,7 +16,7 @@ function dispose(el) {
       }
   })
 }
-export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
+export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {}) {
   const gl = new T.WebGLRenderer({
     canvas,
     antialias: true,
@@ -76,7 +76,20 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
   }
   size()
   new ResizeObserver(size).observe(canvas)
+  // Clear residual velocity when switching controls or jumping to another
+  // camera. Retain the current view instead of finishing the old gesture.
+  function settle() {
+    const pos = cam.position.clone(),
+      at = orbit.target.clone()
+    orbit.enableDamping = false
+    orbit.update()
+    orbit.target.copy(at)
+    cam.position.copy(pos)
+    orbit.update()
+    orbit.enableDamping = true
+  }
   function home(top = false, small = false) {
+    settle()
     let span = w?.cells?.length
       ? Math.max(...w.cells.map((c) => Math.abs(c.x)), ...w.cells.map((c) => Math.abs(c.z)))
       : 8
@@ -92,6 +105,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
   const snap = () => ({ pos: cam.position.toArray(), at: orbit.target.toArray() })
   function setCam(v) {
     if (!v?.pos || !v?.at) return
+    settle()
     cam.position.fromArray(v.pos)
     orbit.target.fromArray(v.at)
     orbit.update()
@@ -99,6 +113,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
   }
   function look(p, size) {
     if (!p) return
+    settle()
     let offset = cam.position.clone().sub(orbit.target)
     if (size) offset.setLength(size)
     orbit.target.copy(vec(p, 0.3))
@@ -110,13 +125,17 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
     orbit.update()
     sendCam(snap())
   }
-  const aim = (e) => {
+  const aim = (e, groundOnly = false) => {
+    if (!w) return null
     let b = canvas.getBoundingClientRect()
     ray.setFromCamera(
       new T.Vector2((2 * (e.clientX - b.left)) / b.width - 1, 1 - (2 * (e.clientY - b.top)) / b.height),
       cam,
     )
-    for (let h of ray.intersectObjects([pieces, terrain].filter(Boolean), true)) {
+    for (let h of ray.intersectObjects(
+      (groundOnly || opt.passThrough ? [terrain] : [pieces, terrain]).filter(Boolean),
+      true,
+    )) {
       let n = h.object,
         item,
         t
@@ -124,7 +143,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
         if (n.userData.itemId) item = w.items.find((i) => i.id === n.userData.itemId)
         n = n.parent
       }
-      if (item && !opt.passThrough && !cache.get(item.id)?.m.userData.faded) return { item, point: h.point }
+      if (item && !groundOnly && !opt.passThrough && !cache.get(item.id)?.m.userData.faded)
+        return { item, point: h.point }
       if ((t = terrainHit(h)))
         return { ...t, cell: t.cell.id ? w.cells.find((c) => c.id === t.cell.id) : t.cell, point: h.point }
     }
@@ -132,7 +152,10 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
     return p ? { x: Math.round(p.x), z: Math.round(p.z), y: p.y, point: p, face: 'top' } : null
   }
   // Keep OrbitControls' pointer capture and two-finger controls in sculpt mode.
-  let panning = false,
+  let panning = true,
+    capturing = null,
+    hoverEvent = null,
+    hoverFrame = 0,
     aimStart = null,
     stroke,
     selection,
@@ -141,8 +164,11 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
     terrainKey
   const canSculpt = () => sculpt && opt.sculpt && opt.cells?.length
   function controls() {
-    orbit.mouseButtons.LEFT = canSculpt() || opt.aimHeight != null ? -1 : panning ? T.MOUSE.PAN : T.MOUSE.ROTATE
-    orbit.touches.ONE = canSculpt() || opt.aimHeight != null ? -1 : panning ? T.TOUCH.PAN : T.TOUCH.ROTATE
+    const active = canSculpt() || opt.aimHeight != null || !!capturing
+    orbit.mouseButtons.LEFT = active ? -1 : panning ? T.MOUSE.PAN : T.MOUSE.ROTATE
+    orbit.mouseButtons.RIGHT = panning ? T.MOUSE.ROTATE : T.MOUSE.PAN
+    orbit.touches.ONE = active ? -1 : panning ? T.TOUCH.PAN : T.TOUCH.ROTATE
+    orbit.touches.TWO = panning ? T.TOUCH.DOLLY_ROTATE : T.TOUCH.DOLLY_PAN
   }
   function offset(y) {
     const d = drag[1] - y
@@ -164,33 +190,61 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
   }
   function cancel() {
     if (stroke) preview(0)
-    stroke = drag = null
+    const last = capturing
+    stroke = drag = capturing = hoverEvent = null
     gesture = true
+    controls()
+    if (last) input.cancel?.(last)
   }
-  canvas.addEventListener('pointerdown', (e) => {
-    if (!e.isPrimary || e.button !== 0) return cancel()
-    drag = [e.clientX, e.clientY]
-    aimStart = opt.aimHeight
-    gesture = false
-    if (canSculpt()) stroke = { id: e.pointerId, step: Number(opt.step) || 0.25, delta: 0 }
-  })
+  // Register in capture so OrbitControls chooses the appropriate left-button /
+  // one-finger action for this hit. A second finger always returns camera control.
+  canvas.addEventListener(
+    'pointerdown',
+    (e) => {
+      hoverEvent = null
+      if (e.isPrimary) settle()
+      if (!e.isPrimary || e.button !== 0) return cancel()
+      drag = [e.clientX, e.clientY]
+      gesture = false
+      aimStart = opt.aimHeight
+      if (canSculpt()) stroke = { id: e.pointerId, step: Number(opt.step) || 0.25, delta: 0 }
+      else if (aimStart == null && input.wants?.()) capturing = input.begin?.(aim(e, !!opt.painting), e)
+      controls()
+    },
+    true,
+  )
   canvas.addEventListener('pointermove', (e) => {
+    if (!e.isPrimary) return
     if (drag && Math.hypot(e.clientX - drag[0], e.clientY - drag[1]) > 6) gesture = true
+    if (capturing && drag) {
+      if (gesture) input.move?.(capturing, aim(e, capturing.kind !== 'aim'), e)
+      return
+    }
     if (gesture && drag && aimStart != null && opt.aimHeight != null) {
       adjustLift?.(aimStart + (drag[1] - e.clientY) / 45)
       return
     }
     if (stroke && stroke.id === e.pointerId) return preview(offset(e.clientY))
-    if (opt.cursor) {
-      let hit = aim(e)
-      if (hit) {
-        mouse.position.copy(hit.point).y += 1
-        mouse.intensity = 4
-        dirty = true
-      }
+    if ((!e.buttons && opt.aiming && e.pointerType !== 'touch') || opt.cursor) {
+      hoverEvent = e
+      if (!hoverFrame)
+        hoverFrame = requestAnimationFrame(() => {
+          hoverFrame = 0
+          if (!hoverEvent) return
+          const hit = aim(hoverEvent)
+          hoverEvent = null
+          if (opt.aiming) input.hover?.(hit)
+          if (hit && opt.cursor) {
+            mouse.position.copy(hit.point).y += 1
+            mouse.intensity = 4
+            dirty = true
+          }
+        })
     }
   })
   canvas.addEventListener('pointerleave', () => {
+    if (!capturing) trace()
+    hoverEvent = null
     mouse.intensity = 0
     dirty = true
   })
@@ -202,6 +256,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
       mouse.intensity = 0
       dirty = true
     }
+    if (!drag) return
     if (stroke && stroke.id === e.pointerId) {
       const dy = offset(e.clientY)
       preview(0)
@@ -212,8 +267,14 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
         return
       }
     }
-    if (!gesture && drag && e.button === 0 && Math.hypot(e.clientX - drag[0], e.clientY - drag[1]) < 7) tap(aim(e))
-    drag = null
+    const held = capturing
+    drag = capturing = null
+    controls()
+    if (held) {
+      input.end?.(held, aim(e, held.kind !== 'aim' && (gesture || held.kind === 'brush')), gesture, e)
+      return
+    }
+    if (!gesture && e.button === 0) tap(aim(e))
   })
   orbit.addEventListener('start', () => (interactions = 1))
   orbit.addEventListener('end', () => {
@@ -229,6 +290,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
     }
   })
   function show(world, resolve, settings) {
+    if (w?.id !== world.id || w?.rev !== world.rev || (!settings.aiming && !capturing)) trace()
     get = resolve
     opt = settings
     w = world
@@ -266,14 +328,16 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
     for (let i of w.items) {
       const d = get(i.asset, i.pin)
       if (!d || d.kind === 'effect') continue
-      const key = JSON.stringify([d, i, opt.epoch])
+      // Translating or turning a model never needs a geometry rebuild.
+      const { x, y, z, rot, scale, ...appearance } = i
+      const key = JSON.stringify([d, appearance, opt.epoch, opt.quality])
       let stored = cache.get(i.id),
         m
       if (stored?.key === key) m = stored.m
       else {
         if (stored) dispose(stored.m)
         try {
-          m = model(d, i, get)
+          m = model(d, i, get, opt.quality)
         } catch (err) {
           console.warn(err)
           continue
@@ -291,6 +355,9 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
         pieces.add(m)
         cache.set(i.id, { key, m })
       }
+      m.position.set(x, y, z)
+      m.rotation.y = ((rot || 0) * Math.PI) / 180
+      m.scale.setScalar(scale || 1)
       seen.add(i.id)
     }
     for (let [id, row] of cache)
@@ -335,11 +402,13 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
       ? new T.LineDashedMaterial({ color: col, dashSize: 0.14, gapSize: 0.08, depthTest: false })
       : new T.LineBasicMaterial({ color: col, depthTest: false })
     let obj = new T.Line(new T.BufferGeometry().setFromPoints(path), mat)
+    mat.transparent = true
+    mat.depthWrite = false
     obj.computeLineDistances()
     obj.renderOrder = 12
     parent.add(obj)
   }
-  function ring(i, r, color, opaque = true) {
+  function ring(i, r, color, opaque = true, parent = marks) {
     let m = new T.Mesh(
       new T.RingGeometry(Math.max(0.02, r - 0.062), r, 40),
       new T.MeshBasicMaterial({
@@ -353,7 +422,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
     m.position.copy(vec(i, 0.06))
     m.rotation.x = -Math.PI / 2
     m.renderOrder = 9
-    marks.add(m)
+    parent.add(m)
   }
   function label(i, h, text, cl = '') {
     let a = document.createElement('span')
@@ -363,7 +432,66 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
     labels.append(a)
     return a
   }
+  // Keep transient traces and movement previews separate from committed markers.
+  const traces = new T.Group()
+  scene.add(traces)
+  const readDistance = document.createElement('span')
+  readDistance.className = 'tag distance'
+  readDistance.hidden = true
+  document.getElementById('app').append(readDistance)
+  let traceKey = null
+  function trace(start, end, type = 'Attention') {
+    const k = end && start ? JSON.stringify([start, end, type, w.id, w.rev]) : null
+    if (traceKey === k) return
+    traceKey = k
+    dirty = true
+    for (const obj of [...traces.children]) dispose(obj)
+    readDistance.hidden = true
+    if (!k) return
+    const color = { Move: '#7ff9d7', Attack: '#ff927a', Attention: '#ffdb80' }[type] || '#ffdf90'
+    ring(end, 0.33, color, true, traces)
+    line([vec(start, 0.23), vec(end, 0.23)], '#fff9ca', true, traces)
+    const path = surfacePath(w, start, end)
+    if (path)
+      line(
+        path.map((p) => vec(p, 0.09)),
+        color,
+        false,
+        traces,
+      )
+    const distance = vec(start).distanceTo(vec(end))
+    readDistance.pos = vec(end, 0.45)
+    readDistance.hidden = false
+    const grids = Math.round(distance * 100) / 100
+    readDistance.textContent =
+      grids + (grids === 1 ? ' grid · ' : ' grids · ') + Math.round(distance * w.unit * 10) / 10 + ' ft'
+  }
+  function transform(id, at) {
+    const m = cache.get(id)?.m
+    if (m) {
+      if (Number.isFinite(at.x)) m.position.set(at.x, at.y, at.z)
+      if (Number.isFinite(at.rot)) m.rotation.y = (at.rot * Math.PI) / 180
+    }
+    for (const row of labels.children)
+      if (row.dataset.owner === id && Number.isFinite(at.x)) row.pos.copy(vec(at, row.offsetY || 0))
+    dirty = true
+  }
+  function project(p, dy = 0) {
+    const a = vec(p, dy).project(cam)
+    return {
+      x: (a.x + 1) * 0.5 * canvas.clientWidth,
+      y: (1 - a.y) * 0.5 * canvas.clientHeight,
+      visible: a.z <= 1 && a.z >= -1,
+    }
+  }
+  function ownedLabel(i, h, text, cl) {
+    const a = label(i, h, text, cl)
+    a.dataset.owner = i.id
+    a.offsetY = h
+  }
   function highlight() {
+    if (!opt.aiming && !capturing) trace()
+
     controls()
     const key = canSculpt() ? JSON.stringify([w.id, opt.cells, opt.step]) : null
     if (stroke && key !== selectionKey) cancel()
@@ -372,7 +500,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
     labels.replaceChildren()
     readout = null
     for (let i of w.items) {
-      let sel = i.id === opt.selected
+      let order = opt.ordered?.indexOf(i.id) ?? -1,
+        sel = i.id === opt.selected || order >= 0
       if (sel || i.role === 'pc' || opt.highlights?.includes(i.role) || i.private || i.hidden) {
         let col = sel
           ? '#fff3b3'
@@ -385,69 +514,66 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
                 : '#ffd775'
         ring(i, sel ? 0.62 : 0.45, col, sel)
         if (sel || i.private || i.hidden || opt.highlights?.includes(i.role) || (opt.names && i.role === 'pc'))
-          label(
+          ownedLabel(
             i,
             1.4 * i.scale,
-            (i.private || i.hidden ? '◆ ' : '') + (i.name || get(i.asset)?.name || 'Piece'),
+            (order >= 0 ? order + 1 + ' · ' : '') +
+              (i.private || i.hidden ? '◆ ' : '') +
+              (i.name || get(i.asset)?.name || 'Piece'),
             sel ? 'active' : '',
           )
       }
     }
     selection = new T.Group()
     marks.add(selection)
-    for (let c of opt.cells || []) {
+    // A large joined plane is one fill and one outline batch, even on a phone.
+    const fillVerts = [],
+      segments = [],
+      sideVerts = [],
+      sideSegments = []
+    function quad(v, fill, lines) {
+      for (const k of [0, 2, 1, 0, 3, 2]) fill.push(...v[k])
+      for (let j = 0; j < 4; j++) lines.push(...v[j], ...v[(j + 1) % 4])
+    }
+    for (const c of opt.cells || []) {
       const edge = [
         [-1, -1],
         [1, -1],
         [1, 1],
         [-1, 1],
-      ].map(
-        ([x, z]) =>
-          new T.Vector3(
-            c.x + x * 0.49,
-            (c.liquid ? c.level : heightAt(c, c.x + x * 0.49, c.z + z * 0.49)) + 0.04,
-            c.z + z * 0.49,
-          ),
-      )
-      const g = new T.BufferGeometry().setFromPoints(edge)
-      g.setIndex([0, 2, 1, 0, 3, 2])
-      let m = new T.Mesh(
-        g,
-        new T.MeshBasicMaterial({
-          color: 0xffcc63,
-          transparent: true,
-          opacity: 0.38,
-          side: T.DoubleSide,
-          depthTest: false,
-          depthWrite: false,
-        }),
-      )
-      m.renderOrder = 8
-      selection.add(m)
-      line([...edge, edge[0]], 0xffeb98, false, selection)
+      ].map(([x, z]) => [
+        c.x + x * 0.49,
+        (c.liquid ? c.level : heightAt(c, c.x + x * 0.49, c.z + z * 0.49)) + 0.04,
+        c.z + z * 0.49,
+      ])
+      quad(edge, fillVerts, segments)
       const face = ['n', 'e', 's', 'w'].indexOf(opt.aimFace)
       if (face >= 0) {
         const a = edge[face],
           b = edge[(face + 1) % 4],
           h = Math.max(c.base ?? Math.min(-1, c.y - 0.1), c.y - 1)
-        const points = [a, b, new T.Vector3(b.x, h, b.z), new T.Vector3(a.x, h, a.z)]
-        line([...points, a], 0x74eadd, false, selection)
-        const side = new T.BufferGeometry().setFromPoints(points)
-        side.setIndex([0, 2, 1, 0, 3, 2])
-        const panel = new T.Mesh(
-          side,
-          new T.MeshBasicMaterial({
-            color: 0x4de4dc,
-            transparent: true,
-            opacity: 0.37,
-            side: T.DoubleSide,
-            depthTest: false,
-            depthWrite: false,
-          }),
-        )
-        panel.renderOrder = 8
-        selection.add(panel)
+        quad([a, b, [b[0], h, b[2]], [a[0], h, a[2]]], sideVerts, sideSegments)
       }
+    }
+    function batch(arr, color, lines) {
+      if (!arr.length) return
+      const g = new T.BufferGeometry()
+      g.setAttribute('position', new T.Float32BufferAttribute(arr, 3))
+      const m = { color, transparent: true, depthWrite: false, depthTest: false }
+      const obj = lines
+        ? new T.LineSegments(g, new T.LineBasicMaterial(m))
+        : new T.Mesh(g, new T.MeshBasicMaterial({ ...m, opacity: opt.painting ? 0.46 : 0.3, side: T.DoubleSide }))
+      obj.renderOrder = lines ? 10 : 8
+      selection.add(obj)
+    }
+    batch(fillVerts, opt.painting ? 0x75e5c5 : 0xffcc63, false)
+    batch(segments, 0xffedb1, true)
+    batch(sideVerts, 0x39cfbf, false)
+    batch(sideSegments, 0xa9fff3, true)
+    if (opt.pending) {
+      const { at, text } = opt.pending
+      ring(at, 0.55, '#ffd886')
+      label(at, at.scale ? at.scale * 1.75 : 0.15, text, 'pending')
     }
     if (stroke?.delta) preview(stroke.delta)
     for (let a of opt.markers || []) {
@@ -509,10 +635,23 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
     prevFrame = ms
     if (dirty) {
       hide()
+      if (!readDistance.hidden) {
+        const v = project(readDistance.pos)
+        readDistance.style.left = v.x + 'px'
+        readDistance.style.top = v.y + 'px'
+        readDistance.style.display = v.visible ? '' : 'none'
+      }
       for (let a of labels.children) {
         let p = a.pos.clone().project(cam)
         a.style.display = p.z > 1 ? 'none' : ''
-        a.style.left = (p.x + 1) * 50 + '%'
+        const pct = (p.x + 1) * 50
+        if (a.classList.contains('pending') && pct >= 0 && pct <= 100) {
+          const margin = (a.labelWidth ??= a.offsetWidth) / 2 + 6
+          const x = (canvas.clientWidth * pct) / 100,
+            left = Math.min(canvas.clientWidth - margin, Math.max(margin, x))
+          a.style.left = left + 'px'
+          a.style.setProperty('--tip', x - left + 'px')
+        } else a.style.left = pct + '%'
         a.style.top = (1 - p.y) * 50 + '%'
       }
       document.documentElement.style.setProperty('--bearing', orbit.getAzimuthalAngle() + 'rad')
@@ -524,6 +663,23 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
   requestAnimationFrame(frame)
   return {
     show,
+    trace,
+    transform,
+    project,
+    cancel,
+    ghostSide(dx, dz) {
+      if (selection) {
+        selection.position.x = dx
+        selection.position.z = dz
+        dirty = true
+      }
+    },
+    ghostHeight(delta) {
+      if (selection) {
+        selection.position.y = delta
+        dirty = true
+      }
+    },
     home,
     look,
     zoom,
@@ -538,6 +694,15 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift) {
       dirty = true
     },
     pan(v) {
+      canvas.setAttribute(
+        'aria-label',
+        '3D battle map. Drag to ' +
+          (v ? 'pan' : 'orbit') +
+          ', two fingers or right-drag to ' +
+          (v ? 'orbit' : 'pan') +
+          ', pinch to zoom and tap to select.',
+      )
+      if (panning !== v) settle()
       panning = v
       controls()
     },
