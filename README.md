@@ -1,6 +1,6 @@
 # TableVeil
 
-**v2026.12.22.2** · 44 world templates · 2,669 catalogue entries · 84 guided demonstrations
+**v2026.12.22.3** · 44 world templates · 2,669 catalogue entries · 84 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice, turns and rules.
 
@@ -16,6 +16,12 @@ Already have a site link? Start with [device setup](#prepare-each-device), then 
 4. Send everyone the same site address. GitHub Pages serves the application. Worlds, character galleries and design libraries stay in browser storage. Live changes travel through the host's session.
 
 **Keep backups, exports and private screenshots outside the repository.** For local development, run `python3 -m http.server 8000` from the app folder and open `http://localhost:8000/` on that computer. Use HTTPS on other devices.
+
+### Upgrading alongside Queuevid
+
+This release fixes an installation conflict on shared GitHub Pages domains. Keep Queuevid installed. Dismiss any Chrome prompt offering to replace it. Publish this entire release in the existing TableVeil repository. On a device that has opened the older version, visit TableVeil in a regular Chrome tab, then choose **Menu → Install & updates → Check for updates**. Save any work, close other TableVeil and Studio tabs and use **Restart & update**. Confirm the version is **v2026.12.22.3** or newer before installing. The Chrome prompt should name TableVeil. Leave site data intact so browsers retain saved worlds and libraries.
+
+The two manifests inherit their install IDs from their directory-specific launch URLs. Under the standard Pages path these are `/TableVeil/` and `/TableVeil/studio/`. An explicit manifest `"id": "./"` would assign both to the domain root, including when other repositories have their own scopes. Keep the project path, spelling and case stable when updating.
 
 ## Prepare each device
 
@@ -123,10 +129,10 @@ Many entries share a base model. The props include 100 shapes with ten variants 
 
 ## Release an update
 
-Before committing runtime changes, run the Python 3 script from the app folder. This example prepares the third release on 22 December 2026.
+Before committing runtime changes, run the Python 3 script from the app folder. This example prepares the fourth release on 22 December 2026.
 
 ```sh
-python3 make_release.py v2026.12.22.3
+python3 make_release.py v2026.12.22.4
 ```
 
 Use `vYYYY.MM.DD.N`. Running `python3 make_release.py --next` increments the build for the current Sydney date and restarts at `1` on a new day. This option requires Python 3.9 or later with time zone data. Omitting the argument keeps the current version. Publish `pwa.js`, `sw.js`, `release.json` and all changed files together. The offline installer checks exact file bytes. Avoid post-build rewriting.
@@ -149,6 +155,8 @@ python3 tests/turns.py
 python3 tests/session.py
 python3 tests/test_offline.py --strict
 ```
+
+Run `python3 tests/coexistence.py ../Queuevid` with a local copy of Queuevid to check all three install identities on a single browser origin, online and offline.
 
 To test an upgrade, run `python3 tests/upgrade.py ../previous-release` with the location of an unpacked earlier TableVeil build. This installs the earlier app in an isolated browser, saves a sample encounter, updates in place and checks that the world is unchanged.
 

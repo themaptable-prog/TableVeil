@@ -23,6 +23,18 @@ for required in (
 ):
     if not (root / required).is_file():
         sys.exit("Missing " + required)
+# Chrome resolves explicit manifest IDs at the origin. An ID of "./" makes
+# sibling Pages projects collide. Let the two project-relative launch URLs
+# supply stable, distinct IDs, even when Pages is mounted under a new prefix.
+for name in ("manifest.webmanifest", "studio/manifest.webmanifest"):
+    manifest = json.loads((root / name).read_text(encoding="utf8"))
+    if "id" in manifest or any(
+        manifest.get(key) != "./" for key in ("start_url", "scope")
+    ):
+        sys.exit(
+            f"{name} must omit id and keep start_url and scope set to ./ "
+            "so browser installations stay separate on GitHub Pages."
+        )
 entry = (root / "pwa.js").read_text(encoding="utf8")
 version_pattern = re.compile(
     r"export const VERSION = '(v\d{4}\.\d\d\.\d\d\.[1-9]\d*)';?"

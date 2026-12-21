@@ -129,6 +129,20 @@ def run_page(ctx, label, studio, offline):
     )
     assert manifest["name"] == ("TableVeil Studio" if studio else "TableVeil")
     assert manifest["start_url"] == "./" and manifest["display"] == "standalone"
+    assert "id" not in manifest and manifest["scope"] == "./"
+    # Inspect Chrome's processed ID. Comparing raw manifest strings would
+    # miss an origin-wide collision between installations on the same host.
+    devtools = ctx.new_cdp_session(page)
+    try:
+        info = devtools.send("Page.getAppManifest")
+        processed = info["manifest"]
+        expected = root + path
+        assert processed["id"] == expected, processed
+        assert processed["startUrl"] == expected, processed
+        assert processed["scope"] == expected, processed
+        print("Chrome install ID", processed["id"], flush=True)
+    finally:
+        devtools.detach()
     if offline:
         misses = [
             r
