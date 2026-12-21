@@ -1,0 +1,19 @@
+{
+  "id":"./",
+  "name":"TableVeil Studio",
+  "short_name":"TV Studio",
+  "description":"Design, test and export modular models, fittings and effects for TableVeil.",
+  "lang":"en-AU",
+  "start_url":"./",
+  "scope":"./",
+  "display":"standalone",
+  "background_color":"#123633",
+  "theme_color":"#123633",
+  "categories":["graphics","productivity"],
+  "icons":[
+    {"src":"../icons/studio-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"../icons/studio-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
+    {"src":"../icons/studio-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"},
+    {"src":"../icons/studio.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}
+  ]
+}

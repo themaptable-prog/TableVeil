@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en-AU">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#102e2d" />
+    <meta
+      name="description"
+      content="Build and share a 3D tabletop adventure. Host your world, bring your party, and reveal only what they can see."
+    />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="icons/mark.svg" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <title>TableVeil · 3D tabletop</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="map" tabindex="0" aria-label="3D battle map. Drag to orbit, pinch to zoom, tap to select."></canvas>
+      <div id="labels"></div>
+      <div id="hud"></div>
+      <div id="panel" hidden></div>
+      <div id="curtain" hidden></div>
+      <div id="notice" role="status" aria-live="polite"></div>
+      <div id="boot">
+        <img src="icons/mark.svg" alt="" width="86" />
+        <h1>TableVeil</h1>
+        <p>Preparing the table…</p>
+      </div>
+    </div>
+    <script>
+      window.addEventListener('error', (e) => {
+        const b = document.querySelector('#boot p')
+        if (b)
+          b.textContent =
+            'TableVeil could not start. ' + (e.message || 'Check browser graphics support or reload the page.')
+      })
+      if (location.protocol === 'file:')
+        document.querySelector('#boot p').textContent =
+          'Open this folder through GitHub Pages or a local web server. See README.md for setup.'
+    </script>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

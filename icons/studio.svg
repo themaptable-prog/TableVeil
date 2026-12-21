@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="TableVeil Studio">
+ <defs>
+  <linearGradient id="back" x1="0" y1="0" x2=".6" y2="1"><stop stop-color="#334372"/><stop offset="1" stop-color="#1b1f3c"/></linearGradient>
+  <linearGradient id="lit" x1=".18" y1=".15" x2=".8" y2=".95"><stop stop-color="#effafe"/><stop offset="1" stop-color="#91efe7"/></linearGradient>
+  <linearGradient id="fold" x1="0" y1=".15" x2=".7" y2=".9"><stop stop-color="#47aab0"/><stop offset="1" stop-color="#79dad5"/></linearGradient>
+ </defs>
+ <rect width="512" height="512" fill="url(#back)"/>
+ <path fill="#374774" d="M67 290 256 196 445 290 256 384Z"/>
+ <path fill="#bdbaf5" d="M67 290 256 384V408L67 315Z"/>
+ <path fill="#828ace" d="M256 384 445 290V315L256 408Z"/>
+ <path fill="#c7c2ff" d="M104 348 256 424V437L104 361Z"/>
+ <path fill="#8a84b5" d="M256 424 408 348V361L256 437Z"/>
+ <path fill="#222d54" d="m113 286 147-54 148 54-153 77Z"/>
+ <path fill="url(#lit)" d="M93 285 226 95 181 284 145 311Z"/>
+ <path fill="#358588" d="m226 95 70 137-56 42-59 10Z"/>
+ <path fill="#96f0ea" d="M181 284 226 95 206 266Z"/>
+ <path fill="url(#lit)" d="M148 313 323 160 256 361Z"/>
+ <path fill="url(#fold)" d="M323 160 416 285 256 361Z"/>
+ <path fill="#3f8c98" d="m323 160 22 159-89 42Z"/>
+ <path fill="#fff5c7" d="m302 74 8 25 26 9-26 9-8 25-9-25-25-9 25-9Z"/>
+</svg>
