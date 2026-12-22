@@ -3092,3 +3092,1149 @@ topic(
   ],
   assembly,
 )
+group = 'Cover layers'
+topic(
+  'covers',
+  play,
+  'Lift a connected roof and see inside',
+  'square-stack',
+  'build',
+  [
+    tap(
+      'Pick a roof panel',
+      [0, -0.3, 1.65],
+      'Tap one roof panel. The eye shortcut hides the connected roof or its named group in one tap.',
+      { pick: ['roof0'], status: 'One panel' },
+    ),
+    menu(),
+    press('Cover layers', 'Open Cover layers for more control over what disappears on your device.', {
+      status: 'Pick · Connected',
+    }),
+    press(
+      'Connected',
+      'Panels of the same type can meet at an edge or corner. Separate buildings and groups stay apart.',
+      { pick: ['roof-1', 'roof0', 'roof1'], labels: { roof0: '3 parts' }, status: '3 parts' },
+      'One',
+    ),
+    press(
+      'Hide connected',
+      'Lift all three roof panels. Cover still blocks sight and hidden creatures remain hidden.',
+      { pick: [], labels: null, roof: false, status: '3 hidden' },
+      'Shown',
+    ),
+    press(
+      'Restore all',
+      'Use the curved arrow to restore your manual changes. Auto inside still follows your focus when cutaway is on.',
+      { roof: true, status: 'Restored' },
+    ),
+    tap(
+      'Pick the floor',
+      'two',
+      'Tap the floor beneath the roof. Auto inside lifts overhead cover, including upper storeys of a marked building.',
+      { roof: false, localPick: 'two', status: 'Auto inside' },
+    ),
+    tap('Pick outside', 'left', 'Change focus to a clear square. Cover returns as you leave.', {
+      roof: true,
+      localPick: 'left',
+      status: 'Outside',
+    }),
+  ],
+  { roof: true, wall: 'door', pitch: 0.49, angleCam: 0.36, panY: 0.7 },
+)
+topic(
+  'cover-paint',
+  dm,
+  'Paint a named ceiling and lift it later',
+  'paintbrush',
+  'build',
+  [
+    press(
+      'Build',
+      'Use Build with permission to change the map. This rock has a lower face and no upper limit.',
+      'Build',
+    ),
+    press('Cover layers', 'Open Cover layers on the map or from Menu.', 'Cover layers'),
+    press('Paint', 'Choose Paint. You can also assign a Multi or Box selection in one step.', 'Named group', 'Sets'),
+    type(
+      'Cover group name',
+      'West cavern',
+      'Enter West cavern. Use this name again to include separate pieces in one set.',
+      'West cavern',
+    ),
+    press(
+      'Paint group',
+      'Keep the original type and choose a brush one grid wide. A single stroke is one undoable edit.',
+      { status: 'Brush · 1' },
+      'Erase group',
+    ),
+    tap(
+      'Paint rock',
+      [0, 0, 2.04],
+      'Touch the underside to group this block. Drag across several blocks to include more at once.',
+      { layerSelected: true, status: 'West cavern · 1 block' },
+    ),
+    press('Done', 'Finish the brush stroke. The name stays with this block.', {
+      layerSelected: false,
+      status: 'Build',
+    }),
+    press('Cover layers', 'Open Cover layers again, even when nothing is selected.', 'Cover layers'),
+    press('Sets', 'Sets lists named groups and whole types available in this view.', 'Sets', 'Pick'),
+    press('West cavern', 'Choose the named group. Its outline lets you check the selection first.', {
+      layerSelected: true,
+      status: 'West cavern · 1 part',
+    }),
+    press(
+      'Hide set',
+      'Lift the rock to look down inside. A DM with display access can share a cover view using Send to TV.',
+      { layer: false, layerSelected: false, pitch: 1.1, status: '1 hidden' },
+      'Isolate',
+    ),
+    press(
+      'Restore all',
+      'Restore the ceiling. To change the saved group, paint it again or choose Erase group in Build.',
+      { layer: true, pitch: 0.23, status: 'Restored' },
+    ),
+  ],
+  { layer: true, layerBase: 2, layerTop: 2.4, openAbove: true, pitch: 0.23, angleCam: 0.52, panY: 1.1 },
+)
+
+group = 'World builder'
+const work = (works, trail = null, extra = {}) => ({ works, trail, ...extra })
+const worldApply = (status = 'Applied') =>
+  press(
+    'Apply',
+    'Review the highlighted changes first. Apply makes one live edit. In draft mode, use Stage instead.',
+    { status, trail: null },
+    'Cancel drawing',
+  )
+const worldDetail = (zoom = 2.4, extra = {}) =>
+  press(
+    'Detail here',
+    'Switch to the 3D map at your chosen point. Use Build for individual faces or Move for pieces.',
+    { detail: true, zoom, trail: null, status: '3D detail', ...extra },
+  )
+const worldSettings = (detail) => press('Settings', detail, 'Brush settings')
+const valleyTools = ['ridge', 'river', 'street', 'grove']
+topic(
+  'world',
+  dm,
+  'Travel between a world map and 3D detail',
+  'map',
+  'world',
+  [
+    press('Build', 'Start in Build with building access. Menu also offers World builder.', 'Build', 'Move', 'Play'),
+    press('World', 'Open the world overview. This practice map is small so you can see the whole crossing.', {
+      detail: false,
+      status: 'Explore · Travel',
+    }),
+    drag(
+      'Zoom in',
+      'screen',
+      'screenRight',
+      'Spread two fingers or scroll to zoom in. Drag in Travel to pan. When drawing, switch on the hand to pan.',
+      { magnify: 1.4, status: 'Closer view' },
+      'pinch',
+    ),
+    tap('Pick the crossing', [0, 3], 'Tap the bridge. The dot marks the centre for your next 3D view.', {
+      cursor: [0, 3],
+      status: 'Crossing',
+    }),
+    press(
+      'Save location',
+      'Use the pin beside Go to. A saved location remembers the coordinates and zoom on this device.',
+      panel('Save location', 'Name this view', 'Location', 'pin'),
+    ),
+    type('Name', 'Ford', 'Give the crossing a short name.', 'Ford'),
+    press('Save', 'Use Saved locations to return here or locate a hero. Go to also accepts coordinates.', {
+      card: null,
+      status: 'Ford saved',
+    }),
+    press('Fit world', 'See the full map again. The selected point stays marked.', {
+      magnify: 1,
+      status: 'Full extent',
+    }),
+    worldDetail(1.15, { panZ: 3, panY: 0, pitch: 0.77 }),
+  ],
+  { works: valleyTools, detail: true, zoom: 1.15, panZ: 3, panY: 0 },
+)
+topic(
+  'atlas',
+  host,
+  'Explore a million-square atlas',
+  'map',
+  'world',
+  [
+    press(
+      'The Verdant Reach',
+      'Open the stocked atlas from Home. For another size, choose New world and an Atlas side length of 250, 500 or 1,000.',
+      { card: null, status: '1,000 × 1,000' },
+    ),
+    press(
+      'Build',
+      'The stocked map spans a million grids. Choose a bare atlas instead when starting with empty terrain.',
+      'Build',
+    ),
+    press(
+      'World',
+      'Use World to explore beyond the nearby 3D region. This lesson shows a small sample of the atlas.',
+      { detail: false, status: 'Local sample' },
+    ),
+    press(
+      'Go to',
+      'Under Explore, select Go to. For a 1,000 square side the coordinates run from −500 to 499.',
+      panel('Locations', 'Choose a coordinate or a saved point', 'Locations', 'pin'),
+    ),
+    type('East / west', '100', 'Enter 100 to travel east of the origin.', 'East · 100'),
+    type('South / north', '0', 'Enter 0 to stay on the centre line.', 'North / south · 0'),
+    press(
+      'Locate',
+      'Locate centres the map on the new coordinates. The pin saves a location and zoom on this device.',
+      { region: [100, 0], cursor: [0, 0], card: null, status: '100, 0' },
+    ),
+    worldDetail(1.45, { panY: 1.5 }),
+  ],
+  { detail: true, region: [0, 0], size: 22, zoom: 1.6, card: ['Home', 'The Verdant Reach · Atlas', 'map'] },
+)
+topic(
+  'land',
+  dm,
+  'Raise a ridge and shape the slopes',
+  'mountain',
+  'world',
+  [
+    press('Land', 'Open Land. Raise and Lower adjust broad areas. Smooth, Erode and Flatten refine them.', 'Land'),
+    press(
+      'Mountain range',
+      'Choose Mountain range for a ridge. Valley carves a depression along a route.',
+      'Path · Mountain range',
+      'Raise',
+      'Valley',
+    ),
+    slide(
+      'Brush width',
+      6,
+      7,
+      25,
+      'Widen the path to seven grids. Brush paints a stroke, Path joins points and Area fills an outline.',
+      '7 grids',
+      1,
+      1,
+    ),
+    drag(
+      'Draw the ridge',
+      [-10, -5],
+      [10, -6],
+      'Drag across the map. The line and handles mark the proposed route. Drag a handle to adjust a bend.',
+      work(['ridge'], 'ridge', { status: 'Preview · Mountain range' }),
+    ),
+    worldSettings(
+      'Adjust Strength, Soft edge or Roughness. Choose a Surface to finish the ridge with a particular rock.',
+    ),
+    press(
+      'Done',
+      'Close Settings. Cancel drawing discards a preview. Undo removes its most recent point.',
+      'Preview ready',
+    ),
+    worldApply('Ridge applied'),
+    press(
+      'Terrace',
+      'Choose Terrace to step the surrounding slopes. Terrace height controls the vertical spacing.',
+      'Terrace',
+      'Smooth',
+    ),
+    drag(
+      'Terrace the ridge',
+      [-10, -5],
+      [10, -6],
+      'Follow the ridge again with the terrace brush. Check the edges before applying.',
+      work(['ridge', 'terrace'], 'ridge'),
+    ),
+    worldApply('Stepped ridge'),
+    worldDetail(2.45, { panZ: -5, panY: 1, pitch: 0.48 }),
+  ],
+  { works: [] },
+)
+topic(
+  'section',
+  dm,
+  'Inspect heights and protect terrain',
+  'shield-check',
+  'world',
+  [
+    press('Explore', 'Open Explore to measure land without editing it.', 'Explore'),
+    press('Cross-section', 'A section samples the line from the first point to the last.', 'Cross-section', 'Travel'),
+    drag(
+      'Measure terrain',
+      [0, -9],
+      [0, 9],
+      'Draw from the ridge to the valley. The chart follows your stroke in grid units.',
+      { trail: 'profile', profile: true, status: 'Height profile' },
+    ),
+    press(
+      'Inspect',
+      'Read the detailed profile. Check the bank height before drawing a river or road.',
+      'Height in grids',
+    ),
+    press('Done', 'Return to the map. Clear removes the measurement.', { trail: null, profile: false }),
+    press(
+      'Protect',
+      'Choose Protect. Draw over any area that a later landscape brush should skip.',
+      'Protect',
+      'Unprotect',
+    ),
+    press('Area', 'Cycle the shape control to Area to select by corners or a closed outline.', 'Area', 'Path'),
+    tap('Pick a corner', [-2, -6], 'Mark the first corner of the protected patch.', { cursor: [-2, -6] }),
+    tap(
+      'Pick the opposite corner',
+      [2, -2],
+      'Choose the opposite corner. Settings can limit the affected layers by height.',
+      work(['ridge', 'river', 'protect'], 'protect', { cursor: null, locks: true }),
+    ),
+    worldApply('Protected'),
+    press(
+      'Protected areas',
+      'Use the shield to check protected squares in gold. To remove protection, apply Unprotect over them.',
+      { locks: true, status: 'Gold · protected' },
+    ),
+  ],
+  { works: ['ridge', 'river'] },
+)
+topic(
+  'waterways',
+  dm,
+  'Bend a river and carve a lake',
+  'waves',
+  'world',
+  [
+    press(
+      'Water',
+      'Open Water and choose River. Start upstream so the route follows the intended flow.',
+      'River',
+      'Land',
+    ),
+    tap('Mark the source', [-10, 6], 'Tap to start a route. The first handle marks the source.', {
+      cursor: [-10, 6],
+    }),
+    tap(
+      'Mark the outlet',
+      [9, 0],
+      'Set the downstream end. Tap along a segment to insert another point.',
+      work(['ridge', 'channel'], 'channel', { cursor: null, status: 'Preview · River' }),
+    ),
+    drag(
+      'Bend the route',
+      [-4, 4],
+      [-4, 1],
+      'Drag a handle to move the bank and channel together. Smooth bends rounds the turns.',
+      work(['ridge', 'river'], 'river'),
+    ),
+    worldSettings(
+      'Choose Liquid, Depth, Bank width and Flow speed. Leave heights empty to follow the terrain or set both ends.',
+    ),
+    press(
+      'Done',
+      'Sight clarity affects character vision in this liquid. The camera has its own Water clarity control.',
+      'Channel preview',
+    ),
+    worldApply('Channel cut'),
+    press('Lake', 'Switch to Lake. Choose a surface height and set Ripple speed for the pool.', 'Lake', 'River'),
+    tap(
+      'Place the lake',
+      [5, 7],
+      'Tap or paint the pool. Choose Area to trace a shoreline.',
+      work(['ridge', 'river', 'lake'], 'lake'),
+    ),
+    worldApply('Lake applied'),
+    worldDetail(2.3, { panZ: 3, panY: -0.3 }),
+  ],
+  { works: ['ridge'] },
+)
+topic(
+  'streets',
+  dm,
+  'Bridge a river with a street',
+  'merge',
+  'world',
+  [
+    press('Roads', 'Choose Roads, then Street. A path follows each point you mark.', 'Street'),
+    worldSettings(
+      'Turn on Bridge water crossings. Kerbs, Street lights and Grade the road surface are separate options.',
+    ),
+    press('Done', 'Review the route before applying. A bridge has a deck above the water.', 'Street · Path'),
+    drag(
+      'Cross the river',
+      [0, -10],
+      [0, 10],
+      'Draw across the water. Inspect the proposed crossing and adjust the width or handles.',
+      work(['river', 'street'], 'street', { status: 'Preview · Bridge' }),
+    ),
+    worldApply('Street applied'),
+    tap('Choose the bridge', [0, 3], 'In Explore and Travel, tap the crossing to choose the centre of the 3D view.', {
+      cursor: [0, 3],
+    }),
+    worldDetail(1.45, { panZ: 3, pitch: 0.45 }),
+  ],
+  { works: ['river'] },
+)
+topic(
+  'mixes',
+  dm,
+  'Scatter woodland and save a brush',
+  'trees',
+  'world',
+  [
+    press('Scatter', 'Choose Scatter for a varied mixture of trees, shrubs and rocks.', 'Scatter'),
+    press(
+      'Woodland',
+      'Open the preset by name. Use Ground filter, Spacing and Path margin to leave useful gaps.',
+      'Brush preset · Woodland',
+    ),
+    type(
+      'Coverage · 0–1',
+      '0.4',
+      'Enter 0.4 for a lighter spread. Clustering controls whether plants tend to gather.',
+      { density: 0.4, status: 'Coverage · 0.4' },
+    ),
+    press(
+      'Add to mix',
+      'Find a design by name and use the plus button. Higher weights make a design more likely.',
+      'Weighted mix',
+    ),
+    type('Preset name', 'Birch pass', 'Give the mixture a distinctive name.', 'Birch pass'),
+    press(
+      'Save mix',
+      'Save the mix on this device. Export and Import transfer presets between devices.',
+      'Mix saved',
+      'Export',
+    ),
+    press('Done', 'Paint the area next. Use the hand if you need to pan while the brush is active.', 'Brush ready'),
+    drag(
+      'Plant a woodland',
+      [-8, -1],
+      [8, -4],
+      'Draw through the meadow. The preview shows the proposed positions.',
+      work(['river', 'grove'], 'grove', { status: 'Woodland preview' }),
+    ),
+    press(
+      'Reroll',
+      'Try another seed before applying. Keep a seed to repeat the arrangement with the same terrain and settings.',
+      { seed: 63, status: 'New arrangement' },
+    ),
+    worldApply('Woodland applied'),
+    press(
+      'Clear scatter',
+      'Choose Clear scatter to remove generated scenery while leaving protected objects and buildings.',
+      'Clear scatter',
+    ),
+    drag(
+      'Clear a path',
+      [-3, -4],
+      [4, -4],
+      'Paint a clearing. Check the removal preview and press Apply to keep it.',
+      work(['river', 'grove', 'clearing'], 'clearing'),
+    ),
+    worldApply('Clearing applied'),
+    worldDetail(2, { panZ: -3 }),
+  ],
+  { works: ['river'] },
+)
+topic(
+  'season',
+  dm,
+  'Change a season on selected layers',
+  'paintbrush',
+  'world',
+  [
+    press('Land', 'Use Land to change a surface or seasonal palette across an area.', 'Land'),
+    press('Seasons', 'Choose Seasons to select a palette for this area.', 'Seasons', 'Material'),
+    worldSettings('Use Affected layers to select the surface, a single level, a height range or all levels.'),
+    press('Winter', 'Choose Winter from Palette. Protected areas remain unchanged.', 'Winter', 'Autumn'),
+    press('Done', 'Use two corners for a rectangle or add more points around an irregular patch.', 'Area'),
+    tap('First corner', [-11, -9], 'Start above the trees.', { cursor: [-11, -9] }),
+    tap(
+      'Opposite corner',
+      [11, 0],
+      'Include the woodland and leave the warm riverbank outside.',
+      work(['grove', 'river', 'winter'], 'winter', { cursor: null }),
+    ),
+    worldApply('Winter applied'),
+    press(
+      'Undo',
+      'With no drawing in progress, Undo reverses the last edit. Redo reapplies it.',
+      work(['grove', 'river'], null, { status: 'Winter undone' }),
+      'Redo',
+    ),
+  ],
+  { works: ['grove', 'river'] },
+)
+topic(
+  'underground',
+  dm,
+  'Connect rooms below the surface',
+  'mountain',
+  'world',
+  [
+    press('Caves', 'Choose Caves for a straight Tunnel, an irregular Cave or linked Dungeon rooms.', 'Caves'),
+    press('Dungeon', 'Dungeon follows your route and adds chambers along the way.', 'Dungeon', 'Tunnel', 'Cave'),
+    worldSettings(
+      'Set Depth, Headroom, Room size and Room spacing. Floor at start and Floor at end set an explicit grade.',
+    ),
+    press('Done', 'Keep the entrance ramps and lights on for this exercise.', 'Dungeon · Path'),
+    drag(
+      'Trace the route',
+      [-10, 0],
+      [10, 0],
+      'Drag the route below the surface. Reroll changes the variation before you commit.',
+      work(['dungeon'], 'dungeon', { status: 'Preview · Dungeon' }),
+    ),
+    worldApply('Rooms linked'),
+    worldDetail(2.5, { pitch: 1.24, angleCam: 0 }),
+    press(
+      'Cover layers',
+      'Open Sets and choose the ceiling group or the Ceilings type. The cut leaves the floor intact.',
+      'Ceilings',
+    ),
+    press(
+      'Hide set',
+      'Look into the rooms. The same control works for a linked ceiling of open-ended rock.',
+      { cut: true, panY: -2, status: 'Ceiling lifted' },
+      'Shown',
+    ),
+    press('Restore all', 'Return the surface to view. Hiding a ceiling never changes what a hero can see.', {
+      cut: false,
+      panY: 0,
+      status: 'Surface restored',
+    }),
+  ],
+  { works: [] },
+)
+topic(
+  'caverns',
+  dm,
+  'Compare a tunnel and a natural cave',
+  'mountain',
+  'world',
+  [
+    press('Caves', 'Choose a tunnel for a narrow passage below a route.', 'Caves'),
+    press(
+      'Tunnel',
+      'The width control sets the passage width. Use Settings for headroom and floor heights.',
+      'Tunnel',
+      'Cave',
+    ),
+    drag(
+      'Plan a tunnel',
+      [-10, 0],
+      [10, 0],
+      'Drag between the entrances. Check the route before committing.',
+      work(['tunnel'], 'tunnel'),
+    ),
+    press('Cancel drawing', 'Clear the preview to try a different passage on the same route.', work([])),
+    press('Cave', 'Choose Cave for uneven walls and a wider chamber.', 'Cave', 'Dungeon'),
+    drag(
+      'Plan the cave',
+      [-10, 0],
+      [10, 0],
+      'Draw across the same area. Adjust the route or reroll before applying.',
+      work(['cave'], 'cave'),
+    ),
+    worldApply('Cave created'),
+    worldDetail(2.5, { pitch: 1.12 }),
+    press('Cover layers', 'Open Sets and select the ceiling type. Check the outline before hiding it.', 'Ceilings'),
+    press('Hide set', 'The rock lifts to reveal the tunnel bed, ramps and chamber.', {
+      cut: true,
+      status: 'Chamber open',
+      panY: -1,
+    }),
+  ],
+  { works: [] },
+)
+topic(
+  'building',
+  dm,
+  'Place and enter a furnished building',
+  'house',
+  'world',
+  [
+    press('Towns', 'Open Towns. Choose Building for one enterable plan.', 'Towns'),
+    press('Building', 'The plan button opens the available buildings and saved plans.', 'Building', 'Settlement'),
+    press(
+      'Hearthside cottage',
+      'Choose the cottage plan. Check the dimensions and leave room for the doorway.',
+      'Cottage',
+    ),
+    press(
+      'Furnished',
+      'Choose Furnished under Interior. Shell and Damaged are alternative finishes.',
+      'Furnished',
+      'Shell',
+      'Damaged',
+    ),
+    press('Done', 'Return to the map. Rotate or mirror the plan to face the street.', 'Plan ready'),
+    tap(
+      'Place the centre',
+      [0, 0],
+      'Tap the middle of a clear plot. Check the placement preview before applying.',
+      work(['cottage'], null, { cursor: [0, 0] }),
+    ),
+    press('Rotate a quarter turn', 'Rotate the preview to change the position of the entrance.', {
+      rot: 90,
+      status: '90°',
+    }),
+    worldApply('Cottage placed'),
+    worldDetail(1.65, { panY: 1 }),
+    press(
+      'Hide group',
+      'Pick a roof panel and use the eye shortcut to lift its group. Look inside before moving pieces.',
+      { cut: true, pitch: 1.06, status: 'Interior visible' },
+    ),
+  ],
+  { works: [] },
+)
+topic(
+  'storeys',
+  dm,
+  'Move between storeys and share a view',
+  'square-stack',
+  'world',
+  [
+    press(
+      'Cover layers',
+      'Practise with a two-storey watermill. Use Cover layers to reach the interior.',
+      'Cover layers',
+    ),
+    press('Sets', 'Choose the roof group from Sets or use the eye shortcut on a roof panel.', 'Roof group', 'Pick'),
+    press('Hide set', 'Lift the roof and leave the upper floor visible.', {
+      cut: true,
+      pitch: 1.1,
+      status: 'Upper floor',
+    }),
+    press('Auto inside', 'With cutaway enabled, Auto inside follows the active surface or piece.', 'Auto inside'),
+    tap(
+      'Select the ground floor',
+      [0, 1, 0],
+      'Choose a lower floor through a stair opening. Upper furnishings, walls and flooring lift together.',
+      { storey: 0, status: 'Ground floor' },
+    ),
+    press(
+      'Send to TV',
+      'If you have display control, open Cover layers and send this view to the table. Each screen still respects sight limits.',
+      panel('Table display', 'Current cover view sent', 'Sent to TV', 'monitor'),
+    ),
+    press('Reset TV', 'Return the display to its usual view. Your own camera stays on the ground floor.', {
+      card: null,
+      status: 'TV reset',
+    }),
+    press('Restore all', 'Move your focus outside and restore manual changes to see the complete building again.', {
+      cut: false,
+      storey: null,
+      pitch: 0.58,
+      status: 'Building restored',
+    }),
+  ],
+  { works: ['mill'], detail: true, zoom: 1.8, panY: 1.4 },
+)
+topic(
+  'settlement',
+  dm,
+  'Lay out a settlement',
+  'castle',
+  'world',
+  [
+    press('Towns', 'Open Towns and choose Settlement to plan several buildings at once.', 'Towns'),
+    press('Settlement', 'Choose a district and leave a margin around its plots.', 'Settlement', 'Building'),
+    press(
+      'Village',
+      'Choose a village, town, city or fortress. Adjust Plot gap and the interior finish.',
+      'District · Village',
+      'City',
+      'Fortress',
+    ),
+    press('Done', 'Select two corners or outline a larger area for the district.', 'District ready'),
+    tap('First corner', [-18, -18], 'Tap one corner of an empty district.', { cursor: [-18, -18] }),
+    tap(
+      'Second corner',
+      [18, 18],
+      'Review the streets, doorways and buildings inside this boundary.',
+      work(['town'], 'town', { cursor: null, status: 'Settlement preview' }),
+    ),
+    press('Reroll', 'Try another layout. Expand the boundary if a plan cannot fit.', {
+      seed: 302,
+      status: 'New layout',
+    }),
+    worldApply('Village applied'),
+    press(
+      'Undo',
+      'Reverse the whole settlement edit at once. Redo restores it.',
+      work([], null, { status: 'Settlement undone' }),
+      'Redo',
+    ),
+    press(
+      'Redo',
+      'Bring back the roads, buildings and interiors from the same edit.',
+      work(['town'], null, { status: 'Village restored' }),
+      'Undo',
+    ),
+  ],
+  { works: [], size: 21 },
+)
+topic(
+  'save-plan',
+  dm,
+  'Save and reuse a region',
+  'square-dashed',
+  'world',
+  [
+    press('Explore', 'Use Explore to capture a region for later placement.', 'Explore'),
+    press(
+      'Save region',
+      'Select the blocks, structures and furnishings you want in the plan.',
+      'Save region',
+      'Travel',
+    ),
+    tap('First corner', [-5, -5], 'Start outside the building.', { cursor: [-5, -5] }),
+    tap(
+      'Opposite corner',
+      [5, 5],
+      'Enclose the whole building. The host can also use Backup for a private world with local designs and characters.',
+      { trail: 'parcel', cursor: null },
+    ),
+    press(
+      'Save plan',
+      'Save this region as a reusable plan on this device.',
+      panel('Save a plan', 'Name the selected region', 'Save a plan', 'save'),
+    ),
+    type('Name', 'Mill yard', 'Use a name you can find later.', 'Mill yard'),
+    press('Save plan', 'The plan is now listed in the Building settings.', {
+      card: null,
+      trail: null,
+      status: 'Plan saved',
+    }),
+    press('Towns', 'Choose Towns, Building, then open the plan settings.', 'Towns'),
+    press(
+      'Building',
+      'Choose Mill yard in Enterable building. Download a saved plan to share it, or Import a plan file.',
+      panel('Saved plans', 'Mill yard · Saved', 'Ready to reuse', 'house'),
+    ),
+  ],
+  { works: ['cottage'] },
+)
+
+group = 'Altitude and swimming'
+topic(
+  'height',
+  dm,
+  'Lift a piece, fly and land',
+  'arrow-up-from-line',
+  'party',
+  [
+    press(
+      'Move',
+      'Use Move to change the position of a creature or prop. Use Build for structural pieces.',
+      'Move',
+      'Build',
+    ),
+    tap('Select the wyrmling', 'hero', 'Tap the wyrmling. A vertical Height control sits beside its turn dial.', {
+      pick: ['hero'],
+      handles: 'Height',
+      status: 'Height · 0',
+    }),
+    drag(
+      'Drag Height',
+      'lift',
+      'liftUp',
+      'Slide up to raise the wyrmling. Drag down to lower it. Height is measured in grids.',
+      { heroAt: [-1, 1, 1.25], status: '1.25 grids' },
+    ),
+    press('Height', 'Tap Height to open the exact Altitude and Anchor controls.', {
+      handles: null,
+      status: 'Height controls',
+    }),
+    press(
+      'Fixed altitude',
+      'Choose Fixed altitude for a constant height over changing terrain. Above ground preserves a clearance instead.',
+      'Fixed altitude',
+      'Above ground',
+    ),
+    type('Altitude', '2', 'Enter 2 to raise the wyrmling to the second grid level.', {
+      heroAt: [-1, 1, 2],
+      status: 'Altitude · 2',
+    }),
+    press(
+      'Fly',
+      'Set Pose to Fly in Details. Poses change the model independently of its height.',
+      { look: { pose: 'fly' }, status: 'Fly' },
+      'Hover',
+    ),
+    drag(
+      'Fly to the right',
+      'hero',
+      [1, 1, 2],
+      'Close the panel and drag the creature. Its fixed altitude stays at two grids.',
+      { heroAt: [1, 1, 2], status: 'Altitude · 2' },
+    ),
+    type('Fall time (s)', '1', 'Reopen Height. Enter the duration for the visible descent in seconds.', '1 second'),
+    press('Fall to support', 'Drop the wyrmling onto the surface below. Undo restores the last position.', {
+      heroAt: [1, 1, 0],
+      look: { pose: 'land' },
+      status: 'Landed',
+    }),
+  ],
+  {
+    actor: 'moon-dragon-wyrmling',
+    zoom: 0.67,
+    pitch: 0.45,
+    panY: 1,
+    solo: true,
+    noWolf: true,
+    noBox: true,
+    heroAt: [-1, 1, 0],
+  },
+)
+topic(
+  'anchors',
+  dm,
+  'Hang a light below a ceiling',
+  'lamp',
+  'build',
+  [
+    tap('Pick the lantern', 'lamp', 'Tap the lantern below the stone ceiling. Open Details and scroll to Height.', {
+      pick: ['lamp'],
+      status: 'Lantern selected',
+    }),
+    press('Details', 'Open the Anchor menu. Suspended requires an overhead block.', 'Anchor'),
+    press(
+      'Suspended',
+      'Suspend this lantern one grid below the underside. A suspended piece follows the next ceiling when moved beneath it.',
+      { lampAt: [0, 0, 1.5], status: 'Drop · 1' },
+      'Above ground',
+    ),
+    type(
+      'Drop',
+      '0.75',
+      'Enter the distance below the underside. A smaller drop brings the lantern closer to the ceiling.',
+      { lampAt: [0, 0, 1.75], status: 'Drop · 0.75' },
+    ),
+    press(
+      'Ground or deck',
+      'Return the light to its support. Use Above ground and Clearance to keep a fixed gap above a surface.',
+      { lampAt: [0, 0, 0], status: 'Resting on ground' },
+      'Above ground',
+    ),
+  ],
+  { layer: true, layerBase: 2.5, layerTop: 2.9, lampAt: [0, 0, 0], hanging: true, pitch: 0.21, panY: 1.2, zoom: 0.6 },
+)
+const reefStart = { depth: 3, pitch: 0.42, panY: -1.1, heroAt: [-1, 0.3, -0.06], zoom: 0.88 }
+topic(
+  'underwater',
+  'host dm player table',
+  'Look through water and inspect the bed',
+  'waves',
+  'reef',
+  [
+    press(
+      'Through surface',
+      'Use the waves control to cycle water views. Through surface lets an interactive seat target the bed through the water.',
+      { waterView: 'through', status: 'Through surface' },
+    ),
+    press(
+      'Underwater',
+      'Switch again to remove the surface and see the camera haze. A player can still see only what the character can see.',
+      { waterView: 'under', pitch: 0.7, panY: -2, status: 'Underwater' },
+    ),
+    press(
+      'Above water',
+      'Cycle back to the waterline. These camera changes leave the liquid, character vision and positions alone.',
+      { waterView: 'above', pitch: 0.42, panY: -1.1, status: 'Above water' },
+    ),
+  ],
+  reefStart,
+)
+topic(
+  'swim',
+  dm,
+  'Dive, swim and resurface',
+  'waves',
+  'reef',
+  [
+    press('Underwater', 'Choose Underwater in View settings so you can see the swimmer throughout this exercise.', {
+      waterView: 'under',
+      pitch: 0.47,
+      status: 'Underwater',
+    }),
+    tap('Select the ranger', 'hero', 'In Move, tap the ranger and open Details.', {
+      pick: ['hero'],
+      status: 'Ranger',
+    }),
+    press(
+      'Dive',
+      'Choose Dive under Pose. Set the depth separately with the Anchor and Depth controls.',
+      { pose: 'dive', status: 'Diving pose' },
+      'Swim',
+    ),
+    press(
+      'Below water',
+      'Choose Below water for a position measured down from the surface.',
+      { heroAt: [-1, 0.3, -1.06], status: 'Depth · 1' },
+      'Float on water',
+    ),
+    type('Depth', '2', 'Enter a positive depth of two grids. The bed limits how far the swimmer can descend.', {
+      heroAt: [-1, 0.3, -2.06],
+      status: 'Depth · 2',
+    }),
+    press(
+      'Swim',
+      'Choose Swim under Pose and close the panel. The anchor preserves depth when the next square is deep enough.',
+      { pose: 'swim', status: 'Swimming' },
+      'Swim up',
+    ),
+    drag(
+      'Swim across',
+      'hero',
+      [1, 0.3, -2.06],
+      'Drag the ranger across the pool. A player would request the destination with a marker.',
+      { heroAt: [1, 0.3, -2.06], status: 'Depth · 2' },
+    ),
+    press(
+      'Bed',
+      'Open Height and use Bed to move down onto the floor.',
+      { heroAt: [1, 0.3, -3], status: 'On the bed' },
+      'Surface',
+    ),
+    press(
+      'Swim up',
+      'Set Pose to Swim up before raising the miniature.',
+      { pose: 'swim-up', status: 'Ascent pose' },
+      'Dive',
+    ),
+    press(
+      'Surface',
+      'Use Surface to reach the waterline. Float on water keeps the piece at the surface as it moves.',
+      { heroAt: [1, 0.3, -0.06], status: 'Surface' },
+      'Bed',
+    ),
+    press(
+      'Tread',
+      'Choose Tread or Float for a resting pose at the surface.',
+      { pose: 'tread', waterView: 'through', status: 'Treading water' },
+      'Float',
+    ),
+  ],
+  reefStart,
+)
+topic(
+  'water-light',
+  dm,
+  'Adjust underwater light and visibility',
+  'sun',
+  'reef',
+  [
+    menu(),
+    display(),
+    press('Underwater', 'Set Water view to Underwater. The camera haze helps distinguish depth.', {
+      waterView: 'under',
+      panY: -2.2,
+      status: 'Underwater',
+    }),
+    slide(
+      'Water clarity',
+      0.65,
+      0.9,
+      1,
+      'Raise Water clarity to reduce haze on your screen. The world builder’s Sight clarity separately sets how far characters see through that liquid.',
+      { waterClarity: 0.9, status: 'Camera clarity · 0.9' },
+      0.05,
+      0.1,
+    ),
+    tap('Select the lantern', 'lamp', 'Return to Move and tap the submerged lantern.', {
+      pick: ['lamp'],
+      status: 'Lantern',
+    }),
+    press(
+      'Turn on',
+      'Use Details to turn on the light. Check the illuminated patch on the bed.',
+      { lit: true, status: 'Light on' },
+      'Turn off',
+    ),
+    press('Turn off', 'Switch it off again. Use Play to check the actual view of a particular character.', {
+      lit: false,
+      status: 'Light off',
+    }),
+  ],
+  { ...reefStart, heroAt: [-1, 0.3, -2], pose: 'swim', night: true, lit: false },
+)
+
+group = 'Creatures and scale'
+topic(
+  'tiny',
+  dm,
+  'Fit tiny animals inside one grid',
+  'grid-2x2',
+  'build',
+  [
+    place(),
+    type(
+      'Search all designs',
+      'Field mouse',
+      'Search by name. The field mouse uses one eighth of a grid on each side.',
+      'Field mouse',
+    ),
+    press('Field mouse', 'Choose the mouse and zoom into one square before placing it.', {
+      zoom: 0.13,
+      status: '⅛ × ⅛ grid',
+    }),
+    tap('Place the mouse', [-0.19, -0.19], 'Tap inside the square. Small bases align to fractions of a grid.', {
+      sample: 'mouse',
+      sampleAt: [-0.1875, -0.1875],
+      showBase: true,
+      status: 'Mouse placed',
+    }),
+    place(),
+    type(
+      'Search all designs',
+      'Tabby kitten',
+      'Find a kitten. Its base is one quarter of a grid on each side.',
+      'Tabby kitten',
+    ),
+    press('Tabby kitten', 'Choose another clear part of the same square.', '¼ × ¼ grid'),
+    tap(
+      'Place the kitten',
+      [0.25, 0.25],
+      'Tap beside the mouse. Check both bases before confirming a crowded placement.',
+      { companion: 'kitten', status: 'Two animals in one square' },
+    ),
+    press(
+      'Details',
+      'Tap a small figure and open Details. When several are close together, Nearby lists their names and positions.',
+      { baseTarget: 'companion', status: 'Tabby kitten' },
+    ),
+    press(
+      'Nearby (2)',
+      'Select Field mouse to switch targets without moving either animal.',
+      { baseTarget: 'sample', status: 'Field mouse' },
+      'Grid base',
+    ),
+    press(
+      'Undo',
+      'Undo removes only the last placement. Other tiny animals and the supporting square stay put.',
+      { companion: null, status: 'Kitten removed' },
+      'Redo',
+    ),
+  ],
+  { empty: true, zoom: 0.5, pitch: 0.61, panY: 0.05, grid: 0.55 },
+)
+topic(
+  'dragons',
+  dm,
+  'Compare dragon ages and scale a base',
+  'skull',
+  'build',
+  [
+    place(),
+    type(
+      'Search all designs',
+      'Reef Dragon',
+      'Search by the dragon family name. Hatchling, Wyrmling, Young, Adolescent, Adult, Elder and Ancient are separate models.',
+      'Reef Dragon',
+    ),
+    press(
+      'Young Reef Dragon',
+      'Choose the young model. Its base is two grids wide and two grids deep.',
+      '2 × 2 grids',
+      'Adult',
+      'Ancient',
+    ),
+    tap(
+      'Place the dragon',
+      [0, 0],
+      'Place it near the centre of a clear plot. Check the highlighted base beneath the body.',
+      { sample: 'reef-dragon-young', sampleAt: [0, 0], showBase: true, status: '2 × 2 grids' },
+    ),
+    press(
+      'Details',
+      'Use Size multiplier to scale the miniature. A design’s normal base controls how much space it reserves.',
+      'Details',
+    ),
+    slide(
+      'Size multiplier',
+      1,
+      2,
+      4,
+      'Increase Size multiplier to two. The young dragon now reserves four grids on each side. Scaling keeps its current model.',
+      { sampleSize: 2, zoom: 1.2, status: '4 × 4 grids' },
+      0.0625,
+      0.0625,
+    ),
+    press('Undo', 'Restore the original size, then reopen Details for this dragon.', {
+      sampleSize: 1,
+      status: '2 × 2 grids',
+    }),
+    press(
+      'Dragon age',
+      'Select a different age for the current strain. Check its new base before using it on a crowded map.',
+      'Dragon age',
+    ),
+    press(
+      'Adult · 4',
+      'An adult reef dragon uses a four by four base at its normal size.',
+      { sample: 'reef-dragon-adult', zoom: 1.25, panY: 1, status: '4 × 4 grids' },
+      'Young',
+      'Elder',
+    ),
+    press(
+      'Ancient · 8',
+      'The ancient form reserves eight by eight grids. Its wings and tail can extend beyond the base.',
+      { sample: 'reef-dragon-ancient', zoom: 1.95, panY: 2, status: '8 × 8 grids' },
+      'Adult',
+      'Elder',
+    ),
+  ],
+  { empty: true, radius: 7, zoom: 0.83, pitch: 0.47, panY: 0.8 },
+)
+
+topic(
+  'sizes',
+  dm,
+  'Change size while keeping a fixed base',
+  'grid-2x2',
+  'build',
+  [
+    tap('Select the dog', 'sample', 'Choose the guard mastiff in Move and open Details.', {
+      showBase: true,
+      status: '1 × 1 grid',
+    }),
+    press('Details', 'Look under Grid base for the size presets and the width and depth fields.', 'Grid base'),
+    press('Lock base', 'Reserve its current one by one space even if the model grows.', {
+      sampleAttrs: { baseWidth: 1, baseDepth: 1, fixedBase: true },
+      status: 'Base locked',
+    }),
+    press(
+      'Size presets',
+      'Presets run from Tiny through Enormous. They adjust the model to the selected span.',
+      'Size presets',
+    ),
+    press(
+      'Large · 2',
+      'Double the model size. The teal outline still occupies a single square.',
+      { sampleSize: 2, status: '1 × 1 locked' },
+      'Medium',
+      'Huge',
+    ),
+    press(
+      'Unlock base',
+      'Return to the design’s scaling. The base expands to two by two grids. Check any red warnings before accepting.',
+      { sampleAttrs: null, status: '2 × 2 grids' },
+    ),
+    type(
+      'Base width in grids',
+      '0.5',
+      'Custom dimensions use eighth-grid steps at normal size. At twice normal size, this width becomes one grid.',
+      { sampleAttrs: { baseWidth: 0.5 }, status: '1 × 2 grids' },
+    ),
+    press('Reset', 'Restore the design base and retain the current model size.', {
+      sampleAttrs: null,
+      status: '2 × 2 grids',
+    }),
+  ],
+  { sample: 'mastiff', sampleAt: [0, 0], empty: true, radius: 4, zoom: 0.7, panY: 0.46 },
+)

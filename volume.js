@@ -179,8 +179,8 @@ export function rayTest(cells, items, get, sizeOf) {
     const base = sizeOf?.(i, get)
     const width = base?.width ?? i.baseWidth ?? d.baseWidth ?? 1
     const depth = base?.depth ?? i.baseDepth ?? d.baseDepth ?? 1
-    const hw = (d.kind === 'prop' ? 0.465 : 0.5) * width * s
-    const hd = (d.kind === 'wall' ? 0.1 : d.kind === 'prop' ? 0.45 : 0.5) * depth * s
+    const hw = (d.kind === 'prop' ? 0.465 : 0.5) * width * (i.fixedBase ? 1 : s)
+    const hd = (d.kind === 'wall' ? 0.1 : d.kind === 'prop' ? 0.45 : 0.5) * depth * (i.fixedBase ? 1 : s)
     const hh = ((d.height ?? (d.kind === 'prop' ? 2 : 1.5)) * s) / 2
     const block = { id: i.id, x: i.x, z: i.z, cs, sn, hw, hd, cy: i.y + hh, hh, tested: 0 }
     const rx = Math.abs(cs) * hw + Math.abs(sn) * hd,
@@ -211,7 +211,11 @@ export function rayTest(cells, items, get, sizeOf) {
       stepZ = dz ? Math.abs(1 / dz) : Infinity
     let tx = dx ? (x + sx * 0.5 - from.x) / dx : Infinity,
       tz = dz ? (z + sz * 0.5 - from.z) / dz : Infinity
-    let t = 0
+    // Integrate the submerged portion of each sight ray between the
+    // waterline and bed. Camera opacity never changes the physical range.
+    let t = 0,
+      absorption = 0
+    const length = Math.hypot(dx, dy, dz)
     serial++
     while (t < 1) {
       const next = Math.min(1, tx, tz),
@@ -220,7 +224,25 @@ export function rayTest(cells, items, get, sizeOf) {
         obstacles = solids.get(k)
       if (blocks)
         for (let n = 0; n < blocks.length; n++) {
-          if (hits(cells[blocks[n]], from, dx, dy, dz, t, next)) return false
+          const c = cells[blocks[n]]
+          if (hits(c, from, dx, dy, dz, t, next)) return false
+          if (c.liquid) {
+            const level = supportingSurface(c)
+            let a = t,
+              b = next
+            if (Math.abs(dy) < 1e-7) {
+              if (from.y >= level) continue
+            } else if (dy > 0) b = Math.min(b, (level - from.y) / dy)
+            else a = Math.max(a, (level - from.y) / dy)
+            if (b > a) {
+              const clarity = Math.max(
+                0.05,
+                Math.min(1, c.clarity ?? (c.liquid === 'lava' ? 0.06 : c.liquid === 'acid' ? 0.18 : 0.64)),
+              )
+              absorption += ((b - a) * length) / (1 + 24 * clarity)
+              if (absorption > 1) return false
+            }
+          }
         }
       if (obstacles)
         for (const b of obstacles) {
@@ -251,12 +273,34 @@ const neighbours = [
 const euclidean = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 export function surfacePath(w, from, to) {
   const columns = index(w.cells)
+  // Water is a second, independently pickable layer over the same slab.
+  // If a marker endpoint is in the liquid, trace the surface leg over the
+  // bed. Keep the exact initial and final offsets (e.g. a swimming piece).
+  function submerged(p) {
+    const ids = columns.get(key(Math.round(p.x), Math.round(p.z))) || []
+    return ids.some((id) => {
+      const c = w.cells[id]
+      return c.liquid && !c.openTop && p.y < supportingSurface(c) - eps && p.y >= heightAt(c, p.x, p.z) - eps
+    })
+  }
+  const traceBed = submerged(from) || submerged(to)
+  const waypoint = (c) => (traceBed && c.liquid ? upperBound(c) : supportingSurface(c))
+  function exposed(c, indices) {
+    if (!traceBed || !c.liquid) return exposedTop(c, w.cells, indices)
+    if (c.openTop) return null
+    const y = waypoint(c)
+    for (const j of indices) {
+      const other = w.cells[j]
+      if (other !== c && lowerBound(other) <= y + eps && upperBound(other, c.x, c.z) > y + eps) return null
+    }
+    return y
+  }
   function near(p) {
     let index = -1,
       score = Infinity
     const indices = columns.get(key(Math.round(p.x), Math.round(p.z))) || []
     for (const n of indices) {
-      const y = exposedTop(w.cells[n], w.cells, indices)
+      const y = exposed(w.cells[n], indices)
       if (y === null) continue
       const d = Math.abs(y - p.y)
       if (d < score) {
@@ -274,7 +318,7 @@ export function surfacePath(w, from, to) {
     let p = points.get(i)
     if (!p) {
       const c = w.cells[i]
-      p = { x: c.x, z: c.z, y: supportingSurface(c) }
+      p = { x: c.x, z: c.z, y: waypoint(c) }
       points.set(i, p)
     }
     return p
@@ -334,7 +378,7 @@ export function surfacePath(w, from, to) {
       if (!indices) continue
       for (const v of indices) {
         if (done.has(v)) continue
-        const y = exposedTop(w.cells[v], w.cells, indices)
+        const y = exposed(w.cells[v], indices)
         if (y === null || Math.abs(y - a.y) > 1.05) continue
         const b = point(v)
         // Do not transition through a deck to its upper floor.

@@ -6,6 +6,7 @@ import { buildTerrain } from '../terrain.js'
 import { createWorld, largeWorldIndex, sightWorld } from '../world.js'
 import { district } from '../district.js'
 import { fitFootprint } from '../footprints.js'
+import { practiceField } from './field.js'
 
 const defs = new Map(catalogue.map((d) => [d.id, d])),
   get = (id) => defs.get(id)
@@ -65,16 +66,17 @@ function build(kind, v) {
     })
   const studio = kind === 'studio',
     portrait = kind === 'hero',
-    water = kind === 'boat',
+    reef = kind === 'reef',
+    water = kind === 'boat' || reef,
     terrain = kind === 'build',
     forest = kind === 'brook',
     gate = kind === 'gate',
     lamp = kind === 'light'
-  const radius = portrait || studio ? 1 : 3
+  const radius = v.radius || (portrait || studio ? 1 : 3)
   for (let x = -radius; x <= radius; x++)
-    for (let z = -Math.min(2, radius); z <= Math.min(2, radius); z++) {
+    for (let z = -(v.radius || Math.min(2, radius)); z <= (v.radius || Math.min(2, radius)); z++) {
       const isCentre = z === 0 && Math.abs(x) <= 1,
-        edge = Math.abs(x) === radius || Math.abs(z) === 2
+        edge = Math.abs(x) === radius || Math.abs(z) === (v.radius || 2)
       const river = water || (v.river && isCentre) || (forest && !v.blank && x === 2)
       const tile = terrain && ((z === 0 && x === 0) || (v.extend && x === 1 && z === 0))
       if (tile && v.hole) continue
@@ -152,6 +154,16 @@ function build(kind, v) {
       put('bush', 'bush', -0.84, -0.87, 0.54)
     }
     if (v.sceneProp) put('prop', 'rock', 0.35, 0.85, 0.62)
+  } else if (reef) {
+    const floor = -(v.depth || 3)
+    put('hero', 'ranger', -1, 0.3, 1, 44, { role: 'pc', pose: v.pose || 'tread', y: -0.06 })
+    put('ray', 'ray', 1.7, -0.6, 1.3, -20, { pose: 'swim', y: floor + 1 })
+    put('coral', 'fan-coral', -1.7, -0.8, 1.6, 20, { y: floor })
+    put('shell', 'sea-star', 2, 0.8, 1.1, -20, { y: floor })
+    put('stones', 'rock', 1, -1, 1.3, 25, { y: floor })
+    put('kelp', 'kelp', -2.5, 0.5, 1.5, 0, { y: floor })
+    put('lamp', 'lantern', 0.35, 0.6, 1, 0, { y: floor, on: !!v.lit })
+    put('fish', 'goldfish', 0.5, 0.2, 1.25, 40, { pose: 'swim', y: floor + 0.72 })
   } else if (water) {
     put('boat', 'boat', 0, 0, 1, 10)
     hero(0, 0, 0.76)
@@ -211,9 +223,14 @@ function build(kind, v) {
     })
   if (v.sample) {
     const [x, z] = v.sampleAt || [0, 0]
-    put('sample', v.sample, x, z, v.sampleSize || 1, 0)
+    put('sample', v.sample, x, z, v.sampleSize || 1, 0, {
+      ...v.sampleAttrs,
+      ...(v.samplePose ? { pose: v.samplePose } : {}),
+    })
     if (v.blocker) put('crate', 'crate', 2, 1, 1, 0)
   }
+  if (v.companion) put('companion', v.companion, 0.25, 0.25, 1, -40)
+  if (v.hanging) put('lamp', 'lantern', 0, 0, 1, 0, { on: true })
   if (v.brushWide)
     for (const [j, x] of [-2, 0, 2].entries())
       for (const z of [-1, 1]) put('tree' + x + z, 'pine', x, z, 0.53 + 0.19 * (j % 2), x * 30 - 15)
@@ -239,6 +256,7 @@ function build(kind, v) {
   return world
 }
 export function createStage(canvas) {
+  const field = practiceField(canvas, defs)
   const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' })
   renderer.setPixelRatio(Math.min(1.5, devicePixelRatio || 1))
   const scene = new T.Scene(),
@@ -304,7 +322,7 @@ export function createStage(canvas) {
     }
     return locations[key] || locations.middle
   }
-  function outline(x, z, y, colour) {
+  function outline(x, z, y, colour, w = 1, d = 1) {
     const edge = [
       [-0.46, -0.46],
       [0.46, -0.46],
@@ -313,19 +331,19 @@ export function createStage(canvas) {
       [-0.46, -0.46],
     ]
     line(
-      edge.map(([dx, dz]) => [x + dx, z + dz, y]),
+      edge.map(([dx, dz]) => [x + dx * w, z + dz * d, y]),
       colour,
     )
   }
   function previewBase() {
-    const sample = world.items.find((i) => i.id === 'sample')
+    const sample = world.items.find((i) => i.id === (state.baseTarget || 'sample'))
     // A Studio exercise changes a temporary definition, never the registered model.
     const lookup = (id) => (id === sample.asset && state.designBase ? { ...get(id), ...state.designBase } : get(id))
     const base = fitFootprint(world, sample, lookup)
-    for (const { x, y, z, conflict } of base.tiles) {
+    for (const { x, y, z, conflict, width = 1, depth = 1 } of base.tiles) {
       const colour = conflict ? '#ff665c' : base.solid ? '#42ebbf' : '#76c6ff'
       const tile = new T.Mesh(
-        new T.PlaneGeometry(0.92, 0.92),
+        new T.PlaneGeometry(0.92 * width, 0.92 * depth),
         new T.MeshBasicMaterial({
           color: colour,
           transparent: true,
@@ -336,7 +354,7 @@ export function createStage(canvas) {
       tile.position.set(x, y + 0.025, z)
       tile.rotation.x = -Math.PI / 2
       markers.add(tile)
-      outline(x, z, y + 0.045, colour)
+      outline(x, z, y + 0.045, colour, width, depth)
       if (conflict)
         for (const dx of [-0.28, 0.28])
           line(
@@ -412,7 +430,15 @@ export function createStage(canvas) {
     kind = sceneType
     before = old
     state = now
-    world = now.valley ? (valley ??= createWorld(largeWorldIndex)) : build(kind, now)
+    const map = field.set(kind === 'world' ? now : null)
+    world = map || (now.valley ? (valley ??= createWorld(largeWorldIndex)) : build(kind, now))
+    if (map && !now.detail) {
+      labels.replaceChildren()
+      curtain.hidden = true
+      active = false
+      dirty = true
+      return
+    }
     const key = now.valley
       ? 'valley'
       : JSON.stringify([
@@ -420,10 +446,17 @@ export function createStage(canvas) {
           world.weather,
           world.items.filter((i) => get(i.asset)?.kind === 'effect'),
           now.grid,
+          now.waterView,
+          now.waterClarity,
         ])
     if (key !== terrainKey) {
       dispose(ground)
-      ground = buildTerrain(world, get, { quality: 'low', grid: now.grid ?? 0.32 })
+      ground = buildTerrain(world, get, {
+        quality: 'low',
+        grid: now.grid ?? 0.32,
+        waterView: now.waterView || 'above',
+        waterClarity: now.waterClarity || 0.65,
+      })
       scene.add(ground)
       if (now.valley) scenery.update(world.items, get, 'low', 0)
       else if (valley) {
@@ -444,7 +477,7 @@ export function createStage(canvas) {
         obj.scale.setScalar(i.scale)
         scene.add(obj)
         const shadow = new T.Mesh(
-          new T.CircleGeometry(0.38, 22),
+          new T.CircleGeometry(0.38 * (def.modelSpan || 1), 22),
           new T.MeshBasicMaterial({ color: 0x281e12, transparent: true, opacity: 0.18, depthWrite: false }),
         )
         shadow.position.y = 0.02
@@ -463,15 +496,27 @@ export function createStage(canvas) {
     sun.position.set(now.sunX ?? 6, now.elevation ?? 10, 7)
     sun.intensity = now.work ? 1.75 : now.night ? 0.18 : (now.sun ?? 2)
     hemi.intensity = now.work ? 2.1 : now.night ? 0.35 : (now.ambient ?? 1.8)
-    torch.position.set(now.cursor ? 1 : 0, 0.87, now.cursor ? 0.3 : 0)
+    const underwater = kind === 'reef' && now.waterView === 'under'
+    if (kind === 'reef') torch.position.set(0.35, -(now.depth || 3) + 0.7, 0.6)
+    else torch.position.set(now.cursor ? 1 : 0, 0.87, now.cursor ? 0.3 : 0)
     torch.color.set(now.lightColour || '#ffbf60')
-    torch.intensity = now.cursor
-      ? 5
-      : (kind === 'light' || kind === 'studio' || kind === 'gate') && now.lit !== false
-        ? (now.brightness ?? 2)
-        : 0
+    torch.intensity =
+      kind === 'reef'
+        ? now.lit
+          ? 7
+          : 0
+        : now.cursor
+          ? 5
+          : (kind === 'light' || kind === 'studio' || kind === 'gate') && now.lit !== false
+            ? (now.brightness ?? 2)
+            : 0
     torch.distance = now.reach || 4
-    scene.fog = now.fog ? new T.FogExp2(0xc7ddd7, 0.037) : null
+    scene.background = underwater ? new T.Color('#206170') : null
+    scene.fog = underwater
+      ? new T.FogExp2(0x206170, 0.056 - (now.waterClarity || 0.65) * 0.04)
+      : now.fog
+        ? new T.FogExp2(0xc7ddd7, 0.037)
+        : null
     curtain.hidden = !now.blackout
     active = JSON.stringify(before) !== JSON.stringify(state)
     fraction = 0
@@ -495,6 +540,7 @@ export function createStage(canvas) {
     }
   }
   function project(pt) {
+    if (kind === 'world' && !state.detail) return field.point(resolve(pt))
     const c = vec(resolve(pt, true)).project(camera)
     return [((c.x + 1) * width) / 2, ((1 - c.y) * height) / 2]
   }
@@ -506,6 +552,11 @@ export function createStage(canvas) {
       renderer.setSize(width, height, false)
       dirty = true
     }
+    if (kind === 'world' && !state.detail) {
+      if (dirty) field.draw(state, width, height)
+      dirty = false
+      return
+    }
     if (!dirty && (!active || t === fraction) && (!ground.userData.animated || state.still)) return
     dirty = false
     fraction = t
@@ -514,7 +565,7 @@ export function createStage(canvas) {
     const close = kind === 'hero' || kind === 'studio'
     const angle = value('angleCam', close ? 0.35 : 0.37),
       pitch = value('pitch', close ? 0.3 : 0.7)
-    const focus = new T.Vector3(value('panX', 0), value('panY', close ? 0.63 : 0.37), 0)
+    const focus = new T.Vector3(value('panX', 0), value('panY', close ? 0.63 : 0.37), value('panZ', 0))
     camera.position
       .copy(focus)
       .add(
@@ -522,7 +573,7 @@ export function createStage(canvas) {
           Math.sin(angle) * Math.cos(pitch),
           Math.sin(pitch),
           Math.cos(angle) * Math.cos(pitch),
-        ).multiplyScalar(state.valley ? 125 : 18),
+        ).multiplyScalar(state.valley ? 125 : kind === 'world' ? 48 : 18),
       )
     camera.lookAt(focus)
     const aspect = width / height,

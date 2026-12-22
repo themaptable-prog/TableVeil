@@ -170,7 +170,7 @@ export function composeValley(w, r) {
       asset = choose(['pine', 'pine', 'spruce', 'cedar', 'oak-6', 'birch', 'fern', 'bush', 'mushroom', 'stump'])
     else asset = choose(['bush', 'rock', 'fern', 'flower', 'flower-7', 'flower-5', 'mushroom', 'oak', 'birch'])
     const scale = round((0.41 + r() * 0.45) * 100) / 100
-    place(asset, c.x, c.z, asset === 'boulder' ? min(scale, 0.72) : scale, round(r() * 359))
+    place(asset, c.x, c.z, asset === 'boulder' ? min(scale, 0.72) : scale, round(r() * 359), { feature: 'wild' })
   }
   return w
 }

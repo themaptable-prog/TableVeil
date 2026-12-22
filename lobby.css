@@ -214,7 +214,7 @@
   background: linear-gradient(125deg, #875833, #443b32);
   color: #ffe5b8;
 }
-#lobby .valley em {
+#lobby :is(.valley, .mill, .reach) em {
   font-style: normal;
   color: #ffda98;
   background: #ffcd8615;

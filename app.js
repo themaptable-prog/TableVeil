@@ -1,3 +1,22 @@
+import { ages as dragonAges } from './fauna.js'
+import { openWorldEditor } from './world-editor.js'
+import { createAtlas, atlasPatch, atlasEditCopy, atlasWindow, sampleAtlas } from './atlas.js'
+import { loadWorld, worldSummary, assetImpact } from './storage.js'
+import { CoverLayers, paintCover, coverLabel } from './covers.js'
+import {
+  followAnchors,
+  anchorChoices,
+  waterChoices,
+  bedAt,
+  waterTarget,
+  verticalSpan,
+  setAnchor,
+  moveWithAnchor,
+  landing,
+  altitudeEdit,
+  heightSummary,
+} from './depth.js'
+import { snapBase } from './footprints.js'
 import { baseSize, footprint, fitFootprint, footprintIndex } from './footprints.js'
 import { lobbyMarkup } from './lobby.js'
 import { rectangle, joinedFaces, strokeTiles, facingDial } from './map-tools.js'
@@ -131,7 +150,11 @@ const btn = (a, ic, label = '', cls = '', tip = '') =>
   line = '<div class="line"></div>'
 let registry = new Registry(catalogue),
   get = (id, rev) => registry.get(id, rev)
-let worlds = await loadWorlds()
+let editor = null,
+  panTimer,
+  worldSource = null,
+  worldOps = null
+let worlds = await loadWorlds(true)
 await registry.ready
 let local = worlds[0] || createWorld(),
   base = local,
@@ -181,6 +204,8 @@ let pan = true,
   epoch = 1
 let opts = {
     grid: 0.27,
+    waterView: 'above',
+    waterClarity: 0.65,
     panFirst: true,
     showMarkers: true,
     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -209,10 +234,29 @@ const view = createView(
   tap,
   (v) => {
     if (driving && can('tv')) session.camera(v)
+    scheduleTravel(v)
   },
   sculptBy,
   adjustLift,
   {
+    elevate: (i, y) => {
+      const current = item()
+      if (
+        !mayEdit() ||
+        mode === 'Play' ||
+        !can('move') ||
+        current?.id !== i.id ||
+        dist(i, current) > 0.001 ||
+        (isStructure(i) && mode !== 'Build')
+      )
+        return
+      updateItem(altitudeEdit(current, y, shown), 'Change elevation', i.id)
+    },
+    altitudePanel: (i) => {
+      if (!mayEdit() || mode === 'Play' || !can('move') || item()?.id !== i.id) return
+      openSheet('inspect')
+      panel.querySelector('[data-f=anchorMode]')?.scrollIntoView({ block: 'center' })
+    },
     wants: () => pointerActions.wants(),
     begin: (...args) => pointerActions.begin(...args),
     move: (...args) => pointerActions.move(...args),
@@ -285,7 +329,7 @@ function enterWorld() {
   mode = 'Move'
   base = local
   refresh()
-  view.home()
+  frameLocal()
 }
 function returnHome() {
   if (locked || display) return
@@ -300,6 +344,11 @@ function returnHome() {
   goHome()
 }
 function goHome() {
+  editor?.close()
+  clearTimeout(panTimer)
+  layers.clear()
+  coverName = ''
+  coverKind = 'auto'
   if (inactiveView) {
     registry.release()
     epoch++
@@ -324,6 +373,7 @@ function goHome() {
   stageVisible(true)
 }
 function sessionClosed(data) {
+  editor?.close()
   if (data.role === 'host' && !closingToHome) return
   closingToHome = false
   if (locked) return
@@ -348,7 +398,7 @@ function exploreLast() {
   refresh()
   const centre = shown.items.find((i) => i.id === party) || shown.items.find((i) => i.role === 'pc')
   if (centre) view.look(centre, 12)
-  else view.home()
+  else frameLocal()
 }
 function changeStatus() {
   if (session.status !== lastStatus) {
@@ -407,6 +457,82 @@ function pauseTools() {
       : '')
   )
 }
+function waterAction() {
+  if (!shown?.cells.some((c) => c.liquid)) return ''
+  return ib(
+    'waterView',
+    'waves',
+    (waterChoices.find(([k]) => k === opts.waterView)?.[1] || 'Above water') + ' · Switch water view',
+    tag(opts.waterView !== 'above'),
+  )
+}
+function changeWater(mode) {
+  opts.waterView = mode
+  prefs()
+  refresh()
+  note(waterChoices.find(([k]) => k === mode)?.[1] || 'Above water')
+}
+function heightPanel(i) {
+  if (!i || !can('move') || (isStructure(i) && mode !== 'Build')) return ''
+  const s = verticalSpan(i, shown)
+  const key = i.anchorMode || 'ground'
+  const input = (field, name, value, min = -5000, max = 5000, step = 0.125) =>
+    '<label class="field" style="grid-template-columns:minmax(0,1fr);gap:4px">' +
+    name +
+    '<input type="number" data-f="' +
+    field +
+    '" step="' +
+    step +
+    '" min="' +
+    min +
+    '" max="' +
+    max +
+    '" value="' +
+    +value.toFixed(3) +
+    '"></label>'
+  const relative = ['depth', 'clearance', 'ceiling'].includes(key)
+  return (
+    sub('Height · ' + heightSummary(i, shown)) +
+    select('anchorMode', 'Anchor', anchorChoices, key) +
+    row(
+      input('altitude', 'Altitude', i.y),
+      relative
+        ? input(
+            'offsetY',
+            key === 'depth' ? 'Depth' : key === 'ceiling' ? 'Drop' : 'Clearance',
+            Math.abs(i.offsetY || 0),
+            0,
+          )
+        : '',
+    ) +
+    (s.liquid
+      ? row(
+          btn('waterView', 'waves', waterChoices.find(([k]) => k === opts.waterView)?.[1] || 'Above water'),
+          btn('levelSnap:surface', 'arrow-up', 'Surface'),
+          btn('levelSnap:bed', 'arrow-down', 'Bed'),
+        )
+      : '') +
+    row(
+      input('fallTime', 'Fall time (s)', i.fallTime ?? 1, 0.2, 8, 0.1),
+      btn('landNow', 'arrow-down-to-line', 'Fall to support'),
+    ) +
+    hint('Altitude is in grids. Drag Height beside the turn dial, or tap it to return here.')
+  )
+}
+function changeAnchor(i, key, offset) {
+  if (!i || !mayEdit() || !can('move') || mode === 'Play' || (isStructure(i) && mode !== 'Build')) return
+  const value = setAnchor(i, key, shown, offset)
+  if (value) updateItem(value, 'Set height anchor')
+  else
+    note(
+      key === 'ceiling'
+        ? 'Select a piece under a ceiling.'
+        : key === 'ground' || key === 'clearance'
+          ? 'There is no floor here.'
+          : 'Choose a piece in or above liquid.',
+    )
+  reopen()
+}
 function pickRow() {
   if (!activePick) return null
   return activePick.itemId
@@ -426,7 +552,7 @@ function syncPick() {
       activePick = null
       return
     }
-    activePick.y = supportingSurface(r)
+    activePick.y = r.liquid && activePick.bed ? bedAt(r, activePick.x, activePick.z) : supportingSurface(r)
   } else if (activePick.face === 'bottom') {
     if (r.openBottom) {
       activePick = null
@@ -447,12 +573,23 @@ function rememberPick(t) {
   else {
     activePick.cellId = r.id
     activePick.face = face
+    activePick.bed = !!(
+      face === 'top' &&
+      r.liquid &&
+      (t.liquid === false || r.hideWater || opts.waterView !== 'above')
+    )
     if (!['top', 'bottom'].includes(face) && t.point) {
       activePick.x = t.point.x
       activePick.z = t.point.z
     }
     activePick.y =
-      face === 'bottom' ? lowerBound(r) : face === 'top' ? supportingSurface(r) : (t.point?.y ?? t.y ?? r.y)
+      face === 'bottom'
+        ? lowerBound(r)
+        : face === 'top'
+          ? activePick.bed
+            ? bedAt(r)
+            : supportingSurface(r)
+          : (t.point?.y ?? t.y ?? r.y)
     if (!Number.isFinite(activePick.y)) activePick.y = r.y
   }
 }
@@ -465,15 +602,19 @@ function pickDescription() {
     if (r.open != null || d?.open != null || d?.shape === 'door') states.push((r.open ?? d?.open) ? 'Open' : 'Closed')
     if (r.on != null || ['effect', 'light'].includes(d?.kind)) states.push(r.on === false ? 'Off' : 'On')
     if (r.pose) states.push(title(r.pose))
+    if (r.anchorMode || verticalSpan(r, shown).liquid) states.push(heightSummary(r, shown))
     const size = footprint(r, get)
     states.push(size.width + ' × ' + size.depth)
     return states.join(' · ')
   }
-  const id = (r.liquid && activePick.face === 'top' && r.liquid) || r.faces?.[activePick.face] || r.mat
+  const bed = r.liquid && activePick.face === 'top' && activePick.bed
+  const id = (!bed && r.liquid && activePick.face === 'top' && r.liquid) || r.faces?.[activePick.face] || r.mat
   return (
     (get(id)?.name || 'Surface') +
     ' · ' +
-    (faces.find((f) => f[0] === activePick.face)?.[1] || 'Surface') +
+    (bed
+      ? 'Bed · Depth ' + num(r.level - activePick.y)
+      : faces.find((f) => f[0] === activePick.face)?.[1] || 'Surface') +
     ' · Height ' +
     num(activePick.y)
   )
@@ -539,6 +680,7 @@ function frozenHud() {
     ib('out', 'minus', 'Zoom out') +
     ib('home', 'focus', 'Frame map') +
     ib('cut', 'layers', 'Toggle cutaway', tag(opts.cut)) +
+    waterAction() +
     ib('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Toggle markers', tag(!opts.showMarkers)) +
     ib('pan', 'hand', 'Swap controls', tag(!pan)) +
     '</div>' +
@@ -594,24 +736,102 @@ function fitAllowed(i) {
       '\n\nPlace here anyway? Cancel to choose another spot.',
   )
 }
-function fitPanel(i) {
-  if (
-    !i ||
-    !dm() ||
-    mode === 'Play' ||
-    display ||
-    !shown.items.some((piece) => piece.id === i.id) ||
-    get(i.asset, i.pin)?.kind === 'effect'
+// Scale presets describe the model. An independent lock reserves a fixed
+// rectangle on the table even when wings, horns or a pose extend past it.
+const figureSizes = [
+  [0.125, 'Tiny · ⅛'],
+  [0.25, 'Little · ¼'],
+  [0.5, 'Small · ½'],
+  [1, 'Medium · 1'],
+  [2, 'Large · 2'],
+  [3, 'Huge · 3'],
+  [4, 'Giant · 4'],
+  [6, 'Colossal · 6'],
+  [8, 'Enormous · 8'],
+]
+const isFigure = (d) => ['hero', 'monster', 'actor', 'character', 'creature'].includes(d?.kind)
+function naturalSpan(d) {
+  if (!d) return 1
+  const size = baseSize(d, get)
+  return Math.max(0.125, Math.min(8, d.modelSpan || Math.max(size.width, size.depth)))
+}
+function figureSlider(i, d) {
+  if (!isFigure(d)) return range('i.scale', 'Size', i.scale || 1, 0.2, 5, 0.05)
+  const span = naturalSpan(d)
+  return range('i.scale', 'Size multiplier', i.scale || 1, 0.125 / span, 8 / span, 0.125 / span)
+}
+function ageOptions(d) {
+  if (d?.kind !== 'monster') return []
+  const root = d.age && d.id.endsWith('-' + d.age) ? d.id.slice(0, -d.age.length - 1) : d.id
+  if (!get(root + '-hatchling')?.strain) return []
+  return [root, ...dragonAges.map((age) => root + '-' + age)]
+    .map((id) => get(id))
+    .filter((a) => a?.kind === 'monster')
+}
+function growthControls(i, d) {
+  if (!isFigure(d)) return ''
+  const relatives = ageOptions(d)
+  const growth =
+    relatives.length > 1
+      ? select(
+          'dragonAge',
+          'Dragon age',
+          relatives.map((def) => [def.id, def.age ? title(def.age) + ' · ' + def.modelSpan : 'Classic']),
+          i.asset,
+        )
+      : ''
+  const span = naturalSpan(d) * (i.scale || 1)
+  const preset = figureSizes.find(([n]) => Math.abs(n - span) < 0.00001)
+  const values = figureSizes.map(([n, label]) => [String(n), label])
+  if (!preset) values.unshift(['', 'Custom · ' + num(span)])
+  return growth + select('figureSize', 'Size presets', values, preset ? String(preset[0]) : '')
+}
+function nearbyFigures(i) {
+  // Limit the list to the same visible area and vertical level. A DM can
+  // unambiguously select even two mice that share an enlarged touch target.
+  if (!i || !dm() || mode === 'Play' || display) return []
+  return shown.items
+    .filter((a) => {
+      if (Math.abs(a.y - i.y) > 0.5 || Math.hypot(a.x - i.x, a.z - i.z) > 1.25 || layers.effective.has(a.id))
+        return false
+      const def = get(a.asset, a.pin)
+      if (!isFigure(def)) return false
+      return naturalSpan(def) * (a.scale || 1) < 0.875
+    })
+    .sort((a, b) => a.z - b.z || a.x - b.x || a.y - b.y)
+}
+function nearbyControl(i, d) {
+  if (!isFigure(d) || naturalSpan(d) * (i.scale || 1) >= 0.875) return ''
+  const actors = nearbyFigures(i)
+  const xyz = (x) => Number(x.toFixed(4))
+  return (
+    (actors.length > 1
+      ? select(
+          'nearbyFigure',
+          'Nearby (' + actors.length + ')',
+          actors.map((other, n) => [
+            other.id,
+            n + 1 + '. ' + nameOf(other) + ' · ' + xyz(other.x) + ', ' + xyz(other.z) + ' · Y ' + xyz(other.y),
+          ]),
+          i.id,
+        )
+      : '') +
+    hint('Tap near a tiny figure to select it. Use Nearby in Details to switch between figures close together.')
   )
-    return ''
+}
+function fitPanel(i) {
+  if (!i || !dm() || mode === 'Play' || display || !shown.items.some((piece) => piece.id === i.id)) return ''
+  const d = get(i.asset, i.pin)
+  if (d?.kind === 'effect') return ''
   const size = baseSize(i, get)
-  const overridden = i.baseWidth != null || i.baseDepth != null
+  const overridden = i.baseWidth != null || i.baseDepth != null || i.fixedBase != null
+  const fixed = i.fixedBase ?? d?.fixedBase ?? false
   const input = (key, name, value) =>
     '<label class="field" title="' +
     name +
     ' in grids">' +
     name[0] +
-    '<input type="number" min="1" max="32" step="1" inputmode="numeric" aria-label="Base ' +
+    '<input type="number" min="0.125" max="32" step="0.125" inputmode="decimal" aria-label="Base ' +
     name.toLowerCase() +
     ' in grids" data-f="' +
     key +
@@ -619,17 +839,53 @@ function fitPanel(i) {
     value +
     '"></label>'
   return (
+    nearbyControl(i, d) +
     sub('Grid base · ' + fitInfo(i)) +
+    growthControls(i, d) +
+    row(input('baseWidth', 'Width', size.width), input('baseDepth', 'Depth', size.depth)) +
     row(
-      input('baseWidth', 'Width', size.width),
-      input('baseDepth', 'Depth', size.depth),
+      btn('lockBase', 'lock', fixed ? 'Unlock base' : 'Lock base', tag(fixed)),
       overridden ? btn('baseReset', 'undo-2', 'Reset', '', 'Restore design base') : '',
     ) +
     hint(
-      (overridden ? 'Custom base. ' : 'Design base. ') +
-        'Width and depth at normal size. Scaling and quarter turns adjust the marked squares.',
-    )
+      fixed
+        ? 'The base stays this size when the model changes. Unlock to use the design’s scaling.'
+        : 'Width and depth at normal size, in ⅛-grid steps. A quarter turn swaps them. Lock to keep the current footprint.',
+    ) +
+    (ageOptions(d).length > 1 ? hint('Choosing an age restores its natural size. A locked base stays in place.') : '')
   )
+}
+function fixedSize(i) {
+  const b = footprint({ ...i, rot: 0 }, get)
+  if (b.width > 32 || b.depth > 32) return null
+  return { baseWidth: b.width, baseDepth: b.depth, fixedBase: true }
+}
+function adjustFigure(i, key, value) {
+  if (!i || mode === 'Play' || !can('move') || !mayEdit() || !shown.items.some((a) => a.id === i.id)) return
+  const d = get(i.asset, i.pin)
+  if (!isFigure(d)) return
+  if (key === 'nearbyFigure') {
+    const actor = nearbyFigures(i).find((a) => a.id === value)
+    if (actor) {
+      pickPiece(actor)
+      return openSheet('inspect')
+    }
+  }
+  if (key === 'figureSize' && figureSizes.some(([n]) => n === +value)) {
+    updateItem({ scale: +value / naturalSpan(d) }, 'Resize miniature')
+  }
+  if (key === 'dragonAge') {
+    const next = ageOptions(d).find((a) => a.id === value)
+    if (next && next.id !== d.id) {
+      const keep = i.fixedBase ?? d.fixedBase ?? false
+      const patch = keep ? fixedSize(i) : { baseWidth: undefined, baseDepth: undefined }
+      if (!patch) return note('Choose a base of 32 grids or less first.')
+      updateItem({ ...patch, asset: next.id, pin: i.pin ? next.rev : undefined, scale: 1 }, 'Change dragon age')
+    }
+  }
+  // Restore the prior choice when the DM cancelled a collision prompt.
+  lastPanel = ''
+  return reopen()
 }
 
 // Keep the numeric reference when a limit is open. Closing a side later
@@ -1006,6 +1262,7 @@ function pending() {
   if (tool === 'marker' && !ghostMark && item()) return { at: item(), text: 'Pick target' }
 }
 function canPaint() {
+  if (paintingCover()) return coverCanPaint()
   if (tool === 'paint') return mode === 'Build' && can('build')
   return (
     tool === 'place' &&
@@ -1019,6 +1276,7 @@ function showControls() {
   const target = dialTarget()
   const limiter = role() === 'player' && target ? limiterFor(target.id) : null
   dial.show(target, !!limiter && limiter.slow && performance.now() - limiter.last < 30000)
+  view.elevate(mode !== 'Play' && !multi && !dragPreview ? target : null)
   if (dial.active && rotateStart) turnPreview(dial.active.id, dial.active.angle)
   if (dragPreview) view.transform(dragPreview.id, dragPreview)
   const handle = $('liftHandle')
@@ -1146,7 +1404,406 @@ handle.addEventListener('keydown', (e) => {
     sculptBy(e.key === 'ArrowUp' ? step : -step)
   }
 })
+// Cover selection is local. Only changes to named group membership enter history.
+const layers = new CoverLayers(get)
+let coverTab = '',
+  coverScope = '',
+  coverName = '',
+  coverKind = 'auto',
+  coverRows = [],
+  coverSetKey = '',
+  coverQuery = '',
+  coverPaintRadius = 0
+const coverCanPaint = () => mode === 'Build' && can('build') && mayEdit()
+const coverPicked = () => activePick?.itemId || activePick?.cellId || selected || cells[0]
+const coverPaintSelection = () => (order.length ? order : cells.length ? cells : [coverPicked()].filter(Boolean))
+function coverFocus(w) {
+  if (display || role() === 'table') return null
+  const id = session.assigned || inactiveView?.seat?.pc || (mode === 'Play' && party !== 'party' ? party : null)
+  return activePick || (selected || id ? w.items.find((i) => i.id === (selected || id)) : null)
+}
+const coverFocusKey = (p) => (p ? [p.cellId || p.itemId || p.id, p.x, p.y, p.z].join('|') : '')
+function coverMap(w) {
+  const p = coverFocus(w)
+  const map = layers.draw(
+    w,
+    p,
+    opts.cut,
+    display || role() === 'table' ? session.coverState || { hidden: [], shown: [] } : null,
+  )
+  layers.focus = coverFocusKey(p)
+  return map
+}
+function coverFocusChanged() {
+  if (
+    !shown ||
+    onStage ||
+    display ||
+    !opts.cut ||
+    !layers.auto ||
+    (!layers.focus && !activePick && !selected && !session.assigned && party === 'party')
+  )
+    return false
+  const p = coverFocus(shown)
+  return layers.focusChanged(shown, p, coverFocusKey(p))
+}
+function coverOptions() {
+  const s = { shownCovers: layers.forced }
+  if (sheet === 'covers' && coverRows.length) {
+    const index = layers.read(shown).all
+    const rows = coverRows.map((id) => index.get(id)).filter(Boolean)
+    s.cells = rows.filter((a) => !a.row.asset).map((a) => a.row)
+    s.footprint = rows.filter((a) => a.row.asset).map((a) => ({ x: a.x, z: a.z, y: a.y }))
+    s.sculpt = false
+  }
+  return s
+}
+function coverPreview() {
+  view.mark(markOpts())
+}
+function clearCoverPreview() {
+  if (sheet !== 'covers') return
+  coverTab = coverScope = coverSetKey = coverQuery = ''
+  coverRows = []
+  view.mark(markOpts())
+}
+function coverShortcut() {
+  if (painting || queue || hiddenHud) return ''
+  const id = coverPicked()
+  if (id && tool !== 'marker' && !multi && cells.length < 2 && ['select', 'terrain'].includes(tool)) {
+    const a = layers.apparent(shown, id)
+    if (
+      a &&
+      !layers.effective.has(a.id) &&
+      (a.row.group || ['roof', 'ceiling', 'floor', 'canopy', 'water', 'awning'].includes(a.type))
+    )
+      return ib('cover:fast', 'eye-off', a.row.group ? 'Hide group' : 'Hide connected', 'cv-hot')
+  }
+  if (layers.changed) return ib('cover:restore', 'rotate-ccw', 'Restore all cover layers', 'cv-hot')
+  return ib('covers', 'square-stack', 'Cover layers', tag(sheet === 'covers'))
+}
+function coverList() {
+  const query = coverQuery.trim().toLowerCase()
+  const rows = layers.groups(shown).filter((g) => !query || g.name.toLowerCase().includes(query))
+  const cards = rows.slice(0, 65).map((g) => {
+    const count = g.rows.reduce((n, a) => n + Number(layers.effective.has(a.id)), 0)
+    const detail = (g.bulk ? 'All · ' : '') + g.rows.length + ' parts' + (count ? ' · ' + count + ' hidden' : '')
+    return full('cover:open:' + g.key, count ? 'eye-off' : g.bulk ? 'layers' : 'square-stack', g.name, detail)
+  })
+  return (
+    cards.join('') +
+    (rows.length > 65
+      ? hint('Showing 65 results. Search for a name or coordinate to narrow this list.')
+      : rows.length
+        ? ''
+        : hint('No matching sets in this view.'))
+  )
+}
+panel.addEventListener('input', (e) => {
+  if (e.target.id === 'cv-search') {
+    coverQuery = e.target.value
+    $('cv-list').innerHTML = coverList()
+  } else if (e.target.id === 'cv-name') coverName = e.target.value
+  else if (e.target.id === 'cv-kind') coverKind = e.target.value
+})
+function coverPanel() {
+  const picked = coverPicked(),
+    idx = layers.read(shown)
+  const a = idx.all.get(picked),
+    chosen = coverPaintSelection()
+      .map((id) => idx.all.get(id))
+      .filter(Boolean)
+  if (!coverTab) coverTab = a || chosen.length ? 'pick' : 'groups'
+  if (coverTab === 'paint' && !coverCanPaint()) coverTab = 'groups'
+  let body = '',
+    rows = []
+  const tabs = [['pick', 'Pick'], ['groups', 'Sets'], ...(coverCanPaint() ? [['paint', 'Paint']] : [])]
+  let content =
+    '<div class="cv-tools">' +
+    row(...tabs.map(([id, label]) => btn('cover:tab:' + id, '', label, tag(coverTab === id)))) +
+    '<div class="cv-summary"><div><b>' +
+    layers.effective.size +
+    ' hidden</b><small>On this device</small></div>' +
+    btn('cover:autoInside', 'house', 'Auto inside', tag(layers.auto && opts.cut)) +
+    ib('cover:restore', 'rotate-ccw', 'Restore all') +
+    '</div>'
+  if (coverTab === 'groups' && !coverSetKey) {
+    body =
+      '<label class="cv-search">' +
+      I('search', 18) +
+      '<input id="cv-search" type="search" placeholder="Find a set or type" maxlength="60" aria-label="Find a cover group" value="' +
+      esc(coverQuery) +
+      '"></label>' +
+      '<div id="cv-list">' +
+      coverList() +
+      '</div>'
+  } else if (coverTab === 'paint') {
+    rows = chosen
+    const manual = Array.from(idx.groups.keys())
+      .filter((k) => k.startsWith('paint:'))
+      .map((k) => k.slice(6))
+    body =
+      sub('Named group') +
+      '<label class="cv-edit"><input maxlength="36" id="cv-name" placeholder="e.g. West cavern" aria-label="Cover group name" list="cv-known" value="' +
+      esc(coverName) +
+      '"><datalist id="cv-known">' +
+      manual.map((name) => '<option value="' + esc(name) + '"></option>').join('') +
+      '</datalist></label>' +
+      '<label class="field">Cover type<select id="cv-kind">' +
+      [
+        ['auto', 'Keep original'],
+        ['roof', 'Roof'],
+        ['ceiling', 'Ceiling'],
+        ['floor', 'Upper floor'],
+        ['canopy', 'Canopy'],
+        ['wall', 'Wall'],
+        ['awning', 'Awning'],
+        ['bridge', 'Bridge'],
+        ['cover', 'Other cover'],
+      ]
+        .map(([k, v]) => '<option value="' + k + '" ' + (coverKind === k ? 'selected' : '') + '>' + v + '</option>')
+        .join('') +
+      '</select></label>' +
+      (rows.length
+        ? row(btn('cover:assign', 'check', 'Assign ' + rows.length, 'gold'), btn('cover:remove', 'split', 'Ungroup'))
+        : '') +
+      sub('Paint on blocks') +
+      row(
+        ...[0, 1, 2, 3].map((r) =>
+          btn(
+            'cover:radius:' + r,
+            '',
+            String(2 * r + 1),
+            tag(coverPaintRadius === r),
+            'Brush width ' + (2 * r + 1) + ' squares',
+          ),
+        ),
+      ) +
+      row(btn('cover:brush', 'paintbrush', 'Paint group', 'gold'), btn('cover:erase', 'brush', 'Erase group')) +
+      hint(
+        'Paint on the map or assign a Multi or Box selection. Reuse the same name to combine separate parts. Group edits are undoable. Keep secret clues out of shared names.',
+      )
+  } else {
+    let label = '',
+      what = ''
+    if (coverTab === 'groups') {
+      const g = idx.list.find((g) => g.key === coverSetKey)
+      rows = g?.rows || []
+      label = g?.name || 'Set outside view'
+      what = g?.bulk ? 'All visible parts of this type' : 'Named set'
+      body = btn('cover:tab:groups', 'layers', 'All sets')
+    } else if (a) {
+      const scopes = [
+        ...(chosen.length > 1 ? [['selected', 'Selection']] : []),
+        ...(a.row.group ? [['group', 'Group']] : []),
+        ['connected', 'Connected'],
+        ['one', 'One'],
+        ...(a.row.building ? [['level', 'Storey']] : []),
+      ]
+      if (!scopes.some(([s]) => s === coverScope)) coverScope = scopes[0][0]
+      rows = coverScope === 'selected' ? chosen : layers.scope(shown, a.id, coverScope)
+      label = coverLabel(a)
+      what = {
+        connected: 'Adjacent edges and corners',
+        group: a.row.group?.startsWith('paint:') ? a.row.group.slice(6) : 'Whole set',
+        one: 'Picked part',
+        selected: 'Selection',
+        level: 'Building storey',
+      }[coverScope]
+      body =
+        '<div class="cv-scopes">' +
+        scopes.map(([k, v]) => btn('cover:scope:' + k, '', v, tag(coverScope === k))).join('') +
+        '</div>'
+    }
+    if (rows.length) {
+      const hidden = rows.filter((r) => layers.effective.has(r.id)).length
+      const vis = rows.filter((r) => layers.shown.has(r.id)).length
+      body +=
+        '<div class="cv-pick"><b>' +
+        esc(label) +
+        '</b><small>' +
+        esc(what) +
+        ' · ' +
+        rows.length +
+        ' part' +
+        (rows.length === 1 ? '' : 's') +
+        (hidden ? ' · ' + hidden + ' hidden' : '') +
+        '</small></div>' +
+        row(
+          btn(
+            'cover:hide',
+            'eye-off',
+            coverScope === 'connected' && coverTab === 'pick' ? 'Hide connected' : 'Hide set',
+            'gold',
+          ),
+          btn('cover:show', 'eye', 'Shown', tag(vis === rows.length)),
+        ) +
+        row(
+          btn('cover:normal', '', 'Auto', tag(!vis && !hidden)),
+          btn('cover:solo', 'focus', 'Isolate', tag(!!layers.solo.size)),
+        )
+      if (coverTab === 'pick' && a) {
+        const overhead = layers.above(shown, activePick || a.row)
+        if (overhead.length)
+          body += full('cover:above', 'house', 'Hide overhead', overhead.length + ' parts above this spot')
+        body += full(
+          'cover:slice',
+          'layers',
+          'Hide above this height',
+          'Slice the current map at ' + num(activePick?.y ?? a.y) + ' grids',
+        )
+      }
+      if (coverCanPaint() && coverTab === 'groups' && coverSetKey.startsWith('g:paint:'))
+        body += full('cover:reuse', 'paintbrush', 'Extend group', 'Use the same name to paint more blocks')
+    } else body += hint('Tap a roof, ceiling, tree, liquid or block first, or choose a named set.')
+  }
+  coverRows = rows.map((r) => r.id)
+  const tv =
+    can('tv') && link.mode !== 'idle' && session.sendCover
+      ? row(btn('cover:tv', 'monitor', 'Send to TV'), btn('cover:tvReset', '', 'Reset TV'))
+      : ''
+  return [
+    'Cover layers',
+    content +
+      body +
+      sub('View controls') +
+      row(btn('cover:restore', 'rotate-ccw', 'Restore all'), btn('close', 'check', 'Done')) +
+      tv +
+      hint(
+        'Auto inside lifts roofs and upper floors over your focus. Hidden cover still blocks sight. Isolate keeps your chosen set and the terrain.',
+      ) +
+      '</div>',
+  ]
+}
+function coverUpdate(rows, mode) {
+  if (!rows.length) return note('Choose a visible set or surface first.')
+  layers.set(rows, mode)
+  if (mode === 'hide' || mode === 'solo') {
+    const ids = new Set(rows.map((a) => a.id))
+    if (
+      mode === 'solo' ||
+      ids.has(coverPicked()) ||
+      cells.some((id) => ids.has(id)) ||
+      order.some((id) => ids.has(id))
+    )
+      return stop()
+  }
+  closeSheet()
+  refresh()
+}
+function coverPaintApply(ids, remove = false) {
+  if (!coverCanPaint() || !ids.size) return false
+  if (!remove && !coverName.trim()) return note('Enter a group name.')
+  const index = layers.read(shown).all
+  if (!can('move') && [...ids].some((id) => index.get(id)?.row.asset && !isStructure(index.get(id).row)))
+    return note('Moving permission is required to group pieces.')
+  return edit(remove ? 'Remove from cover group' : 'Paint cover group', (w) =>
+    paintCover(w, ids, coverName, coverKind, remove),
+  )
+}
+function coverStroke(v) {
+  const ids = new Set()
+  for (const c of shown.cells) {
+    if (v.stroke.covered.has(c.id) && same(c, v.stroke.covered.get(c.id)) && !layers.effective.has(c.id))
+      ids.add(c.id)
+  }
+  const changed = coverPaintApply(ids, tool === 'coverErase')
+  if (changed) note(ids.size + ' blocks · ' + (tool === 'coverErase' ? 'Ungrouped' : coverName))
+  else note('No group change on this stroke.')
+  markAndShow()
+}
+const paintingCover = () => tool === 'coverPaint' || tool === 'coverErase'
+function coverAction(code) {
+  const [a, ...tail] = code.split(':'),
+    id = tail.join(':')
+  const index = layers.read(shown).all
+  if (a === 'fast') {
+    const item = index.get(coverPicked())
+    if (item) return coverUpdate(layers.scope(shown, item.id, item.row.group ? 'group' : 'connected'), 'hide')
+    return
+  }
+  if (a === 'restore') {
+    layers.reset()
+    closeSheet()
+    refresh()
+    return note('Cover layers restored.')
+  }
+  if (a === 'autoInside') {
+    if (!opts.cut) {
+      opts.cut = true
+      layers.auto = true
+      prefs()
+    } else layers.auto = !layers.auto
+    refresh()
+    return reopen()
+  }
+  if (a === 'tv' || a === 'tvReset') {
+    if (can('tv') && link.mode !== 'idle' && session.sendCover) {
+      const sent = session.sendCover(a === 'tv' ? layers.state() : null)
+      note(
+        sent === false
+          ? 'Table display unavailable.'
+          : a === 'tv'
+            ? 'Cover view sent to table.'
+            : 'Table cover view reset.',
+      )
+    }
+    return
+  }
+  if (a === 'above' || a === 'slice') {
+    const a0 = activePick || index.get(coverPicked())?.row
+    return coverUpdate(layers.above(shown, a0, a === 'slice'), 'hide')
+  }
+  const rows = coverRows.map((id) => index.get(id)).filter(Boolean)
+  if (a === 'tab') {
+    coverTab = id
+    coverScope = coverSetKey = ''
+    return openSheet('covers')
+  }
+  if (a === 'scope') {
+    coverScope = id
+    return reopen()
+  }
+  if (a === 'open') {
+    coverSetKey = id
+    return openSheet('covers')
+  }
+  if (['hide', 'show', 'normal', 'solo'].includes(a)) return coverUpdate(rows, a)
+  if (!coverCanPaint()) return
+  if (a === 'reuse') {
+    coverName = coverSetKey.slice(8)
+    coverTab = 'paint'
+    coverSetKey = ''
+    return openSheet('covers')
+  }
+  if (a === 'radius') {
+    coverPaintRadius = +id
+    return reopen()
+  }
+  if (a === 'assign' || a === 'remove') {
+    if (coverPaintApply(new Set(rows.map((a) => a.id)), a === 'remove')) {
+      note(a === 'remove' ? 'Selection ungrouped.' : 'Grouped · ' + coverName)
+      coverTab = 'pick'
+      coverScope = 'group'
+      return openSheet('covers')
+    }
+    return
+  }
+  if (a === 'brush' || a === 'erase') {
+    if (a === 'brush' && !coverName.trim()) {
+      note('Enter a group name.')
+      $('cv-name')?.focus()
+      return
+    }
+    resetTools()
+    selected = null
+    tool = a === 'brush' ? 'coverPaint' : 'coverErase'
+    brushToggle(true)
+  }
+}
+
 function markAndShow() {
+  if (coverFocusChanged()) return refresh()
   view.mark(markOpts())
   updateHud()
 }
@@ -1242,6 +1899,7 @@ function placeNext(t, p) {
   if (!i || i.id !== queue.ids[queue.index]) return note('That piece changed. Skip it or cancel.')
   if (!t.item && !t.cell) return note('Tap a supporting surface.')
   if (t.item && get(t.item.asset)?.shape === 'bridge') p.y += 0.16
+  p = moveWithAnchor(i, p, shown)
   const changed = dist(i, p) > 0.001
   if (changed && !updateItem(p, 'Place ' + nameOf(i), i.id)) return
   advanceQueue(changed)
@@ -1303,7 +1961,8 @@ function groupAction(a) {
         if (a === 'hide' || a === 'show') i.hidden = a === 'hide'
         if ((a === 'poweron' || a === 'poweroff') && ['light', 'effect'].includes(get(i.asset)?.kind))
           i.on = a === 'poweron'
-        if (a === 'raise' || a === 'lower') i.y += a === 'raise' ? step : -step
+        if (a === 'raise' || a === 'lower')
+          Object.assign(i, altitudeEdit(i, i.y + (a === 'raise' ? step : -step), shown))
       }
     }
   })
@@ -1401,6 +2060,7 @@ function finishBrush(v) {
   const covered = v.stroke.covered
   paintStroke = null
   if (!covered.size) return markAndShow()
+  if (paintingCover()) return coverStroke(v)
   const material = tool === 'paint',
     id = material ? paint : asset,
     d = get(id)
@@ -1441,6 +2101,7 @@ function finishBrush(v) {
           })
       } else {
         const p = { x: c.x, z: c.z, y: c.liquid ? c.level : floor(w, c.x, c.z, c.y) }
+        if (c.liquid && opts.waterView !== 'above') Object.assign(p, { y: bedAt(c), anchorMode: 'bed', offsetY: 0 })
         if (!replacePaint && seen.has(c.x + ',' + c.z + ',' + Math.round(p.y * 4))) continue
         const candidate = {
           id: uid(),
@@ -1463,14 +2124,14 @@ function finishBrush(v) {
 function canInteract() {
   return mayEdit() && !hiddenHud && role() !== 'table' && curtain.hidden && !queue
 }
-function dropPoint(t) {
+function dropPoint(t, moving) {
   if (!t?.cell || t.cell.openTop) return null
-  const point = movePoint(t)
+  const point = movePoint(t, moving)
   const bridge = shown.items.find(
     (i) => get(i.asset)?.shape === 'bridge' && Math.abs(i.z - point.z) < 0.55 && Math.abs(i.x - point.x) < 1.7,
   )
-  if (bridge) point.y = Math.max(point.y, bridge.y + 0.16)
-  return point
+  if (bridge && opts.waterView === 'above') point.y = Math.max(point.y, bridge.y + 0.16 * (bridge.scale || 1))
+  return moveWithAnchor(moving, point, shown)
 }
 const pointerActions = {
   wants() {
@@ -1489,7 +2150,15 @@ const pointerActions = {
     if (painting && canPaint()) {
       const v = {
         kind: 'brush',
-        stroke: strokeTiles(shown.cells, radius, tool === 'paint' ? 1 : spacing, brushShape, t.face || 'top'),
+        stroke: paintingCover()
+          ? strokeTiles(
+              shown.cells.filter((c) => !layers.effective.has(c.id)),
+              coverPaintRadius,
+              1,
+              'round',
+              t.face || 'top',
+            )
+          : strokeTiles(shown.cells, radius, tool === 'paint' ? 1 : spacing, brushShape, t.face || 'top'),
         face: t.face || 'top',
       }
       brushSample(v, t)
@@ -1510,7 +2179,7 @@ const pointerActions = {
     if (v.kind === 'side') return moveSide(v, e)
     if (v.kind === 'brush') return brushSample(v, t)
     if (v.kind === 'aim') return traceTarget(t)
-    const p = dropPoint(t)
+    const p = dropPoint(t, v.i)
     if (!p) return
     if (!v.active) {
       v.active = true
@@ -1551,7 +2220,7 @@ const pointerActions = {
     if (!gesture) return pickPiece(v.i)
     dragPreview = null
     view.trace()
-    const p = dropPoint(t),
+    const p = dropPoint(t, v.i),
       i = rendered.items.find((i) => i.id === v.i.id)
     if (!i || !p || !can('move') || mode !== 'Move' || dist(v.origin, i) > 0.001) {
       if (i) view.transform(i.id, i)
@@ -1620,6 +2289,12 @@ function quickBar() {
       : 'Tap pieces in placement order'
     if (order.length) actions = btn('sequence', 'move', 'Move in order', 'gold') + btn('group', 'layers', 'Group')
     actions += stopBtn
+  } else if (painting && paintingCover()) {
+    msg = tool === 'coverPaint' ? 'Paint · ' + short(coverName) : 'Erase group membership'
+    actions =
+      btn('cover:tab:paint', 'settings-2', 'Brush ' + (2 * coverPaintRadius + 1)) +
+      '<b id="strokeCount">Ready</b>' +
+      btn('stop', 'check', 'Done', 'gold')
   } else if (painting) {
     msg = 'Drag to paint · ' + short(get(tool === 'paint' ? paint : asset)?.name || 'Brush', 22)
     actions =
@@ -1687,7 +2362,10 @@ function quickBar() {
     } else if (tool === 'paint') actions = btn('brushstart', 'paintbrush', 'Paint', 'gold')
     actions += ib(tool, 'settings-2', 'Edit selection') + stopBtn
   } else if (picked) {
+    const d = get(picked.asset, picked.pin)
     msg = short(nameOf(picked), 22) + ' · ' + fitInfo(picked)
+    if (isFigure(d) && naturalSpan(d) * (picked.scale || 1) < 0.875 && nearbyFigures(picked).length > 1)
+      msg = short(nameOf(picked), 17) + ' · Nearby in Details'
     actions =
       (!isStructure(picked) || build ? btn('move', 'move', 'Move', 'gold') : '') +
       btn('inspect', 'settings-2', 'Details') +
@@ -1710,7 +2388,7 @@ function quickBar() {
 }
 
 function persist() {
-  worlds = [local, ...worlds.filter((w) => w.id !== local.id)]
+  worlds = [local, ...worlds.filter((w) => w.id !== local.id).map(worldSummary)]
   saveWorld(local).catch((e) => note('Save failed · ' + e.message))
 }
 if (!worlds.length) persist()
@@ -1749,6 +2427,8 @@ function sessionChanged() {
   }
   if (onStage) return
   changeStatus()
+  if (editor && (!worldReady() || (session.me && !session.remote))) editor.close()
+  const oldZone = base.zone
   const id = session.me?.id || ''
   if ((guestID || '') !== id) {
     guestID = id
@@ -1804,11 +2484,14 @@ function sessionChanged() {
     return
   }
   refresh()
+  editor?.history()
+  if (base.zone && oldZone && (oldZone.x !== base.zone.x || oldZone.z !== base.zone.z) && !editor)
+    focusDetail(base.zone)
   if (homeOnJoin && (!session.me || session.remote?.cells.length)) {
     homeOnJoin = false
     const hero = shown.items.find((i) => i.id === session.assigned)
     if (hero && Math.hypot(hero.x, hero.z) > 12) view.look(hero, 11)
-    else view.home()
+    else frameLocal()
   }
   if (
     ['session', 'marks', 'cast', 'inspect', 'roster'].includes(sheet) &&
@@ -1863,7 +2546,7 @@ function curtainView() {
 }
 function commit(ops, label, author = 'host', record = true) {
   if (frozen() || !host() || !ops.length) return false
-  let next = patch(local, ops)
+  let next = atlasPatch(local, ops)
   if (!next) return false
   const heroes = ops.some((o) => o.bucket === 'cells') ? next.items.filter((i) => i.role === 'pc') : []
   for (let op of ops)
@@ -1898,6 +2581,7 @@ function commit(ops, label, author = 'host', record = true) {
   }
   next.rev = local.rev + 1
   local = base = next
+  if (editor) worldOps = ops
   persist()
   session.publish()
   refresh()
@@ -1905,9 +2589,23 @@ function commit(ops, label, author = 'host', record = true) {
 }
 function edit(label, fn) {
   if (!mayEdit() || !dm()) return false
-  let w = copy(edited || base)
+  let w = atlasEditCopy(edited || base)
   fn(w)
   let ops = difference(edited || base, w)
+  const changed = { cells: new Set(), items: new Set() }
+  for (const op of ops)
+    if (
+      op.old?.feature &&
+      op.next &&
+      !op.old.protected &&
+      ['x', 'y', 'z', 'mat', 'asset', 'scale', 'rot', 'faces'].some((k) => !same(op.old[k], op.next[k]))
+    ) {
+      op.next.protected = true
+      changed[op.bucket].add(op.id)
+    }
+  for (const bucket of ['cells', 'items'])
+    if (changed[bucket].size) for (const row of w[bucket]) if (changed[bucket].has(row.id)) row.protected = true
+  if (followAnchors(edited || base, w, ops)) ops = difference(edited || base, w)
   if (!ops.length) return false
   const affected = new Set(
     ops
@@ -1996,6 +2694,7 @@ function markerVisible(a) {
 function markOpts() {
   return {
     activePick: display ? null : activePick,
+    tinyTargets: !display && !painting && !['place', 'move', 'paste', 'sequence'].includes(tool),
     footprint: mayEdit() && mode !== 'Play' ? fitTiles() : [],
     step,
     ordered: display ? [] : order,
@@ -2014,6 +2713,7 @@ function markOpts() {
     ghost: !frozen() && dm() && !display && mode !== 'Play' ? session.ghost : null,
     names: opts.names,
     highlights: dm() && !display && mode !== 'Play' ? opts.highlights : [],
+    ...coverOptions(),
   }
 }
 function refresh() {
@@ -2051,8 +2751,17 @@ function refresh() {
     closeSheet()
   }
   if (display && session.blackout) shown = { ...shown, cells: [], items: [] }
+  if (editor) {
+    if (worldSource !== rendered || !worldReady()) {
+      worldSource = rendered
+      const ops = worldOps
+      worldOps = null
+      editor.sync(ops)
+    }
+    return
+  }
   syncPick()
-  view.show(shown, get, {
+  view.show(coverMap(shown), get, {
     ...opts,
     ...markOpts(),
     floor: frozen() ? null : viewFloor,
@@ -2060,7 +2769,7 @@ function refresh() {
     cursor: mayEdit() && opts.cursor && mode === 'Build',
     epoch: epoch + (session.assetEpoch || 0),
     build: mayEdit() && mode === 'Build',
-    passThrough: mayEdit() && mode === 'Build' && tools.includes(tool),
+    passThrough: mayEdit() && mode === 'Build' && (tools.includes(tool) || paintingCover()),
   })
   curtainView()
   updateHud()
@@ -2106,6 +2815,7 @@ function updateHud() {
             ib('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Toggle markers', tag(!opts.showMarkers)) +
             ib('pan', 'hand', 'Swap camera controls', tag(!pan)) +
             ib('cut', 'layers', 'Cutaway', tag(opts.cut)) +
+            waterAction() +
             '<a href="./learn/?role=table" target="_blank" rel="noopener" class="icon" aria-label="Table walkthrough">' +
             I('circle-play') +
             '</a></div>'
@@ -2141,7 +2851,7 @@ function updateHud() {
         ['paint', 'paintbrush', 'Surfaces'],
         ['wall', 'brick-wall', 'Walls'],
         ['place', 'box', 'Place'],
-        ['fx', 'sparkles', 'Effects'],
+        ['worldEdit', 'map', 'World'],
         ['morebuild', 'ellipsis', 'More'],
       ]
     : play
@@ -2213,7 +2923,9 @@ function updateHud() {
       sep +
       ib('home', 'focus', 'Frame map') +
       sep +
+      coverShortcut() +
       ib('cut', 'layers', opts.cut ? 'Disable cutaway' : 'Enable cutaway', tag(opts.cut)) +
+      waterAction() +
       ib(
         'markersVisible',
         opts.showMarkers ? 'flag' : 'eye-off',
@@ -2268,6 +2980,7 @@ function updateHud() {
 }
 let lastPanel = ''
 function closeSheet() {
+  clearCoverPreview()
   lastPanel = ''
   sheet = ''
   panel.hidden = true
@@ -2279,6 +2992,7 @@ function closeSheet() {
 function lessonButton(name) {
   const id = {
     worlds: 'worlds',
+    covers: 'covers',
     new: 'worlds',
     session: host() ? 'host' : 'join',
     light: can('build') ? 'sun' : 'detail',
@@ -2343,6 +3057,7 @@ function openSheet(s, keep = false) {
     else if (y - e.clientY < -35) panel.classList.remove('big')
   }
   updateHud()
+  if (s === 'covers') coverPreview()
   if (s === 'place') loadTiles()
 }
 function reopen() {
@@ -2382,11 +3097,33 @@ function startPlace(id, app = null) {
   prefs()
   refresh()
 }
-function movePoint(t) {
+function movePoint(t, moving) {
   if (t.item) return pos(t.item)
   const c = t.cell || (t.point && ground(shown, t.point.x, t.point.z))
   if (!c) return { x: t.x, y: t.y, z: t.z }
-  return { x: c.x, y: c.liquid ? c.level : floor(shown, c.x, c.z, c.y), z: c.z }
+  let point = {
+    x: c.x,
+    y: c.liquid ? waterTarget({ ...t, cell: c }, opts.waterView) : floor(shown, c.x, c.z, c.y),
+    z: c.z,
+  }
+  const piece =
+    moving ||
+    (tool === 'marker'
+      ? ownHero()
+      : tool === 'place'
+        ? { asset, ...stamp }
+        : ['move', 'sequence'].includes(tool)
+          ? item()
+          : null)
+  if (piece && t.point && (t.face || 'top') === 'top') {
+    const snapped = snapBase(piece, get, t.point)
+    if (snapped) {
+      point.x = snapped.x
+      point.z = snapped.z
+      if (!c.liquid || t.liquid === false || opts.waterView !== 'above') point.y = bedAt(c, point.x, point.z)
+    }
+  }
+  return point
 }
 function spawn(id, p, d = {}) {
   const def = get(id)
@@ -2405,6 +3142,9 @@ function spawn(id, p, d = {}) {
     note('Choose a shared tile for the player.')
     return
   }
+  const support = verticalSpan(it, shown)
+  if (support.liquid && Math.abs(it.y - support.bed) < 0.01 && !it.anchorMode)
+    Object.assign(it, { anchorMode: 'bed', offsetY: 0 })
   if (!fitAllowed(it)) return
   if (edit('Place ' + def.name, (w) => w.items.push(it))) return it.id
 }
@@ -2480,7 +3220,7 @@ function tap(t) {
     let it = item()
     if (t.item && t.item.id === selected) return
     if (t.item && get(t.item.asset)?.shape === 'bridge') p.y += 0.16
-    if (!updateItem(p, 'Move ' + nameOf(it))) return
+    if (!updateItem(moveWithAnchor(it, p, shown), 'Move ' + nameOf(it))) return
     tool = 'select'
     closeSheet()
     refresh()
@@ -2543,7 +3283,7 @@ function updateItem(values, label = 'Edit piece', id = selected) {
   const original = shown.items.find((i) => i.id === id)
   if (
     original &&
-    ['scale', 'x', 'y', 'z', 'baseDepth', 'baseWidth', 'rot'].some((k) => k in values) &&
+    ['asset', 'scale', 'x', 'y', 'z', 'fixedBase', 'baseDepth', 'baseWidth', 'rot'].some((k) => k in values) &&
     !fitAllowed({ ...original, ...values })
   )
     return false
@@ -2587,6 +3327,8 @@ function contents(s) {
     canEdit = can('move') || can('build')
   const worldPick = host() ? full('worlds', 'map', 'Worlds', worlds.length + ' saved on this device') : ''
   switch (s) {
+    case 'covers':
+      return coverPanel()
     case 'group':
       return orderPanel()
     case 'brushsettings':
@@ -2605,6 +3347,7 @@ function contents(s) {
               : 'Leave this session and return home',
         ) +
           guideLink() +
+          (can('build') ? full('worldEdit', 'map', 'World builder', 'Terrain, rivers, districts and travel') : '') +
           worldPick +
           full(
             'session',
@@ -2623,6 +3366,7 @@ function contents(s) {
               )
             : '') +
           sub('View') +
+          full('covers', 'square-stack', 'Cover layers', 'Lift roofs, hide connected surfaces or restore the view') +
           grid([
             btn('settings', 'settings-2', 'Display'),
             btn('light', 'sun', 'Lighting'),
@@ -2712,7 +3456,10 @@ function contents(s) {
                 'load:' + a.id,
                 a.id === local.id ? 'check' : 'map',
                 a.name,
-                a.cells.length + ' tiles · ' + a.items.length + ' pieces',
+                (a.atlas?.cells ?? a.cells.length).toLocaleString('en-AU') +
+                  ' blocks · ' +
+                  (a.atlas?.items ?? a.items.length).toLocaleString('en-AU') +
+                  ' pieces',
                 a.id === local.id ? 'green' : '',
               ),
             )
@@ -2728,6 +3475,17 @@ function contents(s) {
           size,
         ) +
           full('rect', 'grid-3x3', '1,000 squares', 'Blank grid · 40 × 25') +
+          sub('Large atlases') +
+          [250, 500, 1000]
+            .map((n) =>
+              row(
+                btn('atlas:' + n, 'trees', 'Atlas ' + n.toLocaleString('en-AU')),
+                btn('blankatlas:' + n, 'grid-2x2', 'Bare ' + n.toLocaleString('en-AU')),
+              ),
+            )
+            .join('') +
+          full('mill', 'waves', 'The Flooded Mill', 'Explore rooms, heights and water') +
+          sub('Arenas') +
           hint('Choose an arena for a new world. Copperleaf Valley always uses 100 × 100 squares.') +
           arenas.map(([n, m, t], idx) => full('arena:' + idx, 'mountain', n, t)).join(''),
       ]
@@ -2736,6 +3494,9 @@ function contents(s) {
         'View settings',
         select('quality', 'Detail', ['low', 'auto', 'high'], opts.quality) +
           range('grid', 'Grid opacity', opts.grid, 0, 1, 0.05) +
+          select('waterView', 'Water view', waterChoices, opts.waterView) +
+          range('waterClarity', 'Water clarity', opts.waterClarity, 0.1, 1, 0.05) +
+          hint('Through surface picks the bed. Underwater adds depth haze. This only changes your camera.') +
           grid([
             btn('cut', 'layers', 'Cutaway', tag(opts.cut)),
             btn('names', 'user-round', 'Names', tag(opts.names)),
@@ -2969,7 +3730,8 @@ function contents(s) {
     case 'morebuild':
       return [
         { terrain: 'Sculpt terrain', paint: 'Surfaces', wall: 'Walls & roofs', morebuild: 'Build tools' }[s],
-        builder(s),
+        (s === 'morebuild' ? row(btn('fx', 'sparkles', 'Effects'), btn('worldEdit', 'map', 'World builder')) : '') +
+          builder(s),
       ]
     default:
       return ['TableVeil', hint('Choose a tool.')]
@@ -3023,6 +3785,9 @@ function library() {
       kind,
     ) +
     (groups.length ? select('family', 'Collection', [['', 'All'], ...groups], family) : '') +
+    (!equipId && can('build') && kind === 'prop'
+      ? full('enterable', 'castle', 'Enterable buildings', 'Furnished plans, shells and ruins')
+      : '') +
     (host() && !equipId
       ? row(btn('priv', 'eye-off', 'Place privately', tag(privatePlace)), btn('registry', 'package-open', 'Manage'))
       : '') +
@@ -3150,8 +3915,8 @@ function inspector(i, d) {
       btn('invisible', 'ghost', 'Invisible', tag(i.invisible)),
     ]) +
     row(btn('turnL', 'rotate-ccw', '−45°'), btn('turnR', 'rotate-cw', '+45°')) +
-    range('i.scale', 'Size', i.scale, 0.2, 5, 0.05) +
-    range('i.y', 'Elevation', i.y, -5, 22, 0.25) +
+    figureSlider(i, d) +
+    heightPanel(i) +
     field('i.color', 'Main colour', i.color || d?.color || '#ae8251', 'color') +
     row(field('i.x', 'X', i.x, 'number'), field('i.z', 'Z', i.z, 'number')) +
     (host()
@@ -3398,6 +4163,7 @@ function builder(s) {
     hint(
       'Includes pieces, materials and elevations. Stamping replaces the destination surface and adds copies of the pieces.',
     ) +
+    full('covers', 'square-stack', 'Cover layers', 'Hide sets or paint named groups') +
     sub('Scatter') +
     select('brush', 'Object', designs('prop'), brush) +
     range('density', 'Coverage', density, 0.05, 1, 0.05) +
@@ -3570,6 +4336,8 @@ function build(a) {
           ...(c.private ? { private: true } : {}),
         }
         proposal.y = supportingSurface(c)
+        if (c.liquid && opts.waterView !== 'above')
+          Object.assign(proposal, { y: bedAt(c), anchorMode: 'bed', offsetY: 0 })
         if (fitFootprint(w, proposal, get, scatterSpace).ok) {
           w.items.push(proposal)
           scatterSpace.reserve(proposal)
@@ -3641,6 +4409,118 @@ function pasteAt(p) {
   })
   if (placed) stop()
 }
+function worldReady() {
+  return mayEdit() && dm() && can('build') && mode === 'Build' && (!session.me || !!session.remote)
+}
+function focusDetail(v, dist = 20) {
+  const y = sampleAtlas(rendered, v.x, v.z)?.y ?? ground(rendered, v.x, v.z)?.y ?? 0
+  view.look({ x: v.x, z: v.z, y }, dist)
+}
+function frameLocal(top = false) {
+  const a = shown.atlas || shown.zone
+  if (a && dm() && !display && mode !== 'Play') {
+    view.home(top, true)
+    focusDetail(a, top ? 45 : 26)
+  } else view.home(top)
+}
+function travelTo(x, z) {
+  if (!host()) return session.travelAtlas(x, z)
+  if (!local.atlas || !live || !mayEdit()) return false
+  local = base = atlasWindow(local, x, z)
+  persist()
+  session.publish()
+  return true
+}
+function scheduleTravel(v) {
+  if (!v.at || !(base.atlas || base.zone) || onStage || editor || !dm() || mode === 'Play' || !live || !mayEdit())
+    return
+  const w = base,
+    a = w.atlas || w.zone
+  clearTimeout(panTimer)
+  const [x, z] = [v.at[0], v.at[2]].map((t) => Math.max(-a.size / 2, Math.min(a.size / 2 - 1, Math.round(t))))
+  if (Math.max(Math.abs(x - a.x), Math.abs(z - a.z)) <= 27) return
+  panTimer = setTimeout(() => {
+    if (
+      base === w &&
+      live &&
+      mayEdit() &&
+      !sheet &&
+      !editor &&
+      mode !== 'Play' &&
+      !dragPreview &&
+      !painting &&
+      !cells.length &&
+      !queue &&
+      travelTo(x, z) &&
+      host()
+    )
+      refresh()
+  }, 200)
+}
+function submitLandscape(ops, label) {
+  if (!worldReady() || !ops.length) return false
+  if (live) return host() ? commit(ops, label) : session.edit(ops, label)
+  const prev = edited || base
+  if (
+    prev.atlas &&
+    ops.some(({ next, old }) => {
+      const r = next || old
+      return Math.abs(r.x - prev.atlas.x) > 45 || Math.abs(r.z - prev.atlas.z) > 45
+    })
+  )
+    return false
+  const next = patch(prev, ops)
+  if (!next) return false
+  draftUndo.push({ ops, label })
+  draftRedo = []
+  edited = next
+  refresh()
+  return true
+}
+function enterWorldEditor(initial) {
+  if (!mayEdit() || !dm() || !can('build') || editor) return
+  if (mode !== 'Build') switchMode('Build')
+  stop()
+  clearTimeout(panTimer)
+  worldSource = edited || base
+  // A builder working on this region should not follow the host's next trip.
+  if (!host() && base.zone && live) session.travelAtlas(base.zone.x, base.zone.z)
+  let priorDraft, draftAtlas
+  function currentWorld() {
+    if (!edited?.atlas) return edited || base
+    if (edited !== priorDraft) {
+      draftAtlas = atlasPatch(base, difference(base, edited)) || edited
+      priorDraft = edited
+    }
+    return draftAtlas
+  }
+  editor = openWorldEditor(
+    {
+      world: currentWorld,
+      list: () => registry.list(),
+      ready: worldReady,
+      host,
+      live: () => live,
+      canUndo: () => (!live ? draftUndo.length : host() ? undo.length : session.canUndo),
+      canRedo: () => (!live ? draftRedo.length : host() ? redo.length : session.canRedo),
+      reverse(back) {
+        if (live && !host()) return session.liveUndo(back)
+        reverse(back)
+      },
+      travel: (v) => live && session.travelAtlas(v.x, v.z),
+      submit: submitLandscape,
+      backup: (w) => exportWorld(w, registry),
+      onclose(v) {
+        editor = worldOps = worldSource = null
+        if (v && worldReady() && host() && base.atlas && live) travelTo(v.x, v.z)
+        refresh()
+        if (v && worldReady()) focusDetail(v)
+      },
+    },
+    initial,
+  )
+  view.clear()
+}
 function setWorld(w) {
   if (frozen() || !host() || !w) return
   if (onStage) {
@@ -3658,7 +4538,7 @@ function setWorld(w) {
   persist()
   session.reset()
   refresh()
-  view.home()
+  frameLocal()
 }
 function canSwitch() {
   if (!host()) return false
@@ -3819,6 +4699,9 @@ async function act(code) {
         'new',
         'load',
         'arena',
+        'atlas',
+        'blankatlas',
+        'mill',
         'rect',
         'restore',
         'join',
@@ -3828,7 +4711,16 @@ async function act(code) {
     )
       return
   }
+  if (a === 'waterView') {
+    changeWater(waterChoices[(waterChoices.findIndex(([k]) => k === opts.waterView) + 1) % waterChoices.length][0])
+    return reopen()
+  }
   if (a === 'backstage') return returnHome()
+  if (!onStage && !frozen() && role() !== 'table' && curtain.hidden) {
+    if (a === 'worldEdit' || a === 'enterable') return enterWorldEditor(a === 'enterable' ? 'building' : undefined)
+    if (a === 'covers') return openSheet('covers')
+    if (a === 'cover') return coverAction(id)
+  }
   if (a === 'clearPick') {
     activePick = null
     return markAndShow()
@@ -3837,7 +4729,7 @@ async function act(code) {
     if (a === 'resume' && dm() && session.paused && !inactiveView) return session.setPaused(false)
     if (a === 'leave') return returnHome()
     if (['in', 'out'].includes(a)) return view.zoom(a === 'in' ? 0.8 : 1.25)
-    if (['top', 'home'].includes(a)) return view.home(a === 'top')
+    if (['top', 'home'].includes(a)) return frameLocal(a === 'top')
     if (a === 'pan') {
       opts.panFirst = pan = !pan
       view.pan(pan)
@@ -3966,9 +4858,33 @@ async function act(code) {
   )
     return build(a)
   switch (a) {
-    case 'baseReset':
-      if (i && can('move')) updateItem({ baseWidth: undefined, baseDepth: undefined }, 'Restore design base')
+    case 'levelSnap':
+      return changeAnchor(i, id)
+    case 'landNow': {
+      if (!i || !can('move') || mode === 'Play' || (isStructure(i) && mode !== 'Build')) return
+      const drop = landing(i, shown, i.fallTime ?? 1)
+      if (!drop) return note('There is no lower supporting surface here.')
+      if (['hero', 'monster'].includes(d?.kind)) drop.pose = 'land'
+      if (updateItem(drop, 'Fall to support')) closeSheet()
+      return updateHud()
+    }
+    case 'lockBase':
+    case 'baseReset': {
+      if (!i || mode === 'Play' || !can('move') || !mayEdit() || (isStructure(i) && mode !== 'Build')) return
+      const fixed = i.fixedBase ?? d?.fixedBase ?? false
+      const reset = a === 'baseReset'
+      const patch =
+        reset || fixed
+          ? {
+              baseWidth: undefined,
+              baseDepth: undefined,
+              fixedBase: reset ? undefined : false,
+            }
+          : fixedSize(i)
+      if (!patch) return note('Choose a base of 32 grids or less first.')
+      updateItem(patch, reset ? 'Restore design base' : fixed ? 'Unlock base' : 'Lock base')
       return reopen()
+    }
     case 'bounds':
     case 'layer':
       if (mode === 'Build' && can('build')) return applyBounds(a === 'layer')
@@ -4111,7 +5027,7 @@ async function act(code) {
       return
     case 'home':
     case 'top':
-      view.home(a === 'top')
+      frameLocal(a === 'top')
       if (driving && can('tv')) session.camera(view.snap())
       closeSheet()
       return
@@ -4180,6 +5096,16 @@ async function act(code) {
           }[a]
         })
       return reopen()
+    case 'mill':
+      if (canSwitch()) {
+        const { floodedMill } = await import('./mission.js')
+        setWorld(floodedMill(get))
+      }
+      return
+    case 'blankatlas':
+    case 'atlas':
+      if (canSwitch()) setWorld(createAtlas(+id, a === 'blankatlas'))
+      return
     case 'rect':
       if (canSwitch()) setWorld(createWorld(1, 40, undefined, 25))
       return
@@ -4188,7 +5114,7 @@ async function act(code) {
       return
     case 'load':
       if (id === local.id) return onStage ? enterWorld() : closeSheet()
-      if (canSwitch()) setWorld(worlds.find((v) => v.id === id))
+      if (canSwitch()) setWorld(await loadWorld(id))
       return
     case 'clone':
       if (canSwitch()) setWorld({ ...copy(rendered), id: uid(), name: rendered.name.slice(0, 50) + ' copy', rev: 1 })
@@ -4197,7 +5123,7 @@ async function act(code) {
       if (host() && confirm('Delete “' + local.name + '” and its previous save from this device?')) {
         await deleteWorld(local.id)
         worlds = worlds.filter((w) => w.id !== local.id)
-        setWorld(worlds[0] || createWorld())
+        setWorld(worlds[0] ? await loadWorld(worlds[0].id) : createWorld())
       }
       return
     case 'backup':
@@ -4250,14 +5176,7 @@ async function act(code) {
         closeSheet()
         openRegistry(registry, {
           id: i?.asset || asset,
-          impact: (x) =>
-            worlds.reduce(
-              (n, w) =>
-                n +
-                w.items.filter((p) => [p.asset, p.weapon, p.armour].includes(x)).length +
-                w.cells.filter((p) => [p.mat, p.liquid, ...Object.values(p.faces || {})].includes(x)).length,
-              0,
-            ),
+          impact: (x) => worlds.reduce((n, w) => n + assetImpact(w, x), 0),
           onselect: (x) => {
             if (onStage) enterWorld()
             useDesign(x)
@@ -4439,11 +5358,22 @@ async function act(code) {
         c = ground(visible, m.anchor.x, m.anchor.z, m.anchor.y)
       if (
         !visiblePoint(visible, m.anchor) ||
-        (!(c && Math.abs(supportingSurface(c, m.anchor.x, m.anchor.z) - m.anchor.y) < 0.3) &&
+        (!(
+          c &&
+          (Math.abs(supportingSurface(c, m.anchor.x, m.anchor.z) - m.anchor.y) < 0.3 ||
+            (c.liquid && Math.abs(bedAt(c, m.anchor.x, m.anchor.z) - m.anchor.y) < 0.3))
+        ) &&
           !visible.items.some((i) => dist(i, m.anchor) < 0.15))
       )
         return note('The target changed. Check the location and move manually.')
-      if (dist(m.target, pc) < 0.001 || updateItem(pos(m.target), 'Move ' + nameOf(pc), m.pc)) {
+      if (
+        dist(m.target, pc) < 0.001 ||
+        updateItem(
+          { ...pos(m.target), ...altitudeEdit({ ...pc, ...pos(m.target) }, m.target.y, rendered) },
+          'Move ' + nameOf(pc),
+          m.pc,
+        )
+      ) {
         if (live && host()) session.dismiss(id)
         else note('Clear the request after the edit is published.')
       }
@@ -4544,6 +5474,12 @@ function change(el) {
     if (v === '' || !Number.isFinite(+v)) return
     v = Math.max(-5000, Math.min(5000, +v))
   }
+  if (f === 'waterView') return changeWater(v)
+  if (f === 'waterClarity') {
+    opts.waterClarity = Math.max(0.1, Math.min(1, +v))
+    prefs()
+    return refresh()
+  }
   if (f === 'grid' || f === 'quality') {
     opts[f] = v
     prefs()
@@ -4552,16 +5488,33 @@ function change(el) {
     return
   }
   if (!dm()) return
+  if (['anchorMode', 'altitude', 'offsetY', 'fallTime'].includes(f)) {
+    const i = item()
+    if (!i || !can('move') || mode === 'Play' || (isStructure(i) && mode !== 'Build')) return
+    if (f === 'anchorMode') return changeAnchor(i, v)
+    if (f === 'offsetY') return changeAnchor(i, i.anchorMode, (i.anchorMode === 'clearance' ? 1 : -1) * Math.abs(v))
+    if (f === 'altitude') updateItem(altitudeEdit(i, v, shown), 'Change altitude')
+    if (f === 'fallTime') updateItem({ fallTime: Math.max(0.2, Math.min(8, v)) }, 'Adjust fall time')
+    return reopen()
+  }
   if (f.startsWith('assign:')) {
     session.assign(f.slice(7), v)
     return reopen()
   }
+  if (['figureSize', 'dragonAge', 'nearbyFigure'].includes(f)) return adjustFigure(item(), f, v)
   if (['baseWidth', 'baseDepth'].includes(f) && item() && can('move')) {
-    updateItem({ [f]: Math.min(32, Math.max(1, Math.round(v))) }, 'Resize base')
+    if (mode === 'Play' || (isStructure(item()) && mode !== 'Build')) return
+    updateItem({ [f]: Math.min(32, Math.max(0.125, Math.round(v * 8) / 8)) }, 'Resize base')
+    lastPanel = ''
     return reopen()
   }
   if (f.startsWith('i.') && item()) {
     let key = f.slice(2)
+    if (key === 'scale') {
+      const d = get(item().asset, item().pin)
+      if (isFigure(d)) v = Math.max(0.125 / naturalSpan(d), Math.min(8 / naturalSpan(d), v))
+      lastPanel = ''
+    }
     if (isStructure(item()) && mode !== 'Build' && ['scale', 'x', 'y', 'z'].includes(key)) {
       note('Use Build to move structures.')
       return reopen()
@@ -4571,7 +5524,12 @@ function change(el) {
       return reopen()
     }
     if (key === 'name') v = v.replace(/[<>]/g, '').trim() || get(item().asset)?.name
-    updateItem({ [key]: v, ...(key === 'angle' ? { open: v >= 50 } : {}) })
+    if (['x', 'z'].includes(key)) {
+      const next = { ...pos(item()), [key]: v },
+        c = ground(shown, next.x, next.z, next.y)
+      if (c) next.y = supportingSurface(c, next.x, next.z)
+      updateItem(moveWithAnchor(item(), next, shown))
+    } else updateItem({ [key]: v, ...(key === 'angle' ? { open: v >= 50 } : {}) })
     if (['scale', 'rot', 'x', 'y', 'z'].includes(key)) return reopen()
     return
   }
@@ -4746,7 +5704,7 @@ try {
 if (locked) {
   stageVisible(false)
   refresh()
-  view.home()
+  frameLocal()
 } else stageVisible(true)
 $('boot').remove()
 if (!locked) link.open('auto')

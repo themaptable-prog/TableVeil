@@ -202,7 +202,31 @@ export function district(scene) {
     const old = new Map(rows)
     rows.clear()
     for (const item of items) {
-      const { id, x, y, z, rot, scale, role, name, hidden, private: secret, invisible, parent, ...look } = item
+      // Every window, door and prop in a district can be picked separately.
+      // Partition and anchor metadata should not multiply identical geometry.
+      const {
+        id,
+        x,
+        y,
+        z,
+        rot,
+        scale,
+        role,
+        name,
+        hidden,
+        private: secret,
+        invisible,
+        parent,
+        group: coverGroup,
+        building,
+        storey,
+        cover,
+        feature,
+        protected: preserved,
+        anchorMode,
+        offsetY,
+        ...look
+      } = item
       const signature = JSON.stringify([look, quality, epoch])
       let group = groups.get(signature)
       if (!group) {
@@ -258,7 +282,7 @@ export function district(scene) {
         const chosen = id === opt.selected || id === opt.activePick?.itemId
         const range = nearGrid ? Math.max(9, nearGrid * row.scale * Math.min(1.5, g.sphere.radius * 1.7)) : 0
         row.batch = g.far && !chosen && d2 > range * range ? g.far : g.near
-        if (cutRay && !chosen && row.item.role !== 'pc') {
+        if (cutRay && !chosen && !opt.shownSet?.has(id) && row.item.role !== 'pc') {
           scratch.length = 0
           if (castRow(row, cutRay, scratch)) continue
         }

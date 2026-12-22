@@ -569,13 +569,14 @@ function designHtml() {
     html += group(
       'Grid base',
       row(
-        num('baseWidth', 'Width in grids', base.width, 1, 32, 1),
-        num('baseDepth', 'Depth in grids', base.depth, 1, 32, 1),
+        num('baseWidth', 'Width in grids', base.width, 0.125, 32, 0.125),
+        num('baseDepth', 'Depth in grids', base.depth, 0.125, 32, 0.125),
       ),
       row(check('baseSolid', 'Blocks placement', base.solid), btn('autoBase', 'Auto size')),
+      check('fixedBase', 'Keep base size when model scales', !!d.fixedBase),
       '<p><strong id="baseReadout">' +
         baseText(d) +
-        '</strong><br>Size the base at normal scale. Growth and quarter turns adjust its squares on the map. Blocking pieces warn the DM when bases overlap.</p>',
+        '</strong><br>Base size accepts eighth-grid steps, from ⅛ to 32 grids. Quarter turns rotate the base. Blocking pieces warn the DM when bases overlap.</p>',
     )
   }
   if (isActor()) {
@@ -858,7 +859,7 @@ $('tools').oninput = (e) => {
   if (el.type === 'number' && (!el.value || !Number.isFinite(el.valueAsNumber))) return
   const numeric = ['range', 'number'].includes(el.type)
   let value = numeric ? Math.max(+el.min, Math.min(+el.max, el.valueAsNumber)) : el.value
-  if (k === 'baseWidth' || k === 'baseDepth') value = Math.round(value)
+  if (k === 'baseWidth' || k === 'baseDepth') value = Math.round(value * 8) / 8
   const last = dragChange === el ? undo.at(-1) : null
   const before = j(def)
   applyField(k, value)
@@ -1073,7 +1074,7 @@ const dispose = (o) =>
     for (let m of [mesh.material].flat()) m?.dispose()
   })
 function localMatrix(n, instance = def, seen = new Set()) {
-  if (seen.has(n) || !n) return new T.Matrix4()
+  if (seen.has(n) || !n) return object?.userData.poseMatrix?.clone() || new T.Matrix4()
   seen.add(n)
   const p = {
     ...n,
@@ -1114,8 +1115,9 @@ function drawBase(instance) {
   surface.position.set(x, grid.position.y + 0.008, z)
   markers.add(surface)
   const points = []
-  for (let i = 0; i <= width; i++) points.push(V(i, 0, 0), V(i, 0, depth))
-  for (let i = 0; i <= depth; i++) points.push(V(0, 0, i), V(width, 0, i))
+  for (let i = 0; i < width; i++) points.push(V(i, 0, 0), V(i, 0, depth))
+  for (let i = 0; i < depth; i++) points.push(V(0, 0, i), V(width, 0, i))
+  points.push(V(width, 0, 0), V(width, 0, depth), V(0, 0, depth), V(width, 0, depth))
   const outline = new T.LineSegments(
     new T.BufferGeometry().setFromPoints(points),
     new T.LineBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false }),
@@ -1217,7 +1219,7 @@ function buildPreview(reset = false) {
     if (reset || diameter == null) {
       const base = hasBase() && tab === 'design' ? footprint(instance, getDesign) : null
       diameter = Math.max(
-        0.25,
+        0.125,
         base ? Math.hypot(base.width, base.depth) * 0.85 : 0,
         dimensions.y,
         dimensions.x,
@@ -1228,7 +1230,7 @@ function buildPreview(reset = false) {
     }
     grid.position.y = Math.min(-0.008, box.min.y - 0.012)
     const centre = box.getCenter(V())
-    shadow.scale.set(Math.max(0.27, dimensions.x) * 1.8, Math.max(0.27, dimensions.z) * 1.8, 1)
+    shadow.scale.set(Math.max(0.05, dimensions.x) * 1.8, Math.max(0.05, dimensions.z) * 1.8, 1)
     shadow.position.set(centre.x, grid.position.y + 0.004, centre.z)
     shadow.visible = !ground
     previewLight.visible = def.kind === 'light' && instance.on !== false

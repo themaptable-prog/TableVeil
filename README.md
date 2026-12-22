@@ -1,12 +1,12 @@
 # TableVeil
 
-**v2026.12.22.4** · 45 world templates · 2,669 catalogue entries · 96 guided demonstrations
+**v2026.12.22.5** · 45 world templates · 2,794 catalogue entries · 22 building plans · 120 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice, turns and rules.
 
 Start from **Home**. Use **Continue** for the last local world, **View all** to open or import a world, **Join a table** to connect, or **Create a hero** to save a miniature on this device. **Menu → Home** returns to the start screen. If you are hosting, this ends the live session after confirmation. A device locked in handover mode continues to show only the public table.
 
-**Update every participating device before joining.** The session format changed in this build to support coordinated pauses, live history and larger maps. Older clients must update before connecting. Existing worlds keep their data. Older tiles without explicit lower heights use their previous underside.
+**Update every participating device before joining.** The session format changed in this build to support independent atlas locations, connected covers, fractional bases and underwater markers. Older clients must update before connecting. Existing worlds keep their data. Older tiles without explicit lower heights use their previous underside.
 
 Open **Walkthrough** on Home or **Menu → Live walkthrough** to rehearse the controls. [Walkthroughs](learn/) has a separate practice map, search, role filters and step-by-step playback. Use **Try it** to perform the highlighted action or **Show step** to watch it again. The play icon on a tool panel jumps to its lesson. Practice actions use sample data and simulated connections, invitations and file operations. They cannot edit your world or send a message to a player.
 
@@ -23,7 +23,7 @@ Already have a site link? Start with [device setup](#prepare-each-device), then 
 
 ### Upgrading alongside Queuevid
 
-The separate installation identities introduced in v2026.12.22.3 are preserved. Keep Queuevid installed. Dismiss any Chrome prompt offering to replace it. Publish this entire release in the existing TableVeil repository. On a device that has opened the older version, visit TableVeil in a regular Chrome tab, then choose **Menu → Install & updates → Check for updates**. Save any work, close other TableVeil and Studio tabs and use **Restart & update**. Confirm the version is **v2026.12.22.4** or newer before installing. The Chrome prompt should name TableVeil. Leave site data intact so browsers retain saved worlds and libraries.
+The separate installation identities introduced in v2026.12.22.3 are preserved. Keep Queuevid installed. Dismiss any Chrome prompt offering to replace it. Publish this entire release in the existing TableVeil repository. On a device that has opened the older version, visit TableVeil in a regular Chrome tab, then choose **Menu → Install & updates → Check for updates**. Save any work, close other TableVeil and Studio tabs and use **Restart & update**. Confirm the version is **v2026.12.22.5** or newer before installing. The Chrome prompt should name TableVeil. Leave site data intact so browsers retain saved worlds and libraries.
 
 The two manifests inherit their install IDs from their directory-specific launch URLs. Under the standard Pages path these are `/TableVeil/` and `/TableVeil/studio/`. An explicit manifest `"id": "./"` would assign both to the domain root, including when other repositories have their own scopes. Keep the project path, spelling and case stable when updating.
 
@@ -84,6 +84,40 @@ On **Home**, tap the **Copperleaf Valley** demo to create an editable copy. It h
 
 **New world → 1,000 squares** makes a 40 × 25 blank grid. Choose **10 × 10 → Blank grid** for 100 squares or **100 × 100 → Blank grid** for an empty map the size of the valley. The valley demo always uses its own dimensions.
 
+### World building in v2026.12.22.5
+
+**Home → The Flooded Mill** opens a playable example with connected floors, roofs and submerged spaces. Try **Menu → Cover layers** to lift the roof. Choose **View settings → Water view → Through surface** to target the bed. Enter **Play** and select a hero to check the encounter from that character's position.
+
+A short encounter starts with Bryn by the front door. Find Pip the cat upstairs. The cellar is near east 0, north 7 at height −3. The flooded passage heads east from there. In the DM view, use **Pieces** to find Nacre the ancient reef dragon, at east 16, north 9. Give a swimmer a depth anchor and take the character into the cavern. Switch the TV to that hero and compare it with the party view. A cutaway can expose occupied rooms to the DM while the party is still outside.
+
+**Home → The Verdant Reach** creates 1,000 × 1,000 squares with 520,000 pieces. **New world** offers 250, 500 and 1,000 squares per side, either stocked or bare. Each choice creates a new local world. The host stores a generation seed and the changes to 32 × 32 regions. A 3D scene includes the current region and nearby player locations. You can work at the mill while the party remains on the other side of the world.
+
+1. In **Build → World**, pinch or scroll to zoom and drag to pan. Tap a square to place the gold cursor. Use **Detail here** to open that location in 3D. The back arrow returns to the previous 3D camera. Reopen World to recover the last map position and zoom. **Go to** opens coordinates, saved locations, heroes and recent features.
+2. Pick a tool along the bottom or left edge. On a phone, swipe the strip to reach **Caves** and **Protect**. The hand toggles panning while a tool is active. Change **Brush**, **Path** or **Area** with the shape button. Drag a stroke, tap waypoints, or mark opposite corners for a rectangle. More corners form a polygon. Tap a segment to insert a point, drag a point to reshape the line, or tap a point to remove it.
+3. **Settings** opens the options for this tool. Change the seed or choose **Reroll** to vary a layout. Preview in colour, check counts and use **Preview terrain in 3D** to inspect the upper surface before and after an edit. Use **Explore → Cross-section** for the height along a route. The relief is sampled at lower resolution for wide areas. Use Detail to inspect individual rooms and objects.
+4. **Apply** publishes a complete stroke as one history entry. **Stage** adds to your local draft. On an atlas, draft edits must fit inside the active 3D area. Finish drafts before travelling. The cross cancels a drawing. **Undo** removes a point or an uncommitted stroke before reversing history. **Edit last** or **Go to → Edit recent features** reopens a host feature if its affected records still match. This short history lives in memory until reload. Overlapping changes from another DM can prevent a revision.
+5. Other DMs use **Go to** to request a different 3D region from the host. They see only received map areas, including the party's surroundings. Use **Go to** again after travelling to choose a new region. The source seed, host-only geometry and private notes stay on the host. The TV and players continue to receive their own filtered scenes.
+
+| Tool | How to use it |
+| --- | --- |
+| Land | Raise, lower, smooth, erode, flatten, terrace or draw a mountain range or valley. Control strength, edge falloff and roughness. Change a surface material or a seasonal palette. |
+| Water | Draw a river downstream, or fill a lake. Set width, depth, banks, liquid, flow, sight clarity and optional start and end levels. An automatic river follows falling ground and cuts through rises. Explicit levels allow magical uphill flow. |
+| Scatter | Mix designs by weight. Choose a preset, spacing, coverage, clustering, ground and slope filters, and scale range. **Clear scatter** removes eligible generated scenery. Save a mix on this device or exchange a `.tvbrush` file. |
+| Roads | Draw a street. Switch kerbs, lamps, grading and water crossings on or off. |
+| Towns | Outline a village, town, city or fortress. Set the plot gap, turn the district and reroll. Choose **Building** for a single plan. |
+| Caves | Draw a tunnel, cavern or dungeon. Set floor heights, depth, headroom, ramps, room size, spacing and lights. Underground volumes can retain solid rock above and below. |
+| Protect | Paint or remove protection on a layer or area. The shield highlights protected locations. Use it around hand-built locations before a broad stroke. |
+
+**Buildings.** Use **Towns → Building** to choose one of 22 enterable plans. Rotate, mirror, furnish or place a shell or damaged interior. Tap the plan centre and check the preview. In 3D you can edit individual walls, floors, doors and furniture. **Explore → Save region** captures public structures and furnishings in a rectangular region. Import or export `.tvplan` files in Building settings. Share dependent custom designs separately. Brush mixes, saved plans and locations are local browser data. Export them separately from your world. The host can also use **Backup** here to save a private region of up to 32,768 squares as a standalone world. It contains records anchored inside the rectangle, including boundary walls. Leave space around structures when selecting.
+
+**Cover layers.** Tap a roof or ceiling, then open **Menu → Cover layers → Pick**. Choose **Connected** for compatible neighbours that share edges or corners, or restrict the selection to one part, a group or a storey. Check the highlighted selection before hiding it. Use **Sets** to find and restore hidden layers. In Build, use **Paint** to give scattered sections a common name. Hiding a roof, isolating a storey and slicing above a height change your view. **Send to TV** shares the cutaway within the TV's permitted scene. Camera controls cannot grant sight through a closed door.
+
+**Altitude and movement.** In Move, select an object or creature and drag **Height** beside the turn dial. **Details → Height** offers fixed altitude, ground or deck, ground clearance, liquid surface, depth, bed or ceiling anchors. **Fall to support** plays a timed move that can be undone. Use **Above water**, **Through surface** and **Underwater** for picking and camera effects. The local water clarity control affects presentation. The water brush's sight clarity affects character sight. Swimming and flying poses are visual. Players propose movements with markers and DMs approve them.
+
+**Miniatures.** Use **Details → Size presets** for creatures from ⅛ to 8 grids. **Dragon age** changes the age within a matching strain. There are 13 strains with seven ages each, plus small animals and aquatic creatures. A locked **Fixed base** keeps support independent of visual scale. For tiny figures close together, pick one and use **Nearby**. Try Swim, Dive, Swim up, Tread, Float, Sink, Fly, Hover, Fall and Land.
+
+**Large edits.** Plan for up to 48,000 selected atlas columns per stroke, 10,000 squares per settlement and 65,536 changed records per host edit or 32,768 for a co-DM. Dense stacked scenes, very large packets or wide routes can reach the working limits sooner. Use narrower paths and adjacent districts. The 3D renderer streams local detail. It never draws half a million full models together. Loading time and sustained frame rate depend on the device. Back up worlds regularly. The design usage count includes authored atlas rows and excludes untouched generated scenery.
+
 ### Player controls
 
 - In **Play** with aiming off, tap a visible surface or piece. A private pin identifies your selection and sets the focus for camera cutaway. Inspect its details and distance. Tap **Mark here** to turn the pin into a preview, choose the type and height, then tap **Send marker** to share. The cross clears a private pick. During a pause or disconnection, inspection stays local and sharing is disabled.
@@ -97,7 +131,7 @@ On **Home**, tap the **Copperleaf Valley** demo to create an editable copy. It h
 
 - **Menu → Undo** and **Redo** work on live world edits and on drafts. Use Ctrl or Command with Z to undo, and add Shift to redo. The host can reverse published DM changes, including accepted edits from another DM. Co-DMs with publishing access can reverse their own eligible live changes. The host checks current permissions and rejects a conflicting reversal. Players turning their pieces, markers, session controls and permissions stay outside map history.
 - Live history is kept in memory for the current world. It retains up to 60 recent edits with a budget of 40,000 changed records, so very large strokes can shorten it. A new edit clears redo. Use a private world backup before changing worlds or reloading.
-- **Details → Grid base** shows width and depth at normal size. Set either dimension from 1 to 32 squares or **Reset** to follow the design. Scale, body width and the nearest quarter turn change the occupied squares. Bases measure support, so branches, sails and equipment can overhang. **Studio** can define solid and shared bases or infer them from supporting parts. Built-in base rules live in `footprints.js` to keep previously registered revisions valid.
+- **Details → Grid base** shows width and depth at normal size. Set either dimension from ⅛ to 32 squares or **Reset** to follow the design. Scale, body width and the nearest quarter turn change the occupied squares. Bases measure support, so branches, sails and equipment can overhang. **Studio** can define solid and shared bases or infer them from supporting parts. Built-in base rules live in `footprints.js` to keep previously registered revisions valid.
 - The footprint overlay flags occupied squares, blocking terrain and uneven support at the selected height. A solid multi-square placement asks before accepting a conflict. Shared decorations can overlap. Vertical clearance is approximate. The DM can intentionally stage pieces together.
 
 - **Move** lets you drag a piece directly to a surface. A tap selects it and shows its turn dial. **Details** opens its state, pose, equipment, size, sight and deletion controls. Use **Pieces** to find hidden objects. Moving walls and roofs requires **Build**.
@@ -114,7 +148,7 @@ On **Home**, tap the **Copperleaf Valley** demo to create an editable copy. It h
 - Drag **Lift** to move the whole block, including its underside. Use **Block limits** when you want to move just one face. Tap the adjacent direction handle to cycle between edges. Drag it right to extend a block or left to remove the outside layer. You can also drag a selected exposed side directly. **Pull** extends the selected block into the neighbouring square. A touching floor stays in place. One intersecting block can be replaced, but an edit that crosses multiple layers is rejected. Undo restores the earlier layout. Use **Sculpt → Gradient** for slopes.
 - In **Surfaces**, choose a material or liquid, then **Paint**. To paint scenery, creatures, effects, walls or roofs, select a design under **Place** or **Effects** and use the floating **Paint** button. Drag across the map. Adjust the width, shape and placement options under **Brush**. Wall segments align to the chosen grid line. Clear the tool to pan freely again.
 - Each stroke commits one edit. **Undo** reverses the whole stroke. Painting skips occupied or unsupported solid bases unless **Allow stacking** is enabled. For scattered objects, optional variation adjusts size and rotation. Stacking is off by default.
-- **More** contains copy and stamp, private tiles and scene cues. **Lighting** controls sun, ambient light, haze and weather. **Work light** and **Cursor lamp** aid building.
+- **More** contains Effects, copy and stamp, private tiles and scene cues. **Lighting** controls sun, ambient light, haze and weather. **Work light** and **Cursor lamp** aid building.
 
 **Live** applies edits as you go, subject to permissions. Switch to **Draft** to stage several changes, then **Apply** or discard them. Other DMs can see a temporary preview while you drag or draft a shared edit. A simple inspection stays private. Work in different areas to avoid overlapping changes. Review conflicts in **Session** or retry against the latest scene. Apply important map drafts before leaving or reloading.
 
@@ -145,18 +179,18 @@ Studio works with TableVeil's procedural models, materials and effect parameters
 
 ### Built-in collection
 
-The [original design pack](designs/TableVeil-Builtin.tvpack) contains a manifest and 2,669 separate JSON definitions. This is a portable copy of the included catalogue. No initial import is necessary. Open the pack as a ZIP to read individual definitions. Export editable designs through Studio or **Manage assets** to preserve their revision history.
+The [original design pack](designs/TableVeil-Builtin.tvpack) contains a manifest and 2,794 separate JSON definitions. This is a portable copy of the included catalogue. No initial import is necessary. Open the pack as a ZIP to read individual definitions. Export editable designs through Studio or **Manage assets** to preserve their revision history.
 
 | Category | Entries |
 | --- | ---: |
 | Props | 1,384 |
 | Terrain and surfaces | 508 |
 | Lights | 272 |
-| Creatures | 204 |
+| Creatures | 319 |
 | Weapons and armour | 176 |
 | Walls and roofs | 64 |
 | Effects | 36 |
-| Heroes, poses and parts | 25 |
+| Heroes, poses and parts | 35 |
 
 Many entries share a base model. The props include 100 shapes with ten variants each and 96 additional shapes with four editions apiece. Some variants share construction and differ in finish. The expansion also adds new architecture, lights, armour, weapons and creatures. The creatures are original fantasy miniatures. Some poses or gear can overlap on unusual bodies. This edition uses procedural Three.js models and WebGL 2. Lower detail limits the number of fully rendered lights. Character vision is independent of the device detail setting.
 
@@ -194,6 +228,17 @@ python3 tests/gestures.py
 python3 tests/turns.py
 python3 tests/session.py --full
 python3 tests/status.py
+python3 tests/atlas.py
+python3 tests/atlas_session.py
+python3 tests/atlas_worker.py
+python3 tests/landscape.py
+python3 tests/covers.py
+python3 tests/depth.py
+python3 tests/fauna.py
+python3 tests/figures.py
+python3 tests/plans.py
+python3 tests/shared_build.py
+python3 tests/world_editor.py
 python3 tests/walkthroughs.py
 python3 tests/test_offline.py --strict
 ```

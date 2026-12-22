@@ -3,6 +3,7 @@ import { OrbitControls } from './vendor/orbit.js'
 import { model } from './models.js'
 import { district } from './district.js'
 import { buildTerrain, heightAt, terrainHit } from './terrain.js'
+import { elevationDial, verticalSpan, heightSummary } from './depth.js'
 import { lights, surfacePath } from './world.js'
 const vec = (p, y = 0) => new T.Vector3(p.x, p.y + y, p.z)
 function dispose(el) {
@@ -73,6 +74,156 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     cache = new Map(),
     interactions = 0
   const labels = document.getElementById('labels')
+  const guide = new T.Group(),
+    falling = new Map(),
+    followers = new Map(),
+    effectAnchors = new Map(),
+    rings = new Map()
+  scene.add(guide)
+  let guideLabel = null,
+    tiny = [],
+    liftPreview = null
+  function drawGuide(i, preview = false) {
+    for (const obj of [...guide.children]) dispose(obj)
+    guideLabel?.remove()
+    guideLabel = null
+    if (!i || !w) return
+    const s = verticalSpan(i, w)
+    const bed = s.support
+    const above = Number.isFinite(bed) && i.y > bed + 0.02
+    const below = s.liquid && i.y < s.surface - 0.02
+    if (above) {
+      const foot = { ...i, y: bed }
+      line([vec(foot, 0.07), vec(i, 0.05)], '#ffdf9b', true, guide)
+      ring(foot, 0.35, '#ffdfa2', false, guide)
+    }
+    if (below) {
+      const surface = { ...i, y: s.surface }
+      line([vec(surface, 0.035), vec(i, 0.045)], '#8ff1ff', true, guide)
+      ring(surface, 0.28, '#8ff1ff', false, guide)
+    }
+    if (preview) {
+      ring(i, 0.47, '#ffecad', true, guide)
+      guideLabel = label(i, -0.18, heightSummary(i, w), 'active')
+      guideLabel.style.marginTop = '34px'
+    }
+    dirty = true
+  }
+  function moveVertical(i, y) {
+    const group = new Set([i.id])
+    const delta = y - i.y
+    for (const id of group) {
+      const child = itemsByID.get(id)
+      if (child) transform(id, { ...child, y: child.y + delta })
+      for (const q of followers.get(id) || []) group.add(q)
+    }
+  }
+  // Network and undo state always contain the exact landing transform.
+  // Only interpolate from a position that this client already possessed.
+  function trackFalls(world) {
+    if (world.id !== w?.id || opt.reducedMotion) falling.clear()
+    const old = itemsByID
+    itemsByID = new Map()
+    followers.clear()
+    tiny = []
+    for (const i of world.items) {
+      itemsByID.set(i.id, i)
+      if (i.parent) {
+        if (!followers.has(i.parent)) followers.set(i.parent, [])
+        followers.get(i.parent).push(i.id)
+      }
+      if (!i.fallID || world.id !== w?.id || opt.reducedMotion) continue
+      const prev = old.get(i.id)
+      if (!prev || prev.fallID === i.fallID || prev.y <= i.y || prev.x !== i.x || prev.z !== i.z) continue
+      falling.set(i.id, {
+        from: prev.y,
+        to: i,
+        start: performance.now(),
+        duration: 1000 * Math.max(0.2, Math.min(8, i.fallTime ?? 1)),
+      })
+    }
+    for (const [id, { to }] of falling) {
+      const cur = itemsByID.get(id)
+      if (!cur || cur.fallID !== to.fallID || cur.x !== to.x || cur.y !== to.y || cur.z !== to.z) falling.delete(id)
+    }
+  }
+  function animateFalls(ms) {
+    for (const [id, f] of falling) {
+      const t = Math.max(0, Math.min(1, (ms - f.start) / f.duration))
+      const to = itemsByID.get(id)
+      moveVertical(to, f.from + (to.y - f.from) * t * t)
+      if (t === 1) {
+        falling.delete(id)
+        gl.shadowMap.needsUpdate = true
+      }
+    }
+  }
+  function canEnlarge(i, d) {
+    // Small random variations of a full-size tree or house are still
+    // scenery. Do not turn the spaces between them into sticky tap pads.
+    const actor = ['hero', 'monster', 'creature', 'actor', 'character'].includes(d.kind)
+    const body = d.modelSpan ?? Math.max(d.baseWidth ?? 1, d.baseDepth ?? 1)
+    if (actor && body * (i.scale || 1) < 0.875) return true
+    if (!actor && Math.max(i.baseWidth ?? d.baseWidth ?? 1, i.baseDepth ?? d.baseDepth ?? 1) >= 0.875) return false
+    const scale = (i.fixedBase ?? d.fixedBase) ? 1 : i.scale || 1
+    const width = (i.baseWidth ?? d.baseWidth ?? 1) * scale
+    const depth = (i.baseDepth ?? d.baseDepth ?? 1) * scale
+    return Math.max(width, depth) < 0.875
+  }
+  // A screen-space hit pad makes eighth-size figures tappable, but never
+  // overrides a direct model hit or selects through blocking geometry.
+  function nearTiny(e, box, limit) {
+    if (!opt.tinyTargets || !tiny.length) return null
+    const x = e.clientX - box.left,
+      y = e.clientY - box.top
+    let closest = e.pointerType === 'mouse' ? 11 : 19,
+      chosen
+    for (const row of tiny) {
+      const { i, h } = row
+      if ((opt.aiming && i.id === opt.selected) || !dense.visiblePoint(i) || cache.get(i.id)?.m.userData.faded)
+        continue
+      const p = project(i, h)
+      if (!p.visible) continue
+      const d = Math.hypot(x - p.x, y - p.y)
+      if (d >= closest || cam.position.distanceTo(vec(i, h)) > limit + 0.4) continue
+      closest = d
+      chosen = row
+    }
+    if (!chosen) return null
+    const pt = vec(chosen.i, chosen.h)
+    const ray2 = new T.Raycaster(
+      cam.position,
+      pt.clone().sub(cam.position).normalize(),
+      0,
+      cam.position.distanceTo(pt) - 0.01,
+    )
+    const barriers = ray2.intersectObjects([terrain, pieces], true)
+    dense.cast(ray2, barriers)
+    for (const h of barriers) {
+      if (terrainHit(h)) return null
+      const id = h.pieceId || h.object.userData.itemId
+      if (id && id !== chosen.i.id && !cache.get(id)?.m.userData.faded) return null
+    }
+    return { item: chosen.i, point: pt }
+  }
+  const liftDial = input.elevate
+    ? elevationDial(document.getElementById('app'), {
+        preview(i, y) {
+          falling.delete(i.id)
+          liftPreview = { ...i, y }
+          moveVertical(i, y)
+          drawGuide(liftPreview, true)
+        },
+        restore(i) {
+          liftPreview = null
+          const current = itemsByID.get(i.id)
+          if (current) moveVertical(current, current.y)
+          drawGuide(itemsByID.get(opt.selected))
+        },
+        commit: input.elevate,
+        tap: input.altitudePanel,
+      })
+    : null
   function size() {
     let { clientWidth: x, clientHeight: y } = canvas
     if (!x || !y) return
@@ -207,7 +358,14 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       }
       if (item && !groundOnly && !opt.passThrough && !cache.get(item.id)?.m.userData.faded)
         return { item, point: h.point }
-      if ((t = terrainHit(h))) return { ...t, cell: t.cell.id ? cellsByID.get(t.cell.id) : t.cell, point: h.point }
+      if ((t = terrainHit(h))) {
+        const padded = !groundOnly && !opt.passThrough && nearTiny(e, b, h.distance)
+        return padded || { ...t, cell: t.cell.id ? cellsByID.get(t.cell.id) : t.cell, point: h.point }
+      }
+    }
+    if (!groundOnly && !opt.passThrough) {
+      const padded = nearTiny(e, b, Infinity)
+      if (padded) return padded
     }
     let p = ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -Number(opt.floor ?? 0)), new T.Vector3())
     return p ? { x: Math.round(p.x), z: Math.round(p.z), y: p.y, point: p, face: 'top' } : null
@@ -250,6 +408,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     readout.textContent = 'Height ' + (amount > 0 ? '+' : '') + Number(amount.toFixed(3))
   }
   function cancel() {
+    liftDial?.cancel()
     if (stroke) preview(0)
     const last = capturing
     stroke = drag = capturing = hoverEvent = null
@@ -357,6 +516,10 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   // Leaving a session must discard its geometry and labels, including any
   // cached private items. Keep the WebGL context for the next world.
   function clear() {
+    liftDial?.show(null)
+    drawGuide(null)
+    tiny = []
+    for (const map of [falling, followers, effectAnchors, rings]) map.clear()
     interactions = 0
     cancel()
     orbit.enabled = false
@@ -385,12 +548,13 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     if (w?.id !== world.id || w?.rev !== world.rev || (!settings.aiming && !capturing)) trace()
     get = resolve
     opt = settings
+    trackFalls(world)
     w = world
-    itemsByID = new Map(w.items.map((i) => [i.id, i]))
     cellsByID = new Map(w.cells.map((c) => [c.id, c]))
     const constrained = (navigator.deviceMemory || 8) <= 3 || (navigator.hardwareConcurrency || 8) < 4
     if (settings.quality === 'auto' && (constrained || w.items.length > 280)) opt = { ...settings, quality: 'low' }
     size()
+    opt.shownSet = new Set(opt.shownCovers || [])
     gl.shadowMap.enabled = opt.quality !== 'low'
     gl.shadowMap.autoUpdate = false
     gl.shadowMap.needsUpdate = true
@@ -410,11 +574,15 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       opt.epoch,
       opt.build,
       opt.quality,
+      opt.waterView,
+      opt.waterClarity,
       opt.reducedMotion,
     ])
     if (key !== terrainKey) {
       dispose(terrain)
       terrain = buildTerrain(w, get, opt)
+      effectAnchors.clear()
+      for (const group of terrain.children) if (group.userData.itemId) effectAnchors.set(group.userData.itemId, group)
       scene.add(terrain)
       terrainKey = key
     } else terrain.userData.setGrid(opt.grid ?? 0.24)
@@ -424,12 +592,13 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     for (let i of w.items) {
       const d = get(i.asset, i.pin)
       if (!d || d.kind === 'effect') continue
+      if (canEnlarge(i, d)) tiny.push({ i, h: 0.46 * (d.bodyHeight ?? 0.7) * (i.scale || 1) })
       if (batch && i.role !== 'pc') {
         repeated.push(i)
         continue
       }
       // Translating or turning a model never needs a geometry rebuild.
-      const { x, y, z, rot, scale, ...appearance } = i
+      const { x, y, z, rot, scale, anchorMode, offsetY, fallTime, fallID, ...appearance } = i
       const key = JSON.stringify([d, appearance, opt.epoch, opt.quality])
       let stored = cache.get(i.id),
         m
@@ -485,6 +654,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         l.spread < 355
           ? new T.SpotLight(l.tint, l.intensity * 5, l.range, (l.spread * Math.PI) / 360, 0.4, l.falloff)
           : new T.PointLight(l.tint, l.intensity * 3.2, l.range, l.falloff)
+      p.userData.owner = l.id
+      p.userData.dy = l.y - itemsByID.get(l.id).y
       p.position.copy(vec(l))
       if (p.target) {
         let a = ((l.rot || 0) * Math.PI) / 180
@@ -494,9 +665,19 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       points.add(p)
     }
     scene.fog = new T.FogExp2(
-      w.weather === 'fog' ? 0xd0dbcd : 0x789b9b,
+      opt.waterView === 'under' ? 0x317b83 : w.weather === 'fog' ? 0xd0dbcd : 0x789b9b,
       w.weather === 'fog' ? 0.038 : (w.fog ?? 0.1) * 0.043,
     )
+    if (opt.waterView === 'under') {
+      // The same camera height is used in every mode. Keep the current
+      // target legible, even on a zoomed-out overhead projection.
+      scene.fog.density = 0.032 + 0.039 * (1 - (opt.waterClarity ?? 0.65))
+      sky.color.set(0xc1f7fb)
+      sky.groundColor.set(0x79aeb9)
+    } else {
+      sky.color.set(0xfffaef)
+      sky.groundColor.set(0xb4b6ac)
+    }
     fogStrength = scene.fog.density
   }
   function line(path, col, dashed = false, parent = marks) {
@@ -571,7 +752,18 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   }
   function transform(id, at) {
     dense.transform(id, at)
-    const m = cache.get(id)?.m
+    const m = cache.get(id)?.m || effectAnchors.get(id)
+    if (Number.isFinite(at.x)) {
+      rings.get(id)?.position.copy(vec(at, 0.06))
+      for (const p of points.children)
+        if (p.userData.owner === id) {
+          p.position.copy(vec(at, p.userData.dy))
+          if (p.target) {
+            const a = ((at.rot ?? itemsByID.get(id)?.rot ?? 0) * Math.PI) / 180
+            p.target.position.set(p.position.x + Math.sin(a), p.position.y - 0.5, p.position.z + Math.cos(a))
+          }
+        }
+    }
     if (m) {
       if (Number.isFinite(at.x)) m.position.set(at.x, at.y, at.z)
       if (Number.isFinite(at.rot)) m.rotation.y = (at.rot * Math.PI) / 180
@@ -666,6 +858,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     for (let el of [...marks.children]) dispose(el)
     labels.replaceChildren()
     readout = null
+    rings.clear()
+    drawGuide(liftPreview || (!opt.aiming && itemsByID.get(opt.selected)), !!liftPreview)
     const ranks = new Map((opt.ordered || []).map((id, n) => [id, n]))
     const extras = []
     for (let i of w.items) {
@@ -685,11 +879,21 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
           extras.push({ item: i, col })
           continue
         }
-        ring(i, sel ? 0.62 : 0.45, col, sel)
+        const d = get(i.asset, i.pin) || {}
+        const radius = Math.max(
+          0.13,
+          Math.min(
+            16,
+            Math.max(i.baseWidth ?? d.baseWidth ?? 1, i.baseDepth ?? d.baseDepth ?? 1) *
+              ((i.fixedBase ?? d.fixedBase) ? 1 : i.scale || 1) *
+              (sel ? 0.62 : 0.45),
+          ),
+        )
+        rings.set(i.id, ring(i, radius, col, sel))
         if (sel || i.private || i.hidden || opt.highlights?.includes(i.role) || (opt.names && i.role === 'pc'))
           ownedLabel(
             i,
-            1.4 * (i.scale || 1),
+            Math.max(0.28, (d.bodyHeight ? d.bodyHeight + 0.19 : 1.4) * (i.scale || 1)),
             (order >= 0 ? order + 1 + ' · ' : '') +
               (i.private || i.hidden ? '◆ ' : '') +
               (i.name || get(i.asset)?.name || 'Piece'),
@@ -717,7 +921,9 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         [-1, 1],
       ].map(([x, z]) => [
         c.x + x * 0.49,
-        (c.liquid ? c.level : heightAt(c, c.x + x * 0.49, c.z + z * 0.49)) + 0.04,
+        (c.liquid && !c.hideWater && !cellsByID.get(c.id)?.hideWater && (!opt.waterView || opt.waterView === 'above')
+          ? c.level
+          : heightAt(c, c.x + x * 0.49, c.z + z * 0.49)) + 0.04,
         c.z + z * 0.49,
       ])
       const lower = c.base ?? Math.min(-1, c.y - 0.1)
@@ -763,7 +969,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
           [1, -1],
           [1, 1],
           [-1, 1],
-        ].map(([x, z]) => [tile.x + x * 0.475, y, tile.z + z * 0.475])
+        ].map(([x, z]) => [tile.x + x * 0.475 * (tile.width ?? 1), y, tile.z + z * 0.475 * (tile.depth ?? 1)])
         if (tile.conflict) {
           quad(corners, blocked, blockedLines)
           blockedLines.push(...corners[0], ...corners[2], ...corners[1], ...corners[3])
@@ -779,7 +985,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       const p = opt.activePick
       const tile = cellsByID.get(p.cellId)
       let normal
-      if (p.face === 'top' && tile?.corners && !tile.liquid) {
+      if (p.face === 'top' && tile?.corners && (!tile.liquid || p.bed)) {
         const [nw, ne, se, sw] = tile.corners
         normal = (
           p.x - tile.x > p.z - tile.z ? new T.Vector3(nw - ne, 1, ne - se) : new T.Vector3(sw - se, 1, nw - sw)
@@ -833,7 +1039,11 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     arranged = true
     cam.updateMatrixWorld()
     pieces.updateMatrixWorld()
-    const f = opt.activePick || itemsByID.get(opt.selected) || orbit.target
+    const f =
+      liftPreview ||
+      opt.activePick ||
+      itemsByID.get(opt.selected) ||
+      (opt.cut && opt.waterView === 'under' ? terrain.userData.diveTarget(orbit.target) : orbit.target)
     const target = vec(f, f.cellId ? 0.02 : 0.35)
     const distance = cam.position.distanceTo(target)
     const r =
@@ -841,10 +1051,13 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         ? new T.Raycaster(cam.position, target.clone().sub(cam.position).normalize(), 0, distance - 0.04)
         : null
     const ids = new Set(r ? r.intersectObjects(pieces.children, true).map((h) => h.object.userData.itemId) : [])
-    terrain.userData.setFocus?.(opt.cut ? f : null, 2.1, cam.position)
+    terrain.userData.setFocus?.(opt.cut ? f : null, 2.1, cam.position, opt.shownSet)
     dense.frame(cam, canvas.clientHeight, opt, r)
     const distanceToMap = cam.position.distanceTo(orbit.target)
-    scene.fog.density = fogStrength * Math.min(1, 55 / distanceToMap)
+    scene.fog.density =
+      opt.waterView === 'under'
+        ? Math.min(fogStrength, (0.42 + 0.35 * (1 - (opt.waterClarity ?? 0.65))) / Math.max(1, distanceToMap))
+        : fogStrength * Math.min(1, 55 / distanceToMap)
     // Preserve a small visible centre on the whole-map view, even when
     // individual grid squares are only a few screen pixels wide.
     if (localPin) {
@@ -855,7 +1068,12 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     }
     refreshHighlights?.(distanceToMap > 74)
     for (let [id, { m }] of cache) {
-      const active = ids.has(id) && id !== opt.selected && id !== f.itemId && itemsByID.get(id)?.role !== 'pc'
+      const active =
+        ids.has(id) &&
+        !opt.shownSet?.has(id) &&
+        id !== opt.selected &&
+        id !== f.itemId &&
+        itemsByID.get(id)?.role !== 'pc'
       if (active === !!m.userData.faded) continue
       m.userData.faded = active
       m.traverse((n) => {
@@ -872,6 +1090,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     if (!terrain || document.hidden) return
     orbit.update()
     if (ms - prevFrame < (opt.quality === 'low' ? 32 : 16) - 1) return
+    if (falling.size) animateFalls(ms)
     if (
       !dirty &&
       (opt.reducedMotion || !terrain.userData.animated || ms - prevFrame < (opt.quality === 'low' ? 60 : 33))
@@ -915,8 +1134,14 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   return {
     clear,
     show,
+    elevate(i) {
+      liftDial?.show(i)
+    },
     hit(x, y, groundOnly = false) {
       return aim({ clientX: x, clientY: y }, groundOnly)
+    },
+    animating(id) {
+      return falling.has(id)
     },
     stats() {
       return { ...dense.stats(), ...drawInfo, individual: cache.size, tiles: cellsByID.size }
@@ -944,6 +1169,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     snap,
     setCam,
     mark(o) {
+      if (o.shownCovers && o.shownCovers !== opt.shownCovers) opt.shownSet = new Set(o.shownCovers)
       Object.assign(opt, o)
       highlight()
     },

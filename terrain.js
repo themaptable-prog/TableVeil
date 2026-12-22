@@ -160,7 +160,7 @@ function terrainMaterial(uniforms, liquid) {
     vertexColors: true,
     side: T.DoubleSide,
     transparent: liquid,
-    depthWrite: true,
+    depthWrite: !liquid || uniforms.tvWaterView.value === 0,
   })
   // Water is one thin sheet. Drawing separate front and back passes can double the
   // cost of every frame on mobile without adding any useful transparency ordering.
@@ -175,6 +175,8 @@ function terrainMaterial(uniforms, liquid) {
       varying vec3 tvInk;
       uniform float tvClock;
       uniform float tvGrid;
+      uniform float tvWaterView;
+      uniform float tvClarity;
       uniform float tvRain;
       uniform float tvGust;
     `
@@ -263,6 +265,16 @@ function terrainMaterial(uniforms, liquid) {
         totalEmissiveRadiance+=diffuseColor.rgb*(style>11.5?.38:.048)+glint*(.07+glare*.33)*light;
       }
       diffuseColor.a=tvKind.w<0.?1.:clamp(fract(tvKind.w)*2.+surf*.14,0.,1.);
+      if(tvWaterView>.5){
+        // Inspect the bed through the ripples without painting the grid twice.
+        diffuseColor.a*=mix(.63,.16,tvClarity);
+        cellLine=0.;
+      }else if(style==10.){
+        // Keep authored opacity at the neutral preference. Clarity only
+        // changes the local display, never the scene's visibility rules.
+        float amount=tvClarity-.65;
+        diffuseColor.a=amount<0.?mix(diffuseColor.a,1.,-1.32*amount):diffuseColor.a*(1.-1.83*amount);
+      }
       `
           : `
       bool sidewall=tvKind.x<0.;
@@ -420,7 +432,28 @@ function terrainMaterial(uniforms, liquid) {
       diffuseColor.rgb=mix(diffuseColor.rgb,tvInk,ink);
       diffuseColor.rgb*=max(.22,1.+paint*(.57+.77*tvKind.w));
       totalEmissiveRadiance+=tvInk*shine*detail;
-      if(tvKind.z>.5 && tvKind.y>tvPos.y)cellLine=0.;
+      if(tvKind.z>.5 && tvKind.y>tvPos.y){
+        if(tvWaterView<.5)cellLine=0.;
+        else{
+          // Refracted light is in continuous world coordinates, even over
+          // sloping bottoms and neighbouring chunks at different depths.
+          float depth=tvKind.y-tvPos.y;
+          float haze=1.-exp(-depth*mix(.26,.065,tvClarity));
+          vec2 bedUV=uvG+depth*vec2(.14,.2);
+          float t=tvClock*.28;
+          float warp=tvNoise(bedUV*.95+vec2(t,-.6*t));
+          float caustic=abs(tvNoise(bedUV*1.85+warp+vec2(-.4*t,t))-.49);
+          float ribbon=(1.-smoothstep(.0,.083,caustic))*detail*(1.-haze*.65);
+          vec3 waterTint=mix(vec3(.27,.84,.88),vec3(.07,.43,.64),haze);
+          diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*waterTint,.37+.52*haze);
+          if(tvWaterView>1.5){
+            float lum=dot(diffuseColor.rgb,vec3(.26,.58,.16));
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.008,.075,.122)+lum*vec3(.12,.76,1.14),.45+.26*haze);
+          }
+          diffuseColor.rgb+=vec3(.052,.125,.105)*ribbon;
+          totalEmissiveRadiance+=vec3(.004,.025,.028)*(.6+haze);
+        }
+      }
       `
       }
       if(tvKind.x>0.)diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.99,.93,.71),tvGrid*.6*cellLine);
@@ -612,7 +645,7 @@ function cutaway(batches, pitch, occluded, at) {
     if (hide) occluded.add(b.cell)
     else occluded.delete(b.cell)
   }
-  return (pt, radius = 4, camera) => {
+  return (pt, radius = 4, camera, shown) => {
     if (!pt && !current.size) return
     next.clear()
     if (pt && radius > 0) {
@@ -640,7 +673,7 @@ function cutaway(batches, pitch, occluded, at) {
         const t = span > 1e-8 ? clamp((ox * dx + oz * dz) / span, 0, 1) : 0
         if ((ox - t * dx) ** 2 + (oz - t * dz) ** 2 > margin * margin) continue
         for (const b of sector.blocks) {
-          if (active != null && b.cell.id === active) continue
+          if ((active != null && b.cell.id === active) || shown?.has(b.cell.id)) continue
           const bx = b.x - x,
             bz = b.z - z
           if (
@@ -690,6 +723,8 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
   const short = options.quality === 'low',
     large = world.cells.length > 3800
   const uniforms = {
+    tvWaterView: { value: options.waterView === 'under' ? 2 : options.waterView === 'through' ? 1 : 0 },
+    tvClarity: { value: clamp(num(options.waterClarity, 0.65), 0.1, 1) },
     tvGrid: { value: clamp(num(options.grid, 0.24), 0, 1) },
     tvClock: { value: 0 },
     tvRain: {
@@ -708,6 +743,7 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
   const timeSteps = []
   const occluded = new Set()
   const batches = new Map()
+  const bubbles = []
   // At most 20×20 columns per VBO on large maps. Keep a compact room in one
   // draw call. Splitting large maps lets Three reject off-camera chunks and
   // lets the raycaster use its bounds test before doing any triangle work.
@@ -754,7 +790,9 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
       surf = definition(cell.faces?.top || cell.mat || 'grass')
     const liquid = !cell.openTop && cell.liquid ? definition(cell.liquid === true ? 'water' : cell.liquid) : null
     const level = liquid ? plane(cell) : null
-    const max = cell.openTop ? Infinity : Math.max(...heights, level ?? -Infinity)
+    // A column of liquid isn't a solid obstruction. A swimmer's viewing
+    // ray should never excavate a hole in the bed beneath its own feet.
+    const max = cell.openTop ? Infinity : Math.max(...heights)
     const min = cell.openBottom ? -Infinity : base
     const data = { cell, x, y, z, base, heights, surf, liquid, level, max, min }
     const cx = Math.floor(x / pitch),
@@ -842,7 +880,7 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
         const surfaceInfo = [
           surf.type,
           liquid ? level : surf.liquid ? Math.max(...heights) + 0.02 : 0,
-          liquid || surf.liquid ? 1 : 0,
+          !cell.hideWater && (liquid || surf.liquid) ? 1 : 0,
           surf.rough,
         ]
         if (!blended) {
@@ -909,7 +947,20 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
         ])
           ground.tri(pointsB[a], pointsB[b], pointsB[c], C, C, C, bottomRef, meta, [-lower.type, 0, 0, lower.rough])
       }
-      if (!cell.openTop && (liquid || surf.liquid)) {
+      if (!cell.hideWater && options.waterView === 'under' && liquid) {
+        animated = true
+        // A sparse stream starts on the bed and ends at the waterline or
+        // nearest solid above. Reduced motion keeps only the static refraction.
+        if (liquid.type === WATER && !options.reducedMotion && hash(x, z, 99) < (short ? 0.24 : 0.43)) {
+          const X = x + 0.55 * (hash(x, z, 92) - 0.5),
+            Z = z + 0.55 * (hash(x, z, 98) - 0.5)
+          const Y = heightAt(cell, X, Z) + 0.05
+          let cap = level
+          for (const other of at(x, z)) if (other !== data && other.base > Y) cap = Math.min(cap, other.base)
+          if (cap > Y + 0.38) bubbles.push(X, Y, Z, cap - Y, salt)
+        }
+      }
+      if (!cell.openTop && !cell.hideWater && options.waterView !== 'under' && (liquid || surf.liquid)) {
         const d = liquid || surf,
           info = d.d,
           tint = d.color,
@@ -982,6 +1033,9 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
     if (water.faces.length) {
       const mesh = water.mesh((waterMaterial ??= terrainMaterial(uniforms, true)), occluded)
       group.add(mesh)
+      // The translucent skin remains visible in Through mode, but taps,
+      // marker rays, and dragging all land on the actual bed geometry.
+      if (options.waterView === 'through') mesh.raycast = () => {}
       batch.w = mesh.geometry.index
       animated = true
     }
@@ -992,6 +1046,19 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
   }
   const extent = stacks.size ? { minX, minZ, maxX, maxZ, maxY } : { minX: -2, maxX: 2, minZ: -2, maxZ: 2, maxY: 0 }
   addEffects(group, world, getDef, options, timeSteps, extent, at)
+  if (bubbles.length) bubbleStream(group, bubbles, uniforms.tvClock)
+  group.userData.diveTarget = (p) => {
+    // An unselected overhead camera may be aimed at a deck. Peel back
+    // the local obstruction in underwater mode without moving the camera.
+    let bed = null
+    for (const b of at(Math.round(p.x), Math.round(p.z))) {
+      if (!b.liquid || b.cell.hideWater || b.cell.openTop || b.level > p.y + 0.05) continue
+      if (!bed || b.level > bed.level) bed = b
+    }
+    if (!bed) return p
+    const y = heightAt(bed.cell, p.x, p.z)
+    return y < bed.level - 0.02 ? { x: p.x, z: p.z, y, cellId: bed.cell.id } : p
+  }
   group.userData.animated = animated || timeSteps.length > 0
   group.userData.setGrid = (v) => (uniforms.tvGrid.value = clamp(num(v), 0, 1))
   group.userData.setFocus = cutaway(batches, chunked ? pitch : Infinity, occluded, at)
@@ -1000,6 +1067,54 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
     for (const step of timeSteps) step(t)
   }
   return group
+}
+
+// One transparent GPU draw for the whole region. No scene nodes or CPU
+// transforms per bubble. Never considered by touch picking or character sight.
+function bubbleStream(group, vertices, clock) {
+  const geometry = new T.BufferGeometry()
+  const data = new T.InterleavedBuffer(new Float32Array(vertices), 5)
+  geometry.setAttribute('position', new T.InterleavedBufferAttribute(data, 3, 0))
+  geometry.setAttribute('tvColumn', new T.InterleavedBufferAttribute(data, 2, 3))
+  const uniforms = { time: clock, pixels: { value: 720 } }
+  const material = new T.ShaderMaterial({
+    depthWrite: false,
+    transparent: true,
+    uniforms,
+    vertexShader: `
+      attribute vec2 tvColumn;
+      uniform float time;
+      uniform float pixels;
+      varying float opacity;
+      void main(){
+        float seed=tvColumn.y;
+        float phase=fract(seed*9.7 + time*(.28+.34*seed)/max(.8,tvColumn.x));
+        vec3 p=position;
+        p.y+=tvColumn.x*phase;
+        p.xz+=vec2(sin(time*1.73+seed*12.),cos(time*1.21+seed*18.))*.082;
+        vec4 mv=modelViewMatrix*vec4(p,1.);
+        gl_Position=projectionMatrix*mv;
+        float size=pixels*projectionMatrix[1][1]*(.009+seed*.016)/max(.1,-mv.z);
+        gl_PointSize=clamp(size,1.7,13.);
+        opacity=smoothstep(.0,.16,phase)*(1.-smoothstep(.84,1.,phase))*smoothstep(.55,2.,size);
+      }`,
+    fragmentShader: `
+      varying float opacity;
+      void main(){
+        vec2 q=gl_PointCoord-.5;
+        float arc=1.-smoothstep(.035,.142,abs(length(q)-.34));
+        float dotLight=1.-smoothstep(0.,.18,length(q+vec2(.14,.18)));
+        gl_FragColor=vec4(.77,.99,1.,opacity*(.29*arc+.58*dotLight));
+      }`,
+  })
+  const obj = new T.Points(geometry, material)
+  obj.frustumCulled = false
+  obj.raycast = () => {}
+  obj.onBeforeRender = (r) => {
+    uniforms.pixels.value = r.domElement.height || 720
+  }
+  obj.renderOrder = 3
+  group.add(obj)
 }
 
 // One GPU particle batch per effect. Time is the only vertex data that changes.
@@ -1431,7 +1546,7 @@ function addEffects(group, world, getDef, options, steps, extent, at) {
     if (d?.kind === 'effect') effect(item, d, false, ++idx)
   }
   const weather = world.weather
-  if (weather && weather !== 'clear' && world.cells.length) {
+  if (weather && weather !== 'clear' && world.cells.length && options.waterView !== 'under') {
     effect(
       { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, y: 0, asset: weather, shape: weather, on: true },
       getDef(weather) || {},

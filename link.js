@@ -9,7 +9,7 @@ const alpha = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
   // Keep room and QR discovery stable. Negotiate the new state protocol
   // during admission so older players see an actionable update message.
   wire = 1,
-  protocol = 2,
+  protocol = 3,
   slice = 3500,
   max = 16 * 1024 * 1024
 const rand = (n = 20) =>

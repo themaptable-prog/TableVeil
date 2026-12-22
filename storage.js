@@ -1,6 +1,7 @@
 // Only the host persists a private scene. No scene or backup is ever sent to a service.
 import { zipSync, unzipSync } from './vendor/fflate.js'
 import { refs, sameContent } from './registry.js'
+import { packAtlas, unpackAtlas, atlasDependencies, atlasEdits, atlasStored, verifyAtlas } from './atlas.js'
 import { validBounds, cloneData } from './volume.js'
 const scope = 'TableVeil.worlds.1:' + new URL('.', import.meta.url).pathname
 const fallback = scope + ':'
@@ -17,11 +18,89 @@ const request = (req) =>
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
   })
+// The small index lets Home show inactive worlds without hydrating all of
+// their geometry. Old site data stays in the original 'worlds' object store.
+const regionUsage = new WeakMap()
+function usage(w) {
+  if (w.atlas) {
+    const counts = Object.create(null)
+    for (const region of Object.values(w.atlas.regions)) {
+      let impact = regionUsage.get(region)
+      if (!impact) {
+        impact = usage({
+          items: Object.values(region.items).filter(Boolean),
+          cells: Object.values(region.cells).filter(Boolean),
+        })
+        regionUsage.set(region, impact)
+      }
+      for (const [id, n] of Object.entries(impact)) counts[id] = (counts[id] || 0) + n
+    }
+    return counts
+  }
+  const counts = Object.create(null)
+  const add = (id) => {
+    if (typeof id === 'string') counts[id] = (counts[id] || 0) + 1
+  }
+  const scene = w
+  for (const i of scene.items) {
+    add(i.asset)
+    if (i.weapon !== i.asset) add(i.weapon)
+    if (i.armour !== i.asset && i.armour !== i.weapon) add(i.armour)
+  }
+  for (const c of scene.cells) {
+    add(c.mat)
+    if (c.liquid !== c.mat) add(c.liquid)
+    if (c.faces) for (const f of new Set(Object.values(c.faces))) if (f !== c.liquid && f !== c.mat) add(f)
+  }
+  return counts
+}
+export function assetImpact(w, id) {
+  const counts = w.summary ? w.usage : usage(w)
+  return Object.hasOwn(counts, id) ? counts[id] : 0
+}
+export function worldSummary(w) {
+  if (w.summary) return w
+  return {
+    id: w.id,
+    name: w.name,
+    rev: w.rev,
+    unit: w.unit,
+    summary: true,
+    usage: usage(w),
+    ...(w.atlas
+      ? {
+          atlas: {
+            size: w.atlas.size,
+            blank: w.atlas.blank,
+            x: w.atlas.x,
+            z: w.atlas.z,
+            cells: w.atlas.cells,
+            items: w.atlas.items,
+          },
+        }
+      : {}),
+    cells: { length: w.atlas?.cells ?? w.cells.length },
+    items: { length: w.atlas?.items ?? w.items.length },
+  }
+}
 let ready
 function open() {
   return (ready ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(scope, 1)
-    req.onupgradeneeded = () => req.result.createObjectStore('worlds', { keyPath: 'id' })
+    const req = indexedDB.open(scope, 2)
+    req.onupgradeneeded = () => {
+      const db = req.result
+      if (!db.objectStoreNames.contains('worlds')) db.createObjectStore('worlds', { keyPath: 'id' })
+      const index = db.createObjectStore('index', { keyPath: 'id' })
+      db.createObjectStore('regions')
+      const cursor = req.transaction.objectStore('worlds').openCursor()
+      cursor.onsuccess = () => {
+        const row = cursor.result
+        if (!row) return
+        const { id, time, world } = row.value
+        if (world) index.put({ id, time, world: worldSummary(world) })
+        row.continue()
+      }
+    }
     req.onsuccess = () => {
       req.result.onversionchange = () => {
         req.result.close()
@@ -52,28 +131,50 @@ function ordered(job) {
   queue = result.catch(() => {})
   return result
 }
+// A database save retains references to the current and previous region
+// revisions. A tiny edit writes a single changed region and both headers in
+// one transaction. Interrupted writes can never create a half-saved world.
+const keyFor = (id, k, stamp) => String(id) + '#' + k + '#' + stamp
+function indexedWorld(w, objects) {
+  if (!w?.atlas || w.atlas.indexed) return w
+  const regions = {}
+  for (const [k, v] of Object.entries(w.atlas.regions)) {
+    const key = keyFor(w.id, k, v.stamp)
+    objects.set(key, v)
+    regions[k] = key
+  }
+  return { ...w, atlas: { ...w.atlas, indexed: true, regions } }
+}
+function regionKeys(w) {
+  return w?.atlas?.indexed ? Object.values(w.atlas.regions) : []
+}
 async function write(id, world) {
   const db = await open()
-  const create = (prev) => {
+  const create = (prev, next) => {
     const unchanged =
-      prev?.world && prev.world.rev === world.rev && JSON.stringify(prev.world) === JSON.stringify(world)
+      prev?.world &&
+      prev.world.rev === next.rev &&
+      (JSON.stringify(prev.world) === JSON.stringify(next) ||
+        (prev.world.atlas &&
+          next.atlas &&
+          JSON.stringify({ ...prev.world, atlas: { ...prev.world.atlas, x: next.atlas.x, z: next.atlas.z } }) ===
+            JSON.stringify(next)))
     lastTime = Math.max(Date.now(), lastTime + 1, (prev?.time || 0) + 1)
-    return { id, world, time: lastTime, previous: unchanged ? prev.previous : prev?.world || null }
+    return { id, world: next, time: lastTime, previous: unchanged ? prev.previous : prev?.world || null }
   }
   if (!db) {
-    if (world) localStorage.setItem(fallback + id, JSON.stringify(create(readLocal(id))))
+    if (world) localStorage.setItem(fallback + id, JSON.stringify(create(readLocal(id), world)))
     else localStorage.removeItem(fallback + id)
     return
   }
+  const summary = world && worldSummary(world)
   await new Promise((resolve, reject) => {
-    const tx = db.transaction('worlds', 'readwrite'),
-      store = tx.objectStore('worlds')
+    const tx = db.transaction(['worlds', 'index', 'regions'], 'readwrite'),
+      store = tx.objectStore('worlds'),
+      index = tx.objectStore('index'),
+      regions = tx.objectStore('regions')
     tx.oncomplete = resolve
     tx.onabort = () => reject(tx.error || new Error('The world could not be saved.'))
-    if (!world) {
-      store.delete(id)
-      return
-    }
     const read = store.get(id)
     read.onsuccess = () => {
       let prev = read.result
@@ -81,41 +182,99 @@ async function write(id, world) {
         try {
           prev = readLocal(id)
         } catch {}
-      store.put(create(prev))
+      const oldKeys = new Set([...regionKeys(prev?.world), ...regionKeys(prev?.previous)])
+      if (!world) {
+        for (const k of oldKeys) regions.delete(k)
+        store.delete(id)
+        index.delete(id)
+        return
+      }
+      const objects = new Map(),
+        next = indexedWorld(world, objects)
+      const row = create(prev, next)
+      row.previous = indexedWorld(row.previous, objects)
+      const keep = new Set([...regionKeys(row.world), ...regionKeys(row.previous)])
+      for (const key of oldKeys) if (!keep.has(key)) regions.delete(key)
+      for (const [k, v] of objects) if (!oldKeys.has(k)) regions.put(v, k)
+      store.put(row)
+      index.put({ id, time: row.time, world: summary })
     }
   })
   try {
     localStorage.removeItem(fallback + id)
   } catch {}
 }
-export async function loadWorlds() {
+async function readWorld(id, field = 'world') {
+  const db = await open()
+  let cached
+  try {
+    cached = readLocal(id)
+  } catch {}
+  if (!db) return unpackAtlas(cached?.[field]) || null
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['worlds', 'regions'])
+    const read = tx.objectStore('worlds').get(id)
+    tx.onabort = () => reject(tx.error || new Error('Could not read world.'))
+    let data
+    read.onsuccess = () => {
+      const row = !read.result || cached?.time > read.result.time ? cached : read.result
+      data = row?.[field]
+      if (!data?.atlas?.indexed) return
+      const a = data.atlas
+      delete a.indexed
+      const chunks = tx.objectStore('regions')
+      for (const [k, key] of Object.entries(a.regions)) {
+        const q = chunks.get(key)
+        q.onsuccess = () => {
+          if (!q.result) {
+            reject(Error('A saved region is missing. Try Previous save.'))
+            tx.abort()
+            return
+          }
+          a.regions[k] = q.result
+        }
+      }
+    }
+    tx.oncomplete = () => {
+      try {
+        resolve(unpackAtlas(data) || null)
+      } catch (err) {
+        reject(err)
+      }
+    }
+  })
+}
+export async function loadWorld(id) {
+  await queue
+  return readWorld(id)
+}
+export async function loadWorlds(lightweight = false) {
   await queue
   const db = await open(),
-    rows = new Map(localList().map((r) => [r.id, r]))
+    rows = new Map(localList().map((r) => [r.id, { ...r, world: worldSummary(r.world) }]))
   if (db)
-    for (const r of await request(db.transaction('worlds').objectStore('worlds').getAll()))
+    for (const r of await request(db.transaction('index').objectStore('index').getAll()))
       if (!rows.has(r.id) || r.time >= rows.get(r.id).time) rows.set(r.id, r)
-  return [...rows.values()].sort((a, b) => b.time - a.time).map((r) => r.world)
+  const entries = [...rows.values()].sort((a, b) => b.time - a.time)
+  if (!entries.length) return []
+  if (lightweight) {
+    const active = await readWorld(entries[0].id)
+    return [active, ...entries.slice(1).map((r) => r.world)].filter(Boolean)
+  }
+  return (await Promise.all(entries.map((r) => readWorld(r.id)))).filter(Boolean)
 }
 export async function saveWorld(world) {
-  check(world?.id, 'This world needs an ID.')
-  const copy = cloneData(world)
-  return ordered(() => write(copy.id, copy))
+  check(world?.id && !world.summary, 'Choose a loaded world first.')
+  const data = world.atlas ? packAtlas(world) : cloneData(world)
+  return ordered(() => write(data.id, data))
 }
 export async function deleteWorld(id) {
   return ordered(() => write(id, null))
 }
 export async function previousWorld(id) {
   await queue
-  const db = await open()
-  let row = db ? await request(db.transaction('worlds').objectStore('worlds').get(id)) : null
-  if (!row)
-    try {
-      row = readLocal(id)
-    } catch {}
-  return row?.previous || null
+  return readWorld(id, 'previous')
 }
-
 const MB = 1024 * 1024
 const idPattern = /^[A-Za-z0-9_.:-]{1,180}$/
 const isID = (v) =>
@@ -137,17 +296,25 @@ function validateData(o, depth = 0) {
     validateData(o[key], depth + 1)
   }
 }
+function rows(w) {
+  return w.atlas ? atlasEdits(w.atlas) : w
+}
 function validate(w) {
   check(
     w && Array.isArray(w.items) && Array.isArray(w.cells) && typeof w.name === 'string' && w.name.length <= 180,
     'Missing world data.',
   )
-  check(w.items.length <= 30000 && w.cells.length <= 100000, 'This world is too large for the current release.')
+  if (w.atlas) {
+    check(!w.atlas.indexed && !w.items.length && !w.cells.length, 'An atlas archive must contain sparse regions.')
+    verifyAtlas(w.atlas)
+  } else
+    check(w.items.length <= 30000 && w.cells.length <= 100000, 'This world is too large for the current release.')
+  const data = rows(w)
   validateData(w)
   check(Number.isFinite(w.unit) && w.unit > 0 && w.unit < 100000, 'Invalid grid scale.')
   const all = new Set(),
-    items = new Map(w.items.map((i) => [i.id, i]))
-  for (const o of [...w.cells, ...w.items]) {
+    items = new Map(data.items.map((i) => [i.id, i]))
+  for (const o of [...data.cells, ...data.items]) {
     check(isID(o.id) && !all.has(o.id), 'Missing or repeated placement ID.')
     all.add(o.id)
     for (const k of ['x', 'y', 'z'])
@@ -167,21 +334,22 @@ function validate(w) {
     for (const k of ['color', 'accent', 'lightColor', 'skin', 'hair'])
       if (o[k]) check(/^#[a-f0-9]{3,8}$/i.test(o[k]), 'Invalid colour in world.')
   }
-  for (const c of w.cells) {
+  for (const c of data.cells) {
     check(isID(c.mat), 'Missing terrain material.')
     check(validBounds(c), 'Invalid block limits, slopes or open surfaces.')
     check(c.base == null || Math.abs(c.base) <= 10000, 'Invalid block height.')
   }
-  for (const item of w.items) {
+  for (const item of data.items) {
     check(isID(item.asset), 'Missing object definition.')
     for (const k of ['baseWidth', 'baseDepth']) {
       if (item[k] !== undefined)
-        check(Number.isInteger(item[k]) && item[k] >= 1 && item[k] <= 32, 'Invalid piece footprint.')
+        check(Number.isInteger(item[k] * 8) && item[k] >= 0.125 && item[k] <= 32, 'Invalid piece footprint.')
     }
+    if (item.fixedBase != null) check(typeof item.fixedBase === 'boolean', 'Invalid base setting.')
     let node = item,
       depth = 0
     while (node?.parent) {
-      node = items.get(node.parent)
+      node = items.get(node.parent) || (w.atlas && atlasStored(w.atlas, 'items', node.parent))
       check(node && ++depth < 50, 'An attached item has an invalid parent.')
     }
   }
@@ -196,26 +364,34 @@ function assetFields(w, visit, lookup = () => undefined) {
       if (next) o[k] = next
     }
   }
-  for (const c of w.cells) {
+  if (w.atlas) {
+    for (const original of atlasDependencies(w.atlas)) {
+      const id = w.atlas.aliases?.[original] || original
+      const next = visit(id)
+      if (next && next !== id) (w.atlas.aliases ??= {})[original] = next
+    }
+  }
+  const data = rows(w)
+  for (const c of data.cells) {
     map(c, 'mat')
     map(c, 'liquid')
     if (c.faces) for (const k of Object.keys(c.faces)) map(c.faces, k)
   }
-  for (const i of w.items) {
+  for (const i of data.items) {
     for (const k of ['asset', 'weapon', 'armour']) map(i, k)
     if (lookup(i.pose)?.kind === 'pose') map(i, 'pose')
   }
   if (lookup(w.weather)?.kind === 'effect') map(w, 'weather')
 }
 export async function exportWorld(world, registry) {
-  const w = validate(cloneData(world))
+  const w = validate(cloneData(packAtlas(world)))
   await registry.ready
   const aliases = new Map(),
     extras = [],
     ids = new Set(),
     pins = []
   // Preserve a second copy of a pinned historical model, including its linked parts.
-  for (const i of w.items)
+  for (const i of rows(w).items)
     if (i.pin && i.pin !== registry.get(i.asset)?.rev) {
       const d = registry.get(i.asset, i.pin)
       check(d, 'A pinned model is missing. Restore its library version first.')
@@ -240,10 +416,32 @@ export async function exportWorld(world, registry) {
     },
     (id) => registry.get(id),
   )
-  const files = { 'world.json': enc(w) }
+  // Generated blocks are reproducible from the versioned recipe. Each edited
+  // region gets its own checksummed entry instead of a huge JSON scene.
+  const files = {}
+  if (w.atlas) {
+    const regions = {}
+    for (const [key, data] of Object.entries(w.atlas.regions)) {
+      const name = 'regions/' + key + '.json'
+      files[name] = enc(data)
+      regions[key] = name
+    }
+    files['world.json'] = enc({ ...w, atlas: { ...w.atlas, regions } })
+  } else files['world.json'] = enc(w)
   if (ids.size || extras.length)
     files['library.tvpack'] = new Uint8Array(await (await registry.export([...ids], extras)).arrayBuffer())
-  const manifest = { format: 'TableVeil.World', schema: 1, exported: new Date().toISOString(), pins, hashes: {} }
+  const manifest = {
+    format: 'TableVeil.World',
+    schema: w.atlas ? 2 : 1,
+    exported: new Date().toISOString(),
+    pins,
+    hashes: {},
+  }
+  const bytes = Object.values(files).reduce((n, b) => n + b.length, 0)
+  check(
+    bytes <= 254 * MB && Object.values(files).every((b) => b.length <= 32 * MB),
+    'This world exceeds the private archive size limit.',
+  )
   for (const [name, data] of Object.entries(files)) manifest.hashes[name] = await digest(data)
   files['manifest.json'] = enc(manifest)
   check(
@@ -251,6 +449,7 @@ export async function exportWorld(world, registry) {
     'This world exceeds the backup size limit.',
   )
   const blob = new Blob([zipSync(files, { level: 3 })], { type: 'application/zip' })
+  check(blob.size <= 70 * MB, 'This world exceeds the private archive size limit.')
   const a = document.createElement('a')
   a.download =
     (w.name
@@ -267,14 +466,20 @@ export async function exportWorld(world, registry) {
 export async function importWorld(file, registry) {
   check(file?.size >= 22 && file.size <= 70 * MB, 'Choose a TableVeil .tvworld backup under 70 MB.')
   const paths = new Set()
+  let totalBytes = 0
   const files = unzipSync(new Uint8Array(await file.arrayBuffer()), {
     filter(e) {
       check(
-        ['world.json', 'manifest.json', 'library.tvpack'].includes(e.name) && !paths.has(e.name),
+        (['world.json', 'manifest.json', 'library.tvpack'].includes(e.name) ||
+          /^regions\/(?:0|[1-9][0-9]{0,3})\.json$/.test(e.name)) &&
+          !paths.has(e.name) &&
+          paths.size < 1027,
         'Unexpected file inside this world.',
       )
       check(
-        e.originalSize > 0 && e.originalSize <= (e.name === 'manifest.json' ? 2 : 32) * MB,
+        e.originalSize > 0 &&
+          e.originalSize <= (e.name === 'manifest.json' ? 2 : 32) * MB &&
+          (totalBytes += e.originalSize) <= 256 * MB,
         'Invalid size in world backup.',
       )
       paths.add(e.name)
@@ -284,14 +489,29 @@ export async function importWorld(file, registry) {
   check(files['manifest.json'] && files['world.json'], 'Missing world manifest or scene.')
   const meta = dec(files['manifest.json'])
   check(
-    meta?.format === 'TableVeil.World' && meta.schema === 1 && meta.hashes && Array.isArray(meta.pins),
+    meta?.format === 'TableVeil.World' && [1, 2].includes(meta.schema) && meta.hashes && Array.isArray(meta.pins),
     'Unknown world file version.',
   )
-  for (const name of ['world.json', 'library.tvpack']) {
-    if (!files[name] && !meta.hashes[name]) continue
-    check(files[name] && meta.hashes[name] === (await digest(files[name])), 'World backup failed integrity checks.')
-  }
-  const w = validate(dec(files['world.json']))
+  check(Object.keys(meta.hashes).length === paths.size - 1, 'Incomplete world archive.')
+  for (const name of paths)
+    if (name !== 'manifest.json') {
+      check(files[name] && meta.hashes[name] === (await digest(files[name])), 'World backup failed integrity checks.')
+    }
+  const w = dec(files['world.json'])
+  if (meta.schema === 2) {
+    check(
+      w?.atlas?.regions && typeof w.atlas.regions === 'object' && !Array.isArray(w.atlas.regions),
+      'Missing atlas region manifest.',
+    )
+    const list = Object.entries(w.atlas.regions)
+    check(list.length === paths.size - (files['library.tvpack'] ? 3 : 2), 'Atlas region count mismatch.')
+    for (const [k, name] of list) {
+      check(name === 'regions/' + k + '.json' && files[name], 'Missing atlas region.')
+      w.atlas.regions[k] = dec(files[name])
+      delete files[name]
+    }
+  } else check(![...paths].some((s) => s.startsWith('regions/')), 'Unexpected regions in a local world.')
+  validate(w)
   await registry.ready
   if (files['library.tvpack']) {
     const plan = await registry.inspect(new Blob([files['library.tvpack']]))
@@ -304,7 +524,7 @@ export async function importWorld(file, registry) {
       },
       (id) => incoming.get(id),
     )
-    for (const i of w.items)
+    for (const i of rows(w).items)
       if (i.pin) check(incoming.get(i.asset).rev === i.pin, 'Missing pinned revision in backup.')
     const retarget = new Map()
     for (const p of meta.pins) {
@@ -317,10 +537,10 @@ export async function importWorld(file, registry) {
       if (!original) continue
       if (sameContent(original, { ...embedded, id: original.id })) retarget.set(p.alias, p)
     }
-    const rows = plan.rows.filter((r) => !retarget.has(r.def.id))
-    const copies = plan.errors.length || rows.some((r) => r.status === 'older' || r.status === 'conflict')
-    const additions = rows.filter((r) => r.status === 'new').length
-    const updates = rows.filter((r) => r.status === 'update').length
+    const imports = plan.rows.filter((r) => !retarget.has(r.def.id))
+    const copies = plan.errors.length || imports.some((r) => r.status === 'older' || r.status === 'conflict')
+    const additions = imports.filter((r) => r.status === 'new').length
+    const updates = imports.filter((r) => r.status === 'update').length
     let map
     if (copies || updates || additions) {
       const text = copies
@@ -333,13 +553,13 @@ export async function importWorld(file, registry) {
           (updates ? 'Updates also affect other worlds that use these designs. ' : '') +
           'Restore it?'
       if (!window.confirm(text)) throw new Error('Restore cancelled.')
-      if (rows.length) {
-        const selected = { ...plan, rows }
+      if (imports.length) {
+        const selected = { ...plan, rows: imports }
         if (copies) map = await registry.restoreCopies(selected)
         else await registry.commit(selected)
       }
     }
-    for (const i of w.items) {
+    for (const i of rows(w).items) {
       if (retarget.has(i.asset)) {
         const p = retarget.get(i.asset)
         i.asset = p.id
@@ -358,5 +578,5 @@ export async function importWorld(file, registry) {
   })
   w.id = uid()
   w.rev = 1
-  return w
+  return unpackAtlas(w)
 }

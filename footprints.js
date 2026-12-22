@@ -50,6 +50,7 @@ const variation = new Set(['Wilds', 'Geology', 'Furnishings', 'Market', 'Buildin
 const maxBase = 32
 const num = (v, fallback) => (Number.isFinite(v) ? v : fallback)
 const dimension = (v, cap = maxBase) => Math.max(1, Math.min(cap, Math.round(num(v, 1))))
+const eighth = (v, cap = maxBase) => Math.max(0.125, Math.min(cap, Math.round(num(v, 1) * 8) / 8))
 const registered = (i, get) => (i.asset ? get?.(i.asset, i.pin) || {} : i)
 const positive = (v, fallback) => Math.max(0.001, num(v, fallback))
 const rad = Math.PI / 180
@@ -143,8 +144,8 @@ function resolve(d, i, get, seen) {
       ? assembly(d, i, get, seen || new Set(), w, h)
       : null
   return {
-    width: dimension(explicitWidth ?? assembled?.x.size ?? w),
-    depth: dimension(explicitDepth ?? assembled?.z.size ?? h),
+    width: eighth(explicitWidth ?? assembled?.x.size ?? w),
+    depth: eighth(explicitDepth ?? assembled?.z.size ?? h),
     offsetX: explicitWidth == null && assembled ? assembled.x.offset : 0,
     offsetZ: explicitDepth == null && assembled ? assembled.z.offset : 0,
     solid: d.baseSolid ?? (!sharedKinds.has(d.kind) && !overlays.has(shape) && !decks.has(shape)),
@@ -160,10 +161,16 @@ export function baseSize(i, get) {
 // Snap an even span toward the east/south on ties. Half-grid centres also work.
 function dimensions(i, d, get) {
   const base = resolve(d, i, get)
-  const scale = positive(i.scale, 1)
-  const breadth = bodies.has(d.kind) ? Math.max(0.5, Math.min(2, num(i.widthScale ?? d.widthScale, 1))) : 1
-  let width = dimension(base.width * scale * breadth, 320),
-    depth = dimension(base.depth * scale, 160)
+  const fixed = i.fixedBase ?? d.fixedBase ?? false
+  const scale = fixed ? 1 : positive(i.scale, 1)
+  const actor = bodies.has(d.kind)
+  const breadth = actor && !fixed ? Math.max(0.5, Math.min(2, num(i.widthScale ?? d.widthScale, 1))) : 1
+  // Legacy full-square bases retain their usual rounded reservation.
+  // Tiny actors and authored fractional dimensions use an eighth-grid lattice.
+  const resized = (axis, multiplier, max) =>
+    (!Number.isInteger(axis) || (actor && axis * multiplier < 0.875) ? eighth : dimension)(axis * multiplier, max)
+  let width = resized(base.width, scale * breadth, 320),
+    depth = resized(base.depth, scale, 160)
   const turn = ((Math.round(num(i.rot, 0) / 90) % 4) + 4) % 4
   if (turn % 2) [width, depth] = [depth, width]
   let dx = base.offsetX * scale * breadth,
@@ -173,18 +180,37 @@ function dimensions(i, d, get) {
   if (turn === 3) [dx, dz] = [-dz, dx]
   function edge(value, offset, span) {
     const reach = (span - 1) / 2
+    if (!Number.isInteger(span)) return num(value, 0) + offset - reach
     return Math.round(num(value, 0) + Math.max(-reach, Math.min(reach, offset)) - reach) || 0
   }
   const left = edge(i.x, dx, width),
     north = edge(i.z, dz, depth)
   return { width, depth, solid: base.solid, left, north, x: left + (width - 1) / 2, z: north + (depth - 1) / 2 }
 }
+// Align the base edges to eighth-grid intervals so eight tiny creatures
+// can stand shoulder-to-shoulder. Use this only for placement on a cell.
+export function snapBase(i, get, point) {
+  const b = dimensions(i, registered(i, get), get)
+  const snap = (v, span) => (span >= 1 ? Math.round(v) : Math.round((v - span / 2) * 8) / 8 + span / 2)
+  return { x: snap(point.x, b.width), z: snap(point.z, b.depth) }
+}
+
 export function footprint(i, get) {
   const bounds = dimensions(i, registered(i, get), get)
   const tiles = []
   const y = num(i.y, 0)
-  for (let z = bounds.north; z < bounds.north + bounds.depth; z++)
-    for (let x = bounds.left; x < bounds.left + bounds.width; x++) tiles.push({ x, y, z })
+  const { left, north, width, depth } = bounds
+  // Split only where the selected support rectangle actually meets a grid line.
+  // Half-open ranges allow touching neighbours without double occupancy.
+  for (let z = Math.floor(north); z < north + depth; z++) {
+    const a = Math.max(north, z),
+      b = Math.min(north + depth, z + 1)
+    for (let x = Math.floor(left); x < left + width; x++) {
+      const l = Math.max(left, x),
+        r = Math.min(left + width, x + 1)
+      tiles.push({ x: (l + r - 1) / 2, y, z: (a + b - 1) / 2, width: r - l, depth: b - a })
+    }
+  }
   return { ...bounds, tiles }
 }
 
@@ -199,9 +225,11 @@ const short = new Set('log stump rock crate chest bench cot bed mushroom bush he
 function clearance(i, d) {
   let h = tall.has(d.shape) ? 2.25 : short.has(d.shape) ? 0.65 : 1
   if (bodies.has(d.kind)) {
-    h = 1.25 * Math.max(0.5, Math.min(2, num(i.heightScale ?? d.heightScale, 1)))
+    h = (d.bodyHeight || 1.25) * Math.max(0.5, Math.min(2, num(i.heightScale ?? d.heightScale, 1)))
     if ((i.pose ?? d.pose) === 'prone') h *= 0.35
     if (['sit', 'kneel'].includes(i.pose ?? d.pose)) h *= 0.7
+    if (['swim', 'float', 'fly'].includes(i.pose ?? d.pose))
+      h *= d.kind === 'hero' || d.shape === 'humanoid' ? 0.48 : 0.8
   }
   return Math.max(0.05, h * positive(i.scale, 1))
 }
@@ -239,8 +267,8 @@ export function footprintIndex(w, get) {
       large.push(row)
       return
     }
-    for (let z = north; z < north + depth; z++)
-      for (let x = left; x < left + width; x++) add(occupied, key(x, z), row)
+    for (let z = Math.floor(north); z < north + depth; z++)
+      for (let x = Math.floor(left); x < left + width; x++) add(occupied, key(x, z), row)
   }
   for (const i of w.items) reserve(i)
   return { columns, occupied, large, reserve, release }
@@ -248,13 +276,13 @@ export function footprintIndex(w, get) {
 
 function conflictAt(tile, index, i, height) {
   const { x, y, z } = tile,
-    k = key(x, z)
+    k = key(Math.round(x), Math.round(z))
   const rows = index.columns.get(k)
   let supported = false
   if (rows)
     for (const c of rows) {
-      if (lowerBound(c) < y + height - 0.01 && upperBound(c) > y + 0.01) return 'Blocked by terrain'
-      const floor = supportingSurface(c)
+      if (lowerBound(c) < y + height - 0.01 && upperBound(c, x, z) > y + 0.01) return 'Blocked by terrain'
+      const floor = supportingSurface(c, x, z)
       if (floor !== null && Math.abs(floor - y) < 0.06) supported = true
     }
   function collision(row) {
@@ -267,15 +295,20 @@ function conflictAt(tile, index, i, height) {
       (i.id && other.parent === i.id)
     )
       return false
+    // Whole tiles share their index bucket with any tiny bases on them.
+    // Test the precise intersection before accepting a collision.
+    if (
+      Math.abs(row.bounds.x - x) * 2 >= row.bounds.width + tile.width - 1e-8 ||
+      Math.abs(row.bounds.z - z) * 2 >= row.bounds.depth + tile.depth - 1e-8
+    )
+      return false
     if (row.deck && Math.abs(num(other.y, 0) + 0.16 * positive(other.scale, 1) - y) < 0.1) supported = true
     return row.bounds.solid && num(other.y, 0) < y + height - 0.01 && row.top > y + 0.01
   }
   if (index.occupied.get(k)?.some(collision)) return 'Occupied'
-  for (const a of index.large) {
-    const { left, north, width, depth } = a.bounds
-    if (x >= left && z >= north && x < left + width && z < north + depth && collision(a)) return 'Occupied'
-  }
-  if (!supported && !i.parent) return rows ? 'Uneven support' : 'Outside terrain'
+  for (const a of index.large) if (collision(a)) return 'Occupied'
+  if (!supported && !i.parent && (!i.anchorMode || i.anchorMode === 'ground'))
+    return rows ? 'Uneven support' : 'Outside terrain'
   return ''
 }
 

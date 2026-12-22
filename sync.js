@@ -1,3 +1,4 @@
+import { atlasWindow, atlasPatch } from './atlas.js'
 // TableVeil session. The transport authenticates seats; the host alone evaluates edits,
 // illumination, focus, protected layers, placement and what each device needs to draw.
 import { Link } from './link.js'
@@ -8,6 +9,7 @@ import {
   patch,
   difference,
   sightWorld,
+  canSeePoint,
   dist,
   keepFacing,
   lights,
@@ -101,7 +103,10 @@ const look = [
   'browTilt',
   'hairLength',
 ]
+const organisation = ['building', 'group', 'cover', 'storey', 'feature', 'protected']
 const cells = [
+  ...organisation,
+  'clarity',
   'id',
   'x',
   'y',
@@ -125,6 +130,12 @@ const cells = [
   'rev',
 ]
 const items = [
+  ...organisation,
+  'anchorMode',
+  'offsetY',
+  'fallID',
+  'fallTime',
+  'fixedBase',
   'id',
   'x',
   'y',
@@ -207,9 +218,17 @@ function validFields(obj, keys) {
   for (const [k, v] of Object.entries(obj)) {
     if (!keys.includes(k)) return false
     if (k === 'baseWidth' || k === 'baseDepth') {
-      if (!Number.isInteger(v) || v < 1 || v > 32) return false
+      if (!Number.isFinite(v) || v < 0.125 || v > 32 || !Number.isInteger(v * 8)) return false
       continue
     }
+    if (['group', 'cover', 'building', 'feature', 'fallID'].includes(k)) {
+      if (!validName(v)) return false
+      continue
+    }
+    if (k === 'anchorMode' && !['ground', 'fixed', 'clearance', 'surface', 'depth', 'bed', 'ceiling'].includes(v))
+      return false
+    if (k === 'clarity' && (!numeric(v, 1) || v < 0.05)) return false
+    if (k === 'fallTime' && (!numeric(v, 10) || v < 0)) return false
     if (v == null) continue
     if (k === 'corners') {
       if (!Array.isArray(v) || v.length !== 4 || v.some((n) => !numeric(n))) return false
@@ -224,12 +243,28 @@ function validFields(obj, keys) {
       if (!Number.isSafeInteger(v) || v < 0 || v > 2147483647) return false
       continue
     }
-    if (k === 'scale' || k.endsWith('Scale') || k === 'eyeSpacing') {
+    if (k === 'scale') {
+      if (!numeric(v, 64) || v < 1 / 64) return false
+      continue
+    }
+    if (k.endsWith('Scale') || k === 'eyeSpacing') {
       if (!numeric(v, 24) || v < 0.02) return false
       continue
     }
     if (
-      ['openTop', 'openBottom', 'open', 'on', 'invisible', 'hidden', 'locked', 'important', 'private'].includes(k)
+      [
+        'fixedBase',
+        'protected',
+        'openTop',
+        'openBottom',
+        'open',
+        'on',
+        'invisible',
+        'hidden',
+        'locked',
+        'important',
+        'private',
+      ].includes(k)
     ) {
       if (typeof v !== 'boolean') return false
       continue
@@ -240,6 +275,8 @@ function validFields(obj, keys) {
         'y',
         'z',
         'base',
+        'storey',
+        'offsetY',
         'flow',
         'rot',
         'angle',
@@ -275,19 +312,40 @@ function character(obj, reg) {
     if (out[k] && !['none', 'default', 'torch', 'lantern'].includes(out[k]) && !reg.get(out[k])) return null
   return out
 }
+function atSeat(world, m) {
+  if (!world?.atlas || m?.role !== 'dm' || !m.zone) return world
+  return atlasWindow(world, m.zone.x, m.zone.z)
+}
+function cleanCover(s, scene) {
+  if (!s || !scene) return null
+  const allowed = new Set()
+  for (const c of scene.cells) allowed.add(c.id)
+  for (const i of scene.items) allowed.add(i.id)
+  const ids = (k) => (Array.isArray(s[k]) ? s[k].filter((v) => allowed.has(v)).slice(0, 32768) : [])
+  return { hidden: ids('hidden'), shown: ids('shown'), solo: ids('solo'), auto: !!s.auto }
+}
 function serialWorld(world, reg, member, focus, blackout) {
   if (!world) return null
   if (member.role === 'player' && !member.pc) return null
   if (member.role === 'table' && blackout) return blank()
   const dm = member.role === 'dm'
+  const publicRow = (row, keys) => {
+    const v = pick(row, keys)
+    if (!dm) {
+      if (v.group?.startsWith('paint:')) delete v.group
+      delete v.feature
+      delete v.protected
+    }
+    return v
+  }
   let scene = dm
-    ? world
+    ? atSeat(world, member)
     : sightWorld(world, (id, rev) => reg.get(id, rev), member.role === 'table' ? focus : member.pc)
   if (!dm && !scene.cells.length && !scene.items.length) return blank()
   let visibleItems = scene.items.filter((i) => !i.private && !i.hidden)
   const has = new Set(visibleItems.map((i) => i.id))
   const publicItems = visibleItems.map((i) => {
-    const item = pick(i, items)
+    const item = publicRow(i, items)
     if (item.parent && !has.has(item.parent)) {
       delete item.parent
       delete item.socket
@@ -297,8 +355,9 @@ function serialWorld(world, reg, member, focus, blackout) {
   return {
     ...pick(scene, ['id', 'rev', ...settings]),
     name: dm ? text(scene.name, 100) : 'TableVeil',
+    ...(dm && scene.atlas ? { zone: { size: scene.atlas.size, x: scene.atlas.x, z: scene.atlas.z } } : {}),
     items: publicItems,
-    cells: scene.cells.filter((c) => !c.private && !c.hidden).map((c) => pick(c, cells)),
+    cells: scene.cells.filter((c) => !c.private && !c.hidden).map((c) => publicRow(c, cells)),
   }
 }
 // Track definitions by revision, never send a catalogue index or an unrelated dependency.
@@ -338,6 +397,7 @@ export class Session {
     this.initStatus()
     this.reg = registry
     this.api = api
+    this.coverState = null
     this.assetEpoch = 0
     this.remote = null
     this.markers = []
@@ -565,7 +625,7 @@ export class Session {
     })
     // Re-evaluate current visibility, capabilities and support rules. Also
     // reject a divergence in fields omitted from the shared projection.
-    if (!this.check(m, projection, back) || !patch(this.world(), ops)) {
+    if (!this.check(m, projection, back, entry.zone) || !atlasPatch(this.world(), ops)) {
       this.tell(m.id, 'A newer change or your access prevents this undo or redo.')
       return false
     }
@@ -626,6 +686,7 @@ export class Session {
     }
     this.initStatus()
     this.resetTurns()
+    this.coverState = null
     this.hosted = false
     this.remote = null
     this.markers = []
@@ -650,6 +711,8 @@ export class Session {
     if (this.me || !this.active) return false
     this.histories = new WeakMap()
     this.pauseRequests = []
+    this.coverState = null
+    for (const m of this.members.values()) delete m.zone
     // A world switch cancels queued commands, including requests with no
     // object IDs. The fresh state below carries the new epoch to all seats.
     this.statusEpoch++
@@ -753,12 +816,12 @@ export class Session {
       m.pc = null
       full = true
     }
-    const key = m.role + ':' + (m.pc || '')
+    const key = m.role + ':' + (m.pc || '') + (w.atlas && m.role === 'dm' ? ':' + m.id : '')
     if (!fresh.has(key)) fresh.set(key, serialWorld(w, this.reg, m, this.focus, this.blackout))
     const next = fresh.get(key),
       old = this.cache.get(m.id),
       prior = old?.world
-    const snapshot = full || !old || !prior || !next || prior.id !== next.id
+    const snapshot = full || !old || !prior || !next || prior.id !== next.id || !same(prior.zone, next.zone)
     const versions = needed(this.reg, next),
       keys = [...versions.keys()],
       defs = []
@@ -776,6 +839,7 @@ export class Session {
       markers,
       blackout: m.role !== 'player' && this.blackout,
       focus: m.role === 'dm' ? this.focus : undefined,
+      cover: m.role === 'table' && !this.blackout ? cleanCover(this.coverState, next) : null,
     }
     if (!full && old && !prior && !next && same(state, old.state)) return
     const seq = (old?.seq || 0) + 1
@@ -845,6 +909,7 @@ export class Session {
       this.received = live
       this.sequence = msg.seq
       this.remote = next
+      this.coverState = msg.cover || null
       this.markers = msg.markers
       this.blackout = !!msg.blackout
       this.focus = msg.focus || 'party'
@@ -891,6 +956,16 @@ export class Session {
     const dm = m.role === 'dm',
       cap = m.caps || {}
     switch (packet.t) {
+      case 'zone': {
+        const a = this.world()?.atlas
+        if (!dm || !a || packet.wid !== this.world().id || !numeric(packet.x) || !numeric(packet.z)) return
+        m.zone = { x: Math.round(packet.x), z: Math.round(packet.z) }
+        return this.push(m, true)
+      }
+      case 'cover': {
+        if (dm && cap.tv) this.sendCover(cleanCover(packet.value, this.cache.get(m.id)?.world))
+        return
+      }
       case 'character': {
         if (m.role !== 'player') return
         const c = character(packet.value, this.reg)
@@ -956,7 +1031,14 @@ export class Session {
             this.tell(m.id, 'The review queue is full. Ask the host to clear requests.', packet.action)
             return
           }
-          this.pending.push({ id: packet.action, label, name: m.name, ops, author: m.id })
+          this.pending.push({
+            id: packet.action,
+            label,
+            name: m.name,
+            ops,
+            author: m.id,
+            zone: this.cache.get(m.id)?.world?.zone,
+          })
           this.notice(m.name + ' submitted ' + label)
           this.change()
           this.tell(m.id, 'Sent to the host for review.', packet.action)
@@ -980,31 +1062,37 @@ export class Session {
           this.relayGhost({ ...pos(packet.value), label: m.name + ' · ' + text(packet.value.label, 32) }, m.id)
     }
   }
-  check(m, raw, undoing = false) {
-    const src = this.world(),
-      scope = this.cache.get(m?.id)?.world
+  check(m, raw, undoing = false, zone = null) {
+    const world = this.world(),
+      cached = this.cache.get(m?.id)
     if (
-      !src ||
-      !scope ||
+      !world ||
+      !cached?.world ||
       m?.role !== 'dm' ||
-      scope.id !== src.id ||
+      cached.world.id !== world.id ||
       !Array.isArray(raw) ||
       !raw.length ||
       raw.length > 32768
     )
       return null
+    // The host records the area where the edit was made. For a review or
+    // reversal, project that area afresh with today's permissions. The guest
+    // cannot supply an override or get sent any of these temporary records.
+    const src = atSeat(world, zone ? { ...m, zone } : m),
+      scope = zone ? serialWorld(src, this.reg, { ...m, zone: null }, this.focus, this.blackout) : cached.world,
+      assetKeys = zone ? new Set(needed(this.reg, scope).keys()) : cached.keys
     const caps = m.caps || {},
       seen = new Set(),
       out = []
     const allowed = new Set(this.reg.base.keys())
-    for (const key of this.cache.get(m.id).keys) allowed.add(key.slice(key.indexOf(':') + 1, key.lastIndexOf('@')))
+    for (const key of assetKeys) allowed.add(key.slice(key.indexOf(':') + 1, key.lastIndexOf('@')))
     const allowedAsset = (id, pin) =>
       allowed.has(id) &&
       !!this.reg.get(id, pin) &&
       (!pin ||
         pin === this.reg.get(id)?.rev ||
         pin === this.reg.base.get(id)?.rev ||
-        this.cache.get(m.id).keys.has('pin:' + id + '@' + pin))
+        assetKeys.has('pin:' + id + '@' + pin))
     const projected = {
       cells: new Map(scope.cells.map((i) => [i.id, i])),
       items: new Map(scope.items.map((i) => [i.id, i])),
@@ -1158,7 +1246,7 @@ export class Session {
     }
     return copy(out)
   }
-  commit(ops, label, author, turning = false, reversing = false) {
+  commit(ops, label, author, turning = false, reversing = false, zone = this.cache.get(author)?.world?.zone) {
     if (!this.active) return false
     const before = this.publications
     const member = this.members.get(author)
@@ -1171,7 +1259,7 @@ export class Session {
       !ops.some((o) => o.next?.hidden || o.old?.hidden)
     ) {
       history = this.historyFor(member)
-      history.undo.push({ ops, label })
+      history.undo.push({ ops, label, zone })
       history.version++
     }
     const accepted = this.api.commit?.(ops, label, author, !turning)
@@ -1304,8 +1392,10 @@ export class Session {
               ? pick(op.next, [...(op.bucket === 'cells' ? cells : items), 'hidden'])
               : op.next,
         })),
+        false,
+        request.zone,
       )
-    if (accepted && (!valid || !this.commit(valid, request.label, request.author))) {
+    if (accepted && (!valid || !this.commit(valid, request.label, request.author, false, false, request.zone))) {
       this.notice('The area or permissions changed. Review the draft or decline it.')
       this.tell(member.id, 'The edit conflicts with a newer change. Review it with the host.')
       return false
@@ -1335,6 +1425,7 @@ export class Session {
       (!scene ||
         (m.role === 'player' && (!piece || (raw.pc && raw.pc !== pc))) ||
         !visiblePoint(scene, anchor) ||
+        (m.role === 'player' && !canSeePoint(this.world(), (id, pin) => this.reg.get(id, pin), pc, raw.target)) ||
         dist(anchor, raw.target) > 160)
     ) {
       this.tell(m.id, 'Place a marker on a visible surface or object.')
@@ -1394,6 +1485,18 @@ export class Session {
     if (!this.blackout)
       for (const m of this.members.values())
         if (m.role === 'table') this.link.send(m.id, { t: 'camera', cam: this.cam })
+    return true
+  }
+  travelAtlas(x, z) {
+    if (!this.active || this.me?.role !== 'dm' || !this.remote?.zone || !numeric(x) || !numeric(z)) return false
+    return this.sendAction({ t: 'zone', wid: this.remote.id, x, z })
+  }
+  sendCover(value) {
+    if (!this.active) return false
+    if (this.me) return this.me.role === 'dm' && this.me.caps.tv && this.sendAction({ t: 'cover', value })
+    this.coverState = value
+    this.publish()
+    this.change()
     return true
   }
   table(focus = 'party', blackout = false) {

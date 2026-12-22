@@ -1,6 +1,7 @@
 // TableVeil • shared low-poly miniature foundry. All shapes generated locally.
 // X right, Y up, Z towards viewer. Root origin sits on the supporting surface.
 import * as T from './vendor/three.js'
+import { registerFauna, motionPoses, drawFauna, swimming, flying } from './fauna.js'
 import { miniatureMesh } from './miniatures.js'
 import { expandCatalogue, drawExpansion } from './expansion.js'
 import { registerTerrainExtras } from './biomes.js'
@@ -10,7 +11,7 @@ export const choices = {
   head: ['hair', 'hood', 'helm', 'horns', 'hat', 'crown', 'bald'],
   arms: ['sleeves', 'bare', 'bracers', 'plate'],
   legs: ['boots', 'bare', 'greaves', 'robe'],
-  pose: ['stand', 'sit', 'kneel', 'prone', 'attack', 'guard', 'cast', 'wave', 'run'],
+  pose: ['stand', 'sit', 'kneel', 'prone', 'attack', 'guard', 'cast', 'wave', 'run', ...motionPoses],
   primitive: ['box', 'sphere', 'cylinder', 'cone', 'torus', 'crystal', 'plane', 'octahedron'],
 }
 export const catalogue = []
@@ -429,6 +430,7 @@ for (const d of catalogue) {
   if (d.kind === 'wall' || ['house', 'cottage', 'tower', 'windmill', 'mill'].includes(d.shape)) d.blocker = true
 }
 expandCatalogue(add)
+registerFauna(add)
 registerTerrainExtras(add)
 const byID = new Map(catalogue.map((d) => [d.id, d]))
 const PI = Math.PI,
@@ -1541,6 +1543,9 @@ export function model(def, instance = {}, resolve, quality = 'auto') {
   }
   const kit = {
     group,
+    limb,
+    panel,
+    low,
     box,
     ball,
     bud,
@@ -1808,8 +1813,11 @@ export function model(def, instance = {}, resolve, quality = 'auto') {
     let face =
       v.face || (t === 'dwarf' ? 'bearded' : ['troll', 'orc', 'goblin', 'minotaur'].includes(t) ? 'stern' : 'calm')
     const fitted = t === 'skeleton' ? ivory : v.arms === 'plate' ? iron : v.arms === 'bare' ? skin : c
+    const paddle = swimming(pose),
+      air = flying(pose),
+      stretch = ['swim-up', 'dive', 'fly'].includes(pose)
     let sit = pose === 'sit',
-      kneel = pose === 'kneel',
+      kneel = pose === 'kneel' || pose === 'land',
       run = pose === 'run',
       attack = pose === 'attack',
       h = sit ? 0.296 : kneel ? 0.251 : run ? 0.345 : 0.398
@@ -1817,8 +1825,30 @@ export function model(def, instance = {}, resolve, quality = 'auto') {
       for (let k of [-1, 1]) {
         const boot =
           t === 'skeleton' ? ivory : v.legs === 'bare' ? skin : v.legs === 'greaves' ? iron : tint(bark, 0.64)
-        const footZ = kneel ? (k > 0 ? 0.183 : -0.216) : run ? k * 0.235 : sit ? 0.217 : k * 0.054
-        const kneeZ = kneel ? (k > 0 ? 0.194 : 0.02) : sit ? 0.217 : run ? 0.129 + k * 0.143 : 0.033
+        const footZ =
+          paddle || air
+            ? -0.084 + k * (pose === 'dive' ? 0.025 : 0.127)
+            : kneel
+              ? k > 0
+                ? 0.183
+                : -0.216
+              : run
+                ? k * 0.235
+                : sit
+                  ? 0.217
+                  : k * 0.054
+        const kneeZ =
+          paddle || air
+            ? 0.04 + k * 0.057
+            : kneel
+              ? k > 0
+                ? 0.194
+                : 0.02
+              : sit
+                ? 0.217
+                : run
+                  ? 0.129 + k * 0.143
+                  : 0.033
         let kneeY = kneel ? (k > 0 ? 0.258 : 0.069) : sit ? 0.25 : run ? 0.234 : 0.207
         limb(t === 'skeleton' ? ivory : tint(c, 0.48), k * 0.087, h + 0.066, 0, k * 0.101, kneeY, kneeZ, 0.146)
         limb(boot, k * 0.101, kneeY, kneeZ, k * 0.101, 0.069, footZ, 0.137)
@@ -1892,12 +1922,44 @@ export function model(def, instance = {}, resolve, quality = 'auto') {
         const hold = k === 1 && equip,
           cast = pose === 'cast',
           raised = cast || (pose === 'wave' && k === 1)
-        const X = k * (attack ? 0.222 : raised ? 0.363 : 0.282),
-          Y = H + (cast ? 0.164 : raised ? 0.259 : attack ? 0.039 : hold ? -0.09 : -0.241),
-          Z = raised ? 0.161 : attack ? 0.397 : pose === 'guard' ? 0.27 : hold ? 0.253 : 0.093
-        const ex = k * (raised ? 0.366 : 0.282),
-          ey = H + (raised ? 0.099 : -0.129),
-          ez = attack ? 0.19 : 0.034
+        const X = k * (stretch ? 0.12 : paddle || air ? 0.398 : attack ? 0.222 : raised ? 0.363 : 0.282),
+          Y =
+            H +
+            (stretch
+              ? 0.41
+              : pose === 'swim'
+                ? 0.18 * k
+                : pose === 'float'
+                  ? -0.041
+                  : paddle
+                    ? 0.055
+                    : air
+                      ? 0.17
+                      : cast
+                        ? 0.164
+                        : raised
+                          ? 0.259
+                          : attack
+                            ? 0.039
+                            : hold
+                              ? -0.09
+                              : -0.241),
+          Z = stretch
+            ? 0.175
+            : paddle || air
+              ? 0.113
+              : raised
+                ? 0.161
+                : attack
+                  ? 0.397
+                  : pose === 'guard'
+                    ? 0.27
+                    : hold
+                      ? 0.253
+                      : 0.093
+        const ex = k * (stretch ? 0.234 : paddle || air ? 0.339 : raised ? 0.366 : 0.282),
+          ey = H + (stretch ? 0.225 : paddle || air ? 0.035 : raised ? 0.099 : -0.129),
+          ez = stretch ? 0.144 : attack ? 0.19 : 0.034
         limb(fitted, k * 0.159, H + 0.022, 0, ex, ey, ez, 0.163)
         bud(fitted, k * 0.202, H + 0.014, 0, 0.173, 0.182, 0.191)
         const sleeve = ['bracers', 'plate'].includes(v.arms) ? iron : fitted
@@ -1941,7 +2003,7 @@ export function model(def, instance = {}, resolve, quality = 'auto') {
         0,
         headY,
         0.02,
-        0,
+        paddle || air ? (pose === 'swim' ? -0.81 : pose === 'float' ? 0.41 : -0.38) : 0,
         0,
         0,
         () => {
@@ -2292,10 +2354,16 @@ export function model(def, instance = {}, resolve, quality = 'auto') {
         for (const j of [-1, 1]) {
           const x = radius * 0.671 * k,
             z = j * 0.296,
-            step = v.pose === 'run' ? k * j * 0.186 : k * j * 0.031,
+            step = swimming(v.pose)
+              ? k * j * 0.162 - 0.072
+              : flying(v.pose)
+                ? -0.163
+                : v.pose === 'run'
+                  ? k * j * 0.186
+                  : k * j * 0.031,
             ankle = z + step
           const knee = z + step * 0.532 + (j > 0 ? 0.046 : -0.084),
-            H = legs * 0.584,
+            H = legs * (swimming(v.pose) ? 0.831 : flying(v.pose) ? 0.775 : 0.584),
             width = radius * (hooves ? 0.432 : 0.556)
           bud(j > 0 ? c : tint(c, 0.884), x, fy - 0.043, z, 0.254 + 0.09 * Number(heavy), legs + 0.095, 0.337)
           limb(c, x, fy, z, x, H, knee, width * 1.32, 0.702)
@@ -2552,7 +2620,7 @@ export function model(def, instance = {}, resolve, quality = 'auto') {
       k = v.kind
     v = { ...v, color: hex(v.color), variant: i }
     if (t !== 'custom' && t !== 'assembly') {
-      if (drawExpansion(v, kit, false)) return assemble(v, depth)
+      if (drawFauna(v, kit) || drawExpansion(v, kit, false)) return assemble(v, depth)
       if (k === 'hero' || k === 'monster' || k === 'pose') actor(v)
       else if (k === 'wall' || k === 'roof') partition(v)
       else if (k === 'light')
@@ -2591,6 +2659,53 @@ export function model(def, instance = {}, resolve, quality = 'auto') {
     }
     assemble(v, depth)
   }
-  draw({ ...def, ...instance })
-  return mesh.finishMesh()
+  const recipe = { ...def, ...instance }
+  draw(recipe)
+  const result = mesh.finishMesh()
+  if (
+    ['hero', 'monster', 'pose', 'actor', 'creature', 'character'].includes(recipe.kind) &&
+    motionPoses.includes(recipe.pose)
+  ) {
+    // Keep feet, equipment and custom sockets together in the pose. Baking
+    // the tilt into the mesh also supports instanced actors in dense scenes.
+    const upright =
+      [
+        'humanoid',
+        'elf',
+        'goblin',
+        'orc',
+        'minotaur',
+        'dwarf',
+        'skeleton',
+        'zombie',
+        'vampire',
+        'angel',
+        'imp',
+        'demon',
+        'giant',
+        'troll',
+        'cyclops',
+        'golem',
+        'cog-bot',
+        'ent',
+      ].includes(recipe.shape) || recipe.kind !== 'monster'
+    const index = motionPoses.indexOf(recipe.pose)
+    const pitch =
+      (upright ? [67, 124, 31, 6, -68, 153, 57, 15, -32, 8] : [6, 43, -44, -19, -4, 61, -10, -22, 32, 7])[index] * D
+    const roll = [8, -2, 2, -5, 13, -19, -3, 5, 26, 0][index] * D
+    const bounds = new T.Box3().setFromObject(result)
+    if (!bounds.isEmpty()) {
+      const pivot = bounds.getCenter(new T.Vector3())
+      // Rotate about the chest. The position handle continues to describe
+      // the lowest point of the posed miniature, even below the waterline.
+      const matrix = new T.Matrix4().makeRotationFromEuler(new T.Euler(pitch, 0, roll))
+      matrix.multiply(new T.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z))
+      result.traverse((o) => o.geometry?.applyMatrix4(matrix))
+      const low = new T.Box3().setFromObject(result).min.y
+      result.traverse((o) => o.geometry?.translate(pivot.x, -low, pivot.z))
+      // Studio's attachment handles use this same transform for picking and dragging.
+      result.userData.poseMatrix = matrix.premultiply(new T.Matrix4().makeTranslation(pivot.x, -low, pivot.z))
+    }
+  }
+  return result
 }

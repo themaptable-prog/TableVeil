@@ -174,6 +174,21 @@ def run_page(ctx, label, studio, offline):
         page.locator("#front").tap()
     else:
         page.locator('#hud [data-a="mode:Build"]').tap()
+        if offline:
+            page.locator('#hud [data-a="worldEdit"]').tap()
+            editor=page.locator("#worldEditor")
+            expect(editor.locator(".we-pos")).to_contain_text("high",timeout=25000)
+            editor.locator('[data-e="group:land"]').tap()
+            chart=editor.locator("#worldMap")
+            box=chart.bounding_box()
+            chart.tap(position={"x":box["width"]*.32,"y":box["height"]*.48})
+            expect(editor.locator('[data-e="apply"]')).to_be_enabled(timeout=20000)
+            editor.locator('[data-e="tilt"]').tap()
+            page.locator("#trPreview").tap()
+            page.locator("#trBack").tap()
+            editor.locator('[data-e="clear"]').tap()
+            editor.locator('[data-e="back"]').tap()
+            print("Offline terrain worker and 3D comparison passed",flush=True)
         page.locator('#hud [data-a="mode:Move"]').tap()
     page.wait_for_function("([q,n])=>drawCount(q)>n", arg=[canvas, count])
     if studio:

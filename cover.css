@@ -1,0 +1,102 @@
+#app .cv-hot {
+  color: #153933;
+  background-color: #a7efd5;
+}
+#sheet .cv-tools {
+  --leaf: #a7efd5;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  font-size: 14px;
+}
+#sheet .cv-tools :is(.row, .field, .hint, .sub, .full) {
+  margin: 0;
+}
+#sheet .cv-tools .row {
+  gap: 7px;
+}
+#app #sheet .cv-tools .row button {
+  padding-inline: 5px;
+  min-width: 0;
+}
+#sheet .cv-tools .sub {
+  margin-top: 8px;
+}
+#sheet .cv-tools small {
+  display: block;
+  line-height: 1.35;
+  color: #c7ded6;
+  font-size: 12px;
+  margin-top: 4px;
+}
+.cv-pick,
+.cv-summary {
+  padding: 13px;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.cv-pick {
+  background: #7ee5c311;
+  border: 1px solid #85e8c630;
+}
+.cv-pick b {
+  color: var(--leaf);
+}
+.cv-summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 0 10px;
+  border-radius: 0;
+  border-bottom: 1px solid #79e3c426;
+}
+.cv-summary > div {
+  flex: 1;
+}
+.cv-summary button:not(.icon) {
+  flex-shrink: 0;
+}
+#app #sheet .cv-tools .cv-summary button {
+  padding-inline: 8px;
+  gap: 5px;
+}
+.cv-tools .cv-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+#app #sheet .cv-tools .cv-scopes button {
+  min-height: 40px;
+  flex: 1;
+  font-size: 13px;
+  padding: 0 8px;
+}
+#cv-list {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#cv-list .full span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cv-search {
+  position: relative;
+}
+.cv-search > svg {
+  position: absolute;
+  left: 12px;
+  top: 13px;
+  color: var(--leaf);
+}
+#app #sheet .cv-search #cv-search {
+  padding-left: 38px;
+}
+@media (max-width: 360px) {
+  #app #sheet .cv-tools .row button {
+    font-size: 12px;
+  }
+  .cv-summary > button:first-of-type svg {
+    display: none;
+  }
+}

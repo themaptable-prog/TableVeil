@@ -46,6 +46,8 @@ function card(state) {
   $('badge').classList.toggle('held', !!state.sessionState)
   $('handles').hidden = !state.handles
   $('edge').querySelector('b').textContent = state.handles || ''
+  $('edge').hidden = state.handles === 'Height'
+  $('lift').lastChild.textContent = state.handles === 'Height' ? 'Height' : 'Lift'
   $('dial').hidden = !state.dial
   const box = $('card')
   box.hidden = !state.card

@@ -22,14 +22,37 @@ with sync_playwright() as pw:
     page.tap("#lessons")
 
     def listed():
-        return set(page.locator("[data-lesson]").evaluate_all("nodes => nodes.map(n=>n.dataset.lesson)"))
+        return set(
+            page.locator("[data-lesson]").evaluate_all(
+                "nodes => nodes.map(n=>n.dataset.lesson)"
+            )
+        )
 
     assert {"home", "last-pick", "active-surface", "break", "explore"} <= listed()
+    assert {"covers", "underwater"} <= listed()
+    assert not {"cover-paint", "world", "tiny", "height"} & listed()
     assert not {"pause", "live-history", "limits", "studio-base", "valley"} & listed()
     page.tap('#roles button:text-is("Studio")')
     assert "studio-base" in listed()
     page.tap('#roles button:text-is("Co-DM")')
-    assert {"bases", "pause", "live-history", "limits", "infinite", "explore"} <= listed()
+    assert {
+        "bases",
+        "pause",
+        "live-history",
+        "limits",
+        "infinite",
+        "explore",
+    } <= listed()
+    assert {
+        "world",
+        "building",
+        "underground",
+        "cover-paint",
+        "height",
+        "swim",
+        "dragons",
+        "tiny",
+    } <= listed()
     page.tap('#roles button:text-is("Host")')
     assert "valley" in listed()
     page.tap('[data-lesson="pause"]')
@@ -43,9 +66,37 @@ with sync_playwright() as pw:
     page.fill("#sim input", "-1")
     page.wait_for_function("document.querySelector('#action').textContent === 'Upper'")
     page.fill("#sim input", "0.5")
-    page.wait_for_function("document.querySelector('#action').textContent === 'Apply bounds'")
+    page.wait_for_function(
+        "document.querySelector('#action').textContent === 'Apply bounds'"
+    )
     page.tap("#sim .lit")
-    page.wait_for_function("document.querySelector('#status').textContent.includes('Bounded')")
+    page.wait_for_function(
+        "document.querySelector('#status').textContent.includes('Bounded')"
+    )
+
+    # Switch from the 3D stage to the actual world overview. Check that its
+    # guide rings accept a tap at a projected coordinate on a phone.
+    page.tap("#lessons")
+    page.tap('[data-lesson="waterways"]')
+    page.locator("#scrub button").nth(1).tap()
+    overview = page.locator('canvas[aria-label="Practice world overview"]')
+    assert overview.is_visible()
+    assert overview.evaluate("""canvas=>{
+        const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height)
+        return new Set(new Uint32Array(pixels.data.buffer)).size>10
+    }""")
+    ring = page.locator("#start").bounding_box()
+    page.touchscreen.tap(ring["x"] + ring["width"] / 2, ring["y"] + ring["height"] / 2)
+    page.wait_for_function(
+        "document.querySelector('#action').textContent==='Mark the outlet'"
+    )
+    page.tap("#lessons")
+    page.tap('[data-lesson="swim"]')
+    assert overview.is_hidden()
+    assert page.locator("#canvas").is_visible()
+    page.locator("#scrub button").nth(4).tap()
+    page.fill("#sim input", "2")
+    page.wait_for_function("document.querySelector('#action').textContent==='Swim'")
 
     counts = page.evaluate("""async () => {
         const {lessons} = await import('./lessons.js')

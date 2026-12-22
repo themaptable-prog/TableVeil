@@ -17,7 +17,7 @@ with sync_playwright() as pw:
         p.evaluate("""async () => {
       const {catalogue}=await import('../models.js')
       const {Registry,validateDefinition}=await import('../registry.js')
-      const {baseSize,footprint,fitFootprint,footprintIndex}=await import('../footprints.js')
+      const {baseSize,footprint,fitFootprint,footprintIndex,snapBase}=await import('../footprints.js')
       const reg=new Registry(catalogue)
       await reg.ready
       const get=(id,pin)=>reg.get(id,pin)
@@ -26,8 +26,19 @@ with sync_playwright() as pw:
       const dims=(item)=>{const b=footprint(item,get);return b.width+'×'+b.depth}
       for(const d of catalogue) {
         const b=footprint(at(d.id),get)
-        check(Number.isInteger(b.width)&&Number.isInteger(b.depth)&&b.tiles.length&&b.width*b.depth===b.tiles.length,d.id)
+        check(Number.isInteger(b.width*8)&&Number.isInteger(b.depth*8)&&b.tiles.length&&b.width*b.depth===b.tiles.reduce((n,t)=>n+t.width*t.depth,0),d.id)
       }
+      const tiny={cells:[{x:0,z:0,y:0,base:-1}],items:[]},tinyIndex=footprintIndex(tiny,get)
+      for(let x=0;x<8;x++)for(let z=0;z<8;z++){
+        const mouse=at('mouse',0,0,0,{id:'mouse'+x+z})
+        Object.assign(mouse,snapBase(mouse,get,{x:x/8-.44,z:z/8-.44}))
+        check(fitFootprint(tiny,mouse,get,tinyIndex).ok,'Tiny actor overlapped a neighbour')
+        tinyIndex.reserve(mouse)
+        check(!fitFootprint(tiny,{...mouse,id:'rival'},get,tinyIndex).ok,'Coincident mouse')
+      }
+      check(dims(at('kitten'))==='0.25×0.25'&&dims(at('mouse'))==='0.125×0.125','Natural bases')
+      check(dims(at('cat',0,0,0,{scale:4,fixedBase:true}))==='0.5×0.5','Uncoupled model and footprint')
+      check(fitFootprint(tiny,at('cat',0,0,1,{anchorMode:'fixed'}),get,tinyIndex).ok,'Hover over occupied ground')
       const dragon=at('ember-dragon')
       check(dims(dragon)==='2×2' && dims({...dragon,scale:2})==='4×4','Growing dragon')
       check(dims({...dragon,scale:.46})==='1×1' && dims({...dragon,widthScale:1.55})==='3×2','Creature proportions')
@@ -79,7 +90,7 @@ with sync_playwright() as pw:
       index.release(knight.id)
       check(fit({...dragon,y:3},index).ok,'Freed square')
       const design={...get('house'),baseWidth:3,baseDepth:4,baseSolid:false}
-      for(const invalid of [{baseWidth:2.5},{baseDepth:0},{baseWidth:33},{baseSolid:'yes'}]){
+      for(const invalid of [{baseWidth:2.51},{baseDepth:.0625},{baseDepth:0},{baseWidth:33},{baseSolid:'yes'}]){
         let rejected=false
         try{validateDefinition({...design,...invalid})}catch(e){rejected=true}
         check(rejected,'Invalid dimensions were accepted')

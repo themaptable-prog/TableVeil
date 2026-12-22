@@ -135,12 +135,16 @@ export function validateDefinition(d) {
   for (const k of ['baseWidth', 'baseDepth']) {
     if (d[k] !== undefined)
       ensure(
-        Number.isInteger(d[k]) && d[k] >= 1 && d[k] <= 32,
-        'Grid base dimensions must be whole numbers from 1 to 32.',
+        Number.isFinite(d[k]) && Number.isInteger(d[k] * 8) && d[k] >= 0.125 && d[k] <= 32,
+        'Grid base dimensions must be between ⅛ and 32 in eighth-grid steps.',
       )
   }
+  if (d.fixedBase !== undefined) ensure(typeof d.fixedBase === 'boolean', 'Invalid fixed base setting.')
+  for (const k of ['bodyHeight', 'eyeHeight', 'modelSpan'])
+    if (d[k] !== undefined) ensure(Number.isFinite(d[k]) && d[k] > 0 && d[k] <= 100, 'Invalid ' + k + ' in design.')
   if (d.baseSolid !== undefined) ensure(typeof d.baseSolid === 'boolean', 'Invalid grid base occupancy.')
   if (d.shape != null) ensure(validID(d.shape), 'Invalid model shape.')
+  if (d.pose != null && d.pose !== '') ensure(validID(d.pose), 'Invalid pose name.')
   for (const key of ['color', 'accent', 'lightColor', 'skin', 'hair'])
     if (d[key] != null && d[key] !== '')
       ensure(

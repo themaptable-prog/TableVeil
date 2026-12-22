@@ -165,18 +165,32 @@ export function lights(w, get) {
   }
   return out
 }
-export function sightWorld(w, get, focus = 'party') {
+export function canSeePoint(w, get, focus, p) {
+  if (!p || ![p.x, p.y, p.z].every(Number.isFinite)) return false
+  return sightWorld(w, get, focus, p) === true
+}
+export function sightWorld(w, get, focus = 'party', target = null) {
   let party = w.items.filter(
       (i) => i.role === 'pc' && !i.private && !i.hidden && (focus === 'party' || focus === i.id),
     ),
     shown = w.items.filter((i) => !i.private && !i.hidden)
   const empty = { ...w, cells: [], items: [] }
+  delete empty.atlas
   if (!party.length) return empty
   const clear = rayTest(w.cells, shown, get, baseSize)
   let sources = lights({ ...w, items: shown }, get)
   const eyes = party.map((i) => ({
     ...i,
-    y: i.y + (i.pose === 'prone' ? 0.28 : ['kneel', 'sit'].includes(i.pose) ? 0.68 : 1) * (i.scale || 1),
+    y:
+      i.y +
+      (i.pose === 'prone'
+        ? 0.28
+        : ['swim', 'dive', 'swim-up', 'sink', 'tread', 'float'].includes(i.pose)
+          ? 0.32
+          : ['kneel', 'sit'].includes(i.pose)
+            ? 0.68
+            : 1) *
+        (i.scale || 1),
   }))
   function can(p, id) {
     return eyes.every((e) => {
@@ -199,6 +213,19 @@ export function sightWorld(w, get, focus = 'party') {
       })
     })
   }
+  if (target) {
+    // Test the requested point, nudged toward the eye so a marker on
+    // a visible wall or underside need not live inside the solid itself.
+    const eye = eyes[0],
+      len = Math.max(0.1, dist(eye, target))
+    const p = {
+      x: target.x + ((eye.x - target.x) * 0.04) / len,
+      z: target.z + ((eye.z - target.z) * 0.04) / len,
+      y: target.y + ((eye.y - target.y) * 0.04) / len,
+    }
+    const piece = shown.find((i) => dist(i, target) < 0.08 && (!i.invisible || eye.sight === 'true'))
+    return can(p, piece?.id)
+  }
   // A lower room needs its ceiling even when the upper floor is out of sight.
   // A wall with no top has no horizontal surface to target. Probe a visible
   // point on the near face at eye height instead.
@@ -207,6 +234,12 @@ export function sightWorld(w, get, focus = 'party') {
     const top = supportingSurface(c),
       bottom = lowerBound(c)
     if (top !== null && can({ x: c.x, z: c.z, y: top + 0.09 }, null)) return true
+    if (
+      c.liquid &&
+      eyes.some((e) => e.y < top) &&
+      can({ x: c.x, z: c.z, y: Math.max(c.y + 0.065, Math.min(top - 0.05, eyes[0].y)) }, null)
+    )
+      return true
     if (Number.isFinite(bottom) && eyes.some((e) => e.y < bottom) && can({ x: c.x, z: c.z, y: bottom - 0.035 }, null))
       return true
     if (!c.openTop && eyes.every((e) => e.y >= top)) return false
@@ -225,7 +258,7 @@ export function sightWorld(w, get, focus = 'party') {
         (!i.invisible || eyes.every((e) => e.sight === 'true')) &&
         can({ x: i.x, z: i.z, y: i.y + (i.pose === 'prone' ? 0.22 : 0.68) * (i.scale || 1) }, i.id),
     )
-  return { ...w, cells, items }
+  return { ...empty, cells, items }
 }
 // Most edits leave the rows in order. Walk the matching prefix directly
 // and allocate maps only for a suffix that gained or lost a row. Nested
