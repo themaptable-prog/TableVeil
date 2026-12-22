@@ -69,6 +69,19 @@ def turned(v, before, yaw, pitch):
     near(v["roll"], before["roll"], 0.002)
 
 
+def check_flying_turn(v, dx, dy, forward=True):
+    """Check both look axes and flight independently of the easing order."""
+    assert v["mode"] == "free", v
+    near(v["lens"], 36)
+    near(v["roll"], 0)
+    yaw, pitch = subtract(angles(v), angles(legacy))
+    near(yaw, -dx * 22 * 0.7 / 100, 0.08)
+    near(pitch, dy * 22 * 0.49 / 100, 0.08)
+    dz = v["pos"][2] - legacy["pos"][2]
+    assert (dz < -0.05 if forward else dz > 0.05), v
+    near(math.dist(v["pos"], v["at"]), math.dist(legacy["pos"], legacy["at"]))
+
+
 def run(browser):
     c = browser.new_context(
         viewport={"width": 390, "height": 844},
@@ -184,6 +197,27 @@ def run(browser):
     turned(drag(50, -50, 2), free, 22 * 0.7 / 2, 22 * 0.49 / 2)
     print("Free touch translation, flight, pan and tilt with stable menu sensitivity passed")
 
+    # Both signals arrive in a single sample. Exercise both pinch directions
+    # and cases where either the span or the midpoint moves farther.
+    for dx, dy, spread in [(40, -30, 8), (-12, 10, -20)]:
+        reset()
+        check_flying_turn(drag(dx, dy, 2, spread), dx, dy, forward=spread > 0)
+
+    # Keep the same pointer IDs down across several rendered frames. Testing
+    # only the release would let the browser coalesce these moves into one.
+    for moves in [
+        [(24, -18, 0), (24, -18, 8), (40, -30, 8)],
+        [(0, 0, 8), (40, -30, 8)],
+    ]:
+        reset()
+        touch("Start", [(145, 300), (245, 300)])
+        for dx, dy, spread in moves:
+            touch("Move", [(145 + dx - spread, 300 + dy), (245 + dx + spread, 300 + dy)])
+            js("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        touch("End", [])
+        check_flying_turn(pose(), 40, -30)
+    print("Simultaneous pan, tilt and flight plus mid-gesture changes in both directions passed")
+
     reset()
     p.touchscreen.tap(195, 422)
     pinned = pose()
@@ -256,6 +290,16 @@ def run(browser):
     dx, dy, dz = translation(wheel(0, -5, ctrl=True))
     assert dz < 0
     near([dx, dy], [0, 0.6 * dz])
+    reset()
+    # A trackpad can send horizontal motion with a pinch, then plain
+    # two-axis scroll events in the same burst.
+    dpr = js("devicePixelRatio")
+    for x, y, modifiers in [(-20, -5, 2), (-20, 30, 0)]:
+        cd.send(
+            "Input.dispatchMouseEvent",
+            dict(type="mouseWheel", x=500, y=320, deltaX=x * dpr, deltaY=y * dpr, modifiers=modifiers),
+        )
+    check_flying_turn(pose(), 40, -30)
     reset(focus)
     check_pose(wheel(-50, 50), dict(focus, lens=zoom, roll=math.radians(11)))
     reset(focus)

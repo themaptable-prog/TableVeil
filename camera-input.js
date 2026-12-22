@@ -7,7 +7,7 @@ export function attachInput(canvas, { onInput, onTap, getConfig, onRepeat, onCan
   const options = () => getConfig?.() || {}
   const enabled = () => options().enabled !== false
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
-  let base, last, locked, mouseButton, family, candidate, priorTap
+  let last, dragStart, spanStart, dragging, pinching, mouseButton, family, candidate, priorTap
   let frame = 0,
     wheelTimer = 0,
     holdTimer = 0,
@@ -39,8 +39,9 @@ export function attachInput(canvas, { onInput, onTap, getConfig, onRepeat, onCan
     cancelAnimationFrame(frame)
     clearTimeout(pairTimer)
     frame = pairTimer = 0
-    base = last = points.size ? sample() : null
-    locked = null
+    last = dragStart = points.size ? sample() : null
+    spanStart = last?.span
+    dragging = pinching = false
     downTime = moveTime = t
 
     clocks.clear()
@@ -62,51 +63,56 @@ export function attachInput(canvas, { onInput, onTap, getConfig, onRepeat, onCan
     onTap({ x, y, family, fingers, count: 1, hold: true })
   }
 
-  // A browser reports one event per finger. Measure the combined gesture once
-  // per frame so a parallel swipe cannot lock to an intermediate pinch.
+  // Each contact has its own pointer events. Read the pair together so that
+  // updating one half of a parallel swipe doesn't create a spurious pinch.
   function emit(immediate = false) {
     frame = 0
     if (!points.size || points.size > 3 || consumed || candidate?.released || !enabled()) return
     const now = sample()
     const pair = points.size === 2
-    // Touch hardware reports each finger independently. With a slow frame,
-    // the first contact of a parallel swipe can look exactly like a pinch.
-    // Give its partner one sampling interval before locking the gesture.
-    if (pair && !locked && !immediate) {
-      const moved = now.p.map((p, i) => distance(p, base.p[i]))
-      if (Math.min(...moved) < 1 && Math.max(...moved) > 1) {
+    if (pair && !immediate) {
+      const moved = now.p.map((p, i) => distance(p, last.p[i]))
+      if (Math.min(...moved) === 0 && Math.max(...moved) > 0) {
         if (!pairTimer)
           pairTimer = setTimeout(() => {
             pairTimer = 0
             cancelAnimationFrame(frame)
             emit(true)
-          }, 38)
+          }, 16)
         return
       }
       clearTimeout(pairTimer)
       pairTimer = 0
     }
-    // Lock pinch even while pinned, where its action is disabled. A little
-    // centroid drift during a pinch must never trigger roll or lens zoom.
-    if (!locked) {
-      const swipe = distance(now, base) / 4
-      const pinch = pair && Math.min(base.span, now.span) >= 5 ? Math.abs(now.span - base.span) / 5 : 0
-      if (swipe < 1 && pinch < 1) return
-      locked = pinch >= 1 && pinch * 1.15 > swipe ? 'pinch' : 'drag'
-      invalidateTap()
-    }
-    const prev = last
-    last = now
-    if (locked === 'pinch') {
-      if (Math.min(now.span, prev.span) < 5 || now.span === prev.span) return
-      const amount = Math.log(now.span / prev.span)
-      post({ source: amount > 0 ? 'pinchOut' : 'pinchIn', amount }, moveTime, 'pinch')
-    } else {
+    // The midpoint steers and the span flies. Each has its own slop and
+    // baseline so either can start, stop or reverse during the same contact.
+    if (dragging || distance(now, dragStart) >= 4) {
+      if (!dragging) invalidateTap()
+      dragging = true
       const source = family === 'touch' ? ['', 'one', 'two', 'three'][points.size] : mouseButton
-      const dx = now.x - prev.x,
-        dy = now.y - prev.y
+      const dx = now.x - dragStart.x,
+        dy = now.y - dragStart.y
+      dragStart = now
       if (dx || dy) post({ source, dx, dy, pad: padDrag }, moveTime)
     }
+    if (pair) {
+      // Rebase near coincident fingertips, where a scale ratio is unstable.
+      if (Math.min(now.span, spanStart) < 5) {
+        spanStart = now.span
+        pinching = false
+        clocks.set('pinch', moveTime)
+      } else if (now.span === spanStart) {
+        // A long pan before the next pinch isn't part of the pinch duration.
+        clocks.set('pinch', moveTime)
+      } else if (pinching || Math.abs(now.span - spanStart) >= 5) {
+        if (!pinching) invalidateTap()
+        pinching = true
+        const amount = Math.log(now.span / spanStart)
+        spanStart = now.span
+        post({ source: amount > 0 ? 'pinchOut' : 'pinchIn', amount }, moveTime, 'pinch')
+      }
+    }
+    last = now
   }
   function flush() {
     if (!frame && !pairTimer) return
@@ -250,7 +256,7 @@ export function attachInput(canvas, { onInput, onTap, getConfig, onRepeat, onCan
   listen(canvas, 'wheel', (e) => {
     if (!enabled()) return
     e.preventDefault()
-    if (webkit || (points.size && family === 'touch')) return
+    if ((webkit && e.ctrlKey) || (points.size && family === 'touch')) return
     // Chrome exposes a wheel and a trackpad as WheelEvents. Stay with
     // one interpretation through a burst, including its inertial tail.
     const { device, reversePad } = options()
@@ -261,18 +267,22 @@ export function attachInput(canvas, { onInput, onTap, getConfig, onRepeat, onCan
     const pinch = e.ctrlKey && device !== 'mouse'
     if (!wheelTimer || pinch) {
       const fine = e.deltaMode === 0 && (x !== 0 || Math.abs(y) < 48 || !Number.isInteger(y))
-      lastPad = padBurst = device === 'trackpad' || (device === 'auto' && (pinch || fine))
+      lastPad = padBurst = device === 'trackpad' || (device === 'auto' && (pinch || !!webkit || fine))
     }
     invalidateTap()
     clearTimeout(wheelTimer)
     wheelTimer = setTimeout(() => {
       wheelTimer = 0
       clocks.delete('scroll')
+      clocks.delete('magnify')
     }, 135)
     const sign = reversePad ? 1 : -1
-    if (pinch) post({ source: 'trackpad', pad: true, amount: -y * 0.01 }, stamp(e), 'scroll', null)
-    else if (padBurst) post({ source: 'two', pad: true, dx: sign * x, dy: sign * y }, stamp(e), 'scroll', null)
-    else post({ source: 'wheel', amount: -(y || x) * 0.0012 }, stamp(e), 'scroll', null)
+    if (!padBurst) return post({ source: 'wheel', amount: -(y || x) * 0.0012 }, stamp(e), 'scroll', null)
+    // A Ctrl-wheel Y delta describes scale. Keep any simultaneous horizontal
+    // scroll and interleaved normal scroll without counting scale as tilt.
+    if (x || (!pinch && y))
+      post({ source: 'two', pad: true, dx: sign * x, dy: pinch ? 0 : sign * y }, stamp(e), 'scroll', null)
+    if (pinch && y) post({ source: 'trackpad', pad: true, amount: -y * 0.01 }, stamp(e), 'magnify', null)
   })
 
   // Safari desktop delivers native trackpad magnification as GestureEvents.
@@ -281,11 +291,10 @@ export function attachInput(canvas, { onInput, onTap, getConfig, onRepeat, onCan
     if (!enabled()) return
     e.preventDefault()
     if (points.size) return
-    if (wheelTimer) cancel()
-    invalidateTap()
-    resetBaseline(stamp(e))
     if (options().device === 'mouse') return
-    lastPad = true
+    invalidateTap()
+    clocks.set('trackpad', stamp(e))
+    lastPad = padBurst = true
     webkit = e.scale || 1
   })
   listen(canvas, 'gesturechange', (e) => {
@@ -311,6 +320,7 @@ export function attachInput(canvas, { onInput, onTap, getConfig, onRepeat, onCan
     wheelTimer = 0
     webkit = null
     clocks.delete('scroll')
+    clocks.delete('magnify')
   }
   return cancel
 }

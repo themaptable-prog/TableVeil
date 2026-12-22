@@ -332,6 +332,7 @@ function promptFor(s) {
   if (s.type === 'tap') return 'Tap inside the ring'
   if (s.type === 'double') return 'Double-tap inside the ring'
   if (s.type === 'hold') return 'Hold inside the ring for 0.52 s'
+  if (s.steer) return 'Spread and slide diagonally or press + to preview'
   if (s.type === 'flight') return 'Spread two fingers or press +'
   if (s.type === 'roll') return 'Slide two fingers or turn the wheel'
   if (s.type === 'lens') return 'Slide two fingers up or right-drag left'
@@ -428,6 +429,16 @@ function paths() {
     mid[0] = centre[0]
     mid[1] = centre[1] - radius * 2
   }
+  if (step.steer) {
+    const shift = Math.min(w * 0.1, 55)
+    const spread = Math.min(w * 0.17, 85)
+    a = [w / 2 + 20, h * 0.6]
+    b = [a[0] + shift + spread, h * 0.39]
+    const side = [w / 2 - 20, a[1]]
+    const end = [side[0] + shift - spread, b[1]]
+    if (!applied) $('path').setAttribute('d', `M${a} L${b} M${side} L${end}`)
+    return [a, b, mid, side, end]
+  }
   if (isSpread(step)) {
     a = [w * 0.5 + 14, h * 0.5]
     b = [w * 0.5 + Math.min(90, w * 0.26), h * 0.5]
@@ -486,7 +497,7 @@ function visual(t) {
     }
     locate($('pointer'), r.left - sr.left + x, r.top - sr.top - 13 + (r.height * 0.46 + 13) * stepProgress)
   } else {
-    const [a, b, m, side] = paths()
+    const [a, b, m, side, end] = paths()
     points = [a, b]
     locate($('start'), ...a)
     locate($('destination'), ...b)
@@ -501,7 +512,8 @@ function visual(t) {
       $('other').hidden = false
       locate(
         $('other'),
-        side[0] + (x - a[0]) * (isSpread(step) ? -1 : 1) + area.left - sr.left,
+        (end ? lerp(side[0], end[0], stepProgress) : side[0] + (x - a[0]) * (isSpread(step) ? -1 : 1)) +
+          area.left - sr.left,
         side[1] + y - a[1] + area.top - sr.top,
       )
     }
@@ -528,7 +540,11 @@ surface.addEventListener('pointerdown', (e) => {
     dragStart = { id: e.pointerId, pos: p, button: e.button, peak: 1, time: e.timeStamp }
   }
   dragStart.peak = Math.max(dragStart.peak, touches.size)
-  if (touches.size === 2) dragStart.span = distance(...touches.values())
+  if (touches.size === 2) {
+    const [a, b] = touches.values()
+    dragStart.span = distance(a, b)
+    dragStart.mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+  }
 })
 surface.addEventListener('pointermove', (e) => {
   if (!dragStart || !touches.has(e.pointerId)) return
@@ -541,13 +557,26 @@ surface.addEventListener('pointermove', (e) => {
       visual(0)
     }
   }
-  if (isSpread(step) && touches.size === 2 && distance(...touches.values()) > dragStart.span + 25) {
+  if (step.steer && touches.size === 2) {
+    const [a, b] = touches.values()
+    const dx = (a[0] + b[0]) / 2 - dragStart.mid[0]
+    const dy = (a[1] + b[1]) / 2 - dragStart.mid[1]
+    manualProgress = norm(Math.min(dx / 10, -dy / 10, (distance(a, b) - dragStart.span) / 25))
+    visual(0)
+  } else if (isSpread(step) && touches.size === 2 && distance(...touches.values()) > dragStart.span + 25) {
     commit()
     dragStart = null
     touches.clear()
   }
 })
 surface.addEventListener('pointerup', (e) => {
+  // Wait until both fingers have reported their positions. Half a parallel
+  // swipe can momentarily look like a spread.
+  if (step.steer && dragStart && touches.size === 2 && manualProgress === 1) {
+    touches.clear()
+    dragStart = null
+    return commit()
+  }
   touches.delete(e.pointerId)
   if (!dragStart || e.pointerId !== dragStart.id || !points.length || applied) return
   const [a, b] = points,

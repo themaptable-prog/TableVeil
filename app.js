@@ -3582,7 +3582,9 @@ function cameraPanel() {
       one +
         ' to move, ' +
         two.toLowerCase() +
-        ' to look. Pinch to fly. Three fingers adjust height on a touchscreen. On a trackpad, click-drag for one finger and scroll for two.',
+        ' to look. Slide two fingers while spreading or pinching to fly and ' +
+        (pan ? 'steer' : 'move across the ground') +
+        ' at the same time. Three fingers adjust height on a touchscreen. On a trackpad, click-drag for one finger and scroll for two.',
     ) +
     hint(
       'Pinned · ' +

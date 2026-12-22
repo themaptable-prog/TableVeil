@@ -1,6 +1,6 @@
 # TableVeil
 
-**v2026.12.23.1** · 45 world templates · 2,794 catalogue entries · 22 building plans · 128 guided demonstrations
+**v2026.12.23.2** · 45 world templates · 2,794 catalogue entries · 22 building plans · 128 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice, turns and rules.
 
@@ -88,6 +88,8 @@ Start in **Free**. In **Move** or **Play**, tap or click a visible piece or surf
 | Three fingers, vertical drag on touch | Raise or lower the camera | No action |
 | Middle mouse drag, vertical | Raise or lower the camera | Raise or lower the camera |
 | **+ / −** | Fly forwards or backwards | Zoom in or out |
+
+**Fly and steer.** In free mode, slide both fingers diagonally while spreading them apart to fly forward, pan and tilt together. Bring them closer to fly back. You can start with either motion, change direction or stop one motion without lifting your fingers. With **Swap controls** on, two fingers move across the ground while pinching still controls flight.
 
 **Keyboard.** In free mode, use **WASD** to move and the arrow keys to look around. While pinned, both sets orbit. **E / Q** raise and lower the camera. **J / L** roll the view.
 

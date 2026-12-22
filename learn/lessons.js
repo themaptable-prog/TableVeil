@@ -505,6 +505,13 @@ topic('camera', play, 'Free movement, pin and orbit', 'hand', 'brook', [
     'orbit',
   ),
   flyIn({ range: 0.81, status: 'Free · Flight' }),
+  step(
+    'flight',
+    'Fly and steer',
+    'Slide both fingers diagonally up and right as you spread them. You can start either motion first. Bring your fingers closer to fly back while steering.',
+    { range: 0.72, angleCam: 0.12, pitch: 0.61, panX: 1.9, panZ: -1.1, status: 'Free · Fly and steer' },
+    { from: 'screen', steer: true },
+  ),
   tap(
     'Pin the wolf',
     'wolf',

@@ -125,6 +125,32 @@ with sync_playwright() as pw:
         page.mouse.move(*end, steps=5)
         page.mouse.up()
 
+    practise("camera", 3)
+    assert page.inner_text("#action") == "Fly and steer"
+    touch = context.new_cdp_session(page)
+    box = page.locator("#surface").bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] * 0.6
+
+    def steer(dx, dy, spread):
+        for kind, points in [
+            ("touchStart", [(x - 30, y), (x + 30, y)]),
+            ("touchMove", [(x - 30 + dx - spread, y + dy), (x + 30 + dx + spread, y + dy)]),
+            ("touchEnd", []),
+        ]:
+            touch.send(
+                "Input.dispatchTouchEvent",
+                dict(
+                    type=kind,
+                    touchPoints=[dict(id=i + 1, x=u, y=v) for i, (u, v) in enumerate(points)],
+                ),
+            )
+
+    steer(28, -28, 0)
+    steer(0, 0, 23)
+    assert page.inner_text("#status") != "Free · Fly and steer"
+    steer(28, -28, 23)
+    status("Free · Fly and steer")
+    touch.detach()
     practise("drag-mode", 0)
     drag_trail()
     status("Only the camera moved")
