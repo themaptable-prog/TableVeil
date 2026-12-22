@@ -79,6 +79,55 @@ const send = () =>
     'Cancel',
   )
 
+const panel = (heading, detail, status = heading, icon = 'check') => ({ status, card: [heading, detail, icon] })
+
+group = 'Getting started'
+topic(
+  'home',
+  'host dm player table',
+  'Find your way around Home',
+  'house',
+  'brook',
+  [
+    press(
+      'Continue',
+      'Home opens before the map. Continue takes you into the last local world on this device.',
+      { card: null, status: 'Local world' },
+      'New world',
+      'Join a table',
+    ),
+    menu(),
+    press(
+      'Home',
+      'Choose Home to return to the starting screen. If you host a live game, returning Home ends it for everyone.',
+      panel('Home', 'Continue · Worlds · Join a table', 'Home', 'house'),
+    ),
+    press(
+      'View all',
+      'Under Worlds, tap View all to browse maps saved on this device. New world starts a separate map.',
+      panel('Your worlds', 'Mill Crossing · Saved here', 'Local maps', 'map'),
+      'New world',
+    ),
+    press(
+      'Mill Crossing',
+      'Choose a saved map to continue editing. Joining someone else’s table leaves this local world in place.',
+      { card: null, status: 'Mill Crossing', weather: 'rain' },
+    ),
+    press(
+      'Home',
+      'From Menu choose Home. You can prepare a character here before connecting.',
+      panel('Home', 'Create a hero · Join a table', 'Home', 'house'),
+    ),
+    press(
+      'Create a hero',
+      'Pick an outfit and save a character for later. Use the Miniatures lessons for the full workshop.',
+      panel('Character workshop', 'Body · Face · Gear · Scene', 'Local gallery', 'user-round-plus'),
+      'Join a table',
+    ),
+  ],
+  { card: ['TableVeil', 'Choose a world or join a session', 'map'], status: 'Home' },
+)
+
 group = 'Playing at the table'
 topic(
   'aim',
@@ -101,6 +150,40 @@ topic(
   ],
   { labels: { hero: 'Bryn' } },
 )
+topic('last-pick', play, 'Turn a private pick into a marker', 'pin', 'party', [
+  tap(
+    'Inspect a square',
+    'two',
+    'With aiming off, tap a visible surface. The blue ring is just for you. No request has gone to the DM.',
+    { localPick: 'two', status: 'Local pick · Ground' },
+  ),
+  tap(
+    'Inspect the wolf',
+    'wolf',
+    'Tap another visible piece to move the ring and read its details. The previous pick disappears.',
+    { localPick: 'wolf', labels: { wolf: 'Wolf' }, status: 'Visible creature' },
+  ),
+  tap(
+    'Pick the road',
+    'three',
+    'Choose a spot on the road. You can still move the camera and inspect the surroundings.',
+    { localPick: 'three', labels: null, status: 'Road · 1, 0' },
+  ),
+  press('Mark here', 'Use Mark here to aim at that exact spot in Play. Your marker is still a preview.', {
+    pin: true,
+    localPick: null,
+    attention: true,
+    status: 'Mark a point',
+  }),
+  press(
+    'Attention',
+    'Choose Attention to flag the spot. Attack and Move are also requests.',
+    { status: 'Attention · 3 grids by ground' },
+    'Attack',
+    'Move',
+  ),
+  send(),
+])
 topic('spin', play, 'Face a new direction', 'rotate-3d', 'party', [
   playerAim(),
   spin(true),
@@ -456,6 +539,44 @@ topic(
   { wall: true, roof: true },
 )
 
+topic(
+  'active-surface',
+  play,
+  'See a chosen surface under cover',
+  'layers',
+  'build',
+  [
+    tap(
+      'Pick the floor',
+      'two',
+      'From this low angle, tap the floor below the suspended stone. The blue ring sets your camera’s point of interest.',
+      { localPick: 'two', focusFloor: true, status: 'Private pick' },
+    ),
+    drag(
+      'Orbit above the floor',
+      'screen',
+      'screenRight',
+      'Use two fingers or right-drag. The covering block clears when it comes between you and the active floor.',
+      { angleCam: 1.12, pitch: 1.28, status: 'Floor in view' },
+      'orbit',
+    ),
+    press('Cutaway', 'Turn cutaway off to see the entire upper block. Only your local view changes.', {
+      focusFloor: false,
+      status: 'Cutaway off',
+    }),
+    press(
+      'Cutaway',
+      'Restore the clear view. The camera can never uncover a creature outside your character’s sight.',
+      { focusFloor: true, status: 'Cutaway on' },
+    ),
+    tap('Change focus', 'left', 'Tap a second visible surface to move your private pick and update the cutaway.', {
+      localPick: 'left',
+      status: 'New surface',
+    }),
+  ],
+  { layer: true, pitch: 0.27, angleCam: 0.53, panY: 1.04, layerBase: 1.8, layerTop: 2.6 },
+)
+
 group = 'Moving pieces'
 topic('move', dm, 'Move and turn a miniature', 'move', 'party', [
   press('Move', 'Use Move for pieces. Structural changes belong in Build.', 'Move mode', 'Build', 'Play'),
@@ -484,6 +605,89 @@ topic('move', dm, 'Move and turn a miniature', 'move', 'party', [
     0.25,
   ),
   press('Undo', 'Undo the most recent edit. This returns Bryn to ground level.', { heroAt: [1, 0] }, 'Redo'),
+])
+topic(
+  'bases',
+  dm,
+  'Fit a growing creature on the grid',
+  'grid-3x3',
+  'party',
+  [
+    tap(
+      'Select the dragon',
+      'sample',
+      'A miniature can occupy several squares. This dragon starts with a two-by-two base.',
+      { showBase: true, status: '2 × 2 · Clear' },
+    ),
+    details(),
+    slide(
+      'Size',
+      1,
+      2,
+      5,
+      'Double the size. The base grows to four squares on each side. The red cross marks the square shared with the crate.',
+      { sampleSize: 2, status: '4 × 4 · 1 occupied' },
+      0.05,
+      0.2,
+    ),
+    press(
+      'Close',
+      'Check the whole base. Occupied squares, uneven ground or a low ceiling can leave too little room.',
+      { status: 'Check the crate' },
+    ),
+    drag(
+      'Shift the dragon',
+      'sample',
+      'one',
+      'Drag the dragon one square left. All sixteen squares now have support and enough room.',
+      { sampleAt: [-1, 0], status: '4 × 4 · Clear' },
+    ),
+    press('Undo', 'Undo the move. The dragon returns to its previous spot and the base warning comes back.', {
+      sampleAt: [0, 0],
+      status: '4 × 4 · 1 occupied',
+    }),
+    press('Undo', 'Undo the size change too. The dragon fits in its original four squares again.', {
+      sampleSize: 1,
+      status: '2 × 2 · Clear',
+    }),
+  ],
+  { empty: true, sample: 'ember-dragon', sampleAt: [0, 0], blocker: true, pitch: 1.03, angleCam: 0.12 },
+)
+topic('live-history', dm, 'Undo and redo live moves', 'history', 'party', [
+  press(
+    'Move',
+    'Work in Live mode. The host and authorised co-DMs can publish moves. Each device still sees its own permitted view.',
+    { status: 'Live · Move' },
+    'Build',
+    'Play',
+  ),
+  drag('Move Bryn', 'hero', 'one', 'Drag the knight one square onto the road. Releasing publishes the move.', {
+    heroAt: [-1, 0],
+    status: 'Live · Bryn moved',
+  }),
+  drag('Move the crate', 'crate', 'three', 'Move a second piece. Now undo just the crate move.', {
+    crateAt: [1, 0],
+    status: 'Live · Crate moved',
+  }),
+  menu(),
+  press(
+    'Undo',
+    'The crate moves back for everyone who sees it. Bryn stays on the road. The host can also undo accepted co-DM edits.',
+    { crateAt: [2, 1], status: 'Undone · Crate' },
+    'Redo',
+  ),
+  press(
+    'Redo',
+    'Redo puts the crate back on the road. You can also use Ctrl or Cmd + Shift + Z.',
+    { crateAt: [1, 0], status: 'Redone · Crate' },
+    'Undo',
+  ),
+  press(
+    'Undo',
+    'Co-DMs can reverse their own published edits. If a newer change conflicts, check the current map before editing it again.',
+    { crateAt: [2, 1], status: 'Undone · Crate' },
+    'Redo',
+  ),
 ])
 topic('queue', dm, 'Move several pieces in order', 'rows-3', 'party', [
   press(
@@ -607,6 +811,19 @@ topic(
       'Confirm removal of the copies. Clear would only drop the selection.',
       { groupCopy: false, pick: [] },
       'Clear',
+    ),
+    menu(),
+    press(
+      'Undo',
+      'An edit made to a whole group can be reversed together. Both copies return.',
+      { groupCopy: true, pick: ['clone', 'copy'], status: 'Restored · 2 pieces' },
+      'Redo',
+    ),
+    press(
+      'Redo',
+      'Redo removes both copies again. The original lamp and crate remain.',
+      { groupCopy: false, pick: [], status: 'Group removed' },
+      'Undo',
     ),
   ],
   { night: true },
@@ -915,6 +1132,107 @@ topic('slope', dm, 'Make a ramp or corner', 'triangle', 'build', [
   ),
   press('Flatten', 'Reset all four corners to their base elevation.', { slope: 0, status: 'Level surface' }),
 ])
+topic(
+  'limits',
+  dm,
+  'Stack blocks with separate bounds',
+  'square-stack',
+  'build',
+  [
+    chooseTile(),
+    press(
+      'Sculpt',
+      'Open Block limits for this tile. Lower is the underside and Upper is the height of the top face.',
+      { status: 'Block limits · −1 to 0' },
+      'Surfaces',
+    ),
+    type(
+      'Lower',
+      '-1',
+      'Keep the underside at minus one. A finite block needs space between its lower and upper faces.',
+      { status: 'Lower · −1' },
+    ),
+    type('Upper', '0.5', 'Raise only the upper face to half a grid above zero.', { status: 'Upper · 0.5' }),
+    press(
+      'Apply bounds',
+      'Apply the height range to the selected block. You can see the new top above the road.',
+      { rise: 0.5, status: 'Bounded · −1 to 0.5' },
+      'Add layer',
+    ),
+    type(
+      'Lower',
+      '2',
+      'For the second layer, set its underside to two. The gap above the first block will stay open.',
+      { status: 'Next lower · 2' },
+    ),
+    type('Upper', '2.5', 'Set the new top to two and a half to create a half-grid-thick slab.', {
+      status: 'Next upper · 2.5',
+    }),
+    press(
+      'Add layer',
+      'Add another solid above the same square. Apply bounds would change the original block.',
+      { layer: true, pick: [], layerBase: 2, layerTop: 2.5, layerSelected: true, status: 'Two separate blocks' },
+      'Apply bounds',
+    ),
+    drag(
+      'Orbit the gap',
+      'screen',
+      'screenRight',
+      'Use two fingers or right-drag. Look between the slab and the original floor.',
+      { pitch: 0.18, angleCam: 1.21, status: '1.5 grids clear' },
+      'orbit',
+    ),
+  ],
+  { pitch: 0.35, panY: 0.75, angleCam: 0.5 },
+)
+
+topic(
+  'infinite',
+  dm,
+  'Leave a block open at one end',
+  'arrow-up-from-line',
+  'build',
+  [
+    chooseTile(),
+    press('Sculpt', 'In Block limits, select which end should extend indefinitely.', { status: 'Block limits' }),
+    press(
+      'Open below',
+      'Choose this for a floor that extends downwards without a lower face. Its top remains at zero.',
+      { status: 'No lower limit' },
+      'Open above',
+    ),
+    press(
+      'Apply bounds',
+      'The floor now has no underside. Its top is still a usable, selectable surface.',
+      { openBelow: true, status: 'Floor · Open below' },
+      'Add layer',
+    ),
+    tap(
+      'Select the overhead slab',
+      [0, 0, 2.5],
+      'Tap the block above the floor. Its underside is two grids above the floor.',
+      { pick: [], layerSelected: true, status: 'Upper slab · 2 to 2.5' },
+    ),
+    press(
+      'Open above',
+      'Use Open above on a ceiling. Rock fills the space above the underside without a top face.',
+      { status: 'No upper limit' },
+      'Open below',
+    ),
+    press(
+      'Apply bounds',
+      'Look between the floor and ceiling. The gap remains open even though both solids extend away from it.',
+      { openAbove: true, layerSelected: false, status: 'Ceiling · Open above' },
+    ),
+    tap(
+      'Inspect the floor',
+      'two',
+      'Choose the lower surface and use cutaway to see into the opening. The overhead solid is still there.',
+      { localPick: 'two', focusFloor: true, pitch: 1.12, status: 'Cutaway · Ground' },
+    ),
+  ],
+  { layer: true, layerBase: 2, layerTop: 2.5, pitch: 0.29, angleCam: 0.65, panY: 0.8 },
+)
 topic('ceiling', dm, 'Cut a tile and stack floors', 'square-stack', 'build', [
   chooseTile(),
   press('Delete', 'Remove the selected tile. Move any characters clear before removing their support.', {
@@ -1300,7 +1618,6 @@ topic(
 )
 
 group = 'Miniatures and the waiting room'
-const panel = (heading, detail, status = heading, icon = 'check') => ({ status, card: [heading, detail, icon] })
 const buildA = { body: 'broad', arms: 'bracers', legs: 'greaves', skin: '#a36a48' }
 const faceA = { head: 'hair', pose: 'stand', weapon: 'none', hair: '#7b3c1b', eyeColor: '#387e86' }
 const lookA = { ...faceA, face: 'smiling', eyeSpacing: 1.2 }
@@ -1601,12 +1918,53 @@ const worlds = () =>
     'Tap the map name, or choose Worlds from Menu.',
     panel('Your worlds', 'Briarwater · Mill Crossing', 'Saved on this device', 'map'),
   )
+topic(
+  'valley',
+  host,
+  'Explore 10,000 squares',
+  'mountain-snow',
+  'brook',
+  [
+    press(
+      'Copperleaf Valley',
+      'Choose Copperleaf Valley from Home. This example has 100 rows and 100 columns, with 5,200 occupied squares.',
+      { card: null, valley: true, still: true, zoom: 0.14, status: 'Central village' },
+      'Worlds',
+    ),
+    press(
+      'Top view',
+      'The compass fits the full valley in view. Follow the river past the bridges and find the orchard in the north-west.',
+      { zoom: 1, pitch: 1.57, angleCam: 0, status: '100 × 100 · 10,000 squares' },
+    ),
+    drag(
+      'Zoom towards the river',
+      'screen',
+      'screenRight',
+      'Spread two fingers or scroll to zoom in around the village and the eastern river crossing.',
+      { zoom: 0.49, status: 'River crossing' },
+      'pinch',
+    ),
+    drag(
+      'Pan east',
+      'screenRight',
+      'screen',
+      'Drag left to bring the river to the centre. The valley uses ordinary editable pieces and blocks.',
+      { panX: 14, zoom: 0.28, status: 'Eastern bridge' },
+    ),
+    press(
+      'Frame map',
+      'Return to the central village. On slower phones you can use Menu → Display to reduce detail.',
+      { zoom: 0.14, angleCam: 0.37, pitch: 0.7, panX: 0, status: 'Village centre' },
+    ),
+  ],
+  { card: ['Copperleaf Valley', '100 × 100 · Varying heights', 'mountain-snow'], status: 'Home' },
+)
 topic('worlds', host, 'Start a world and set scale', 'map', 'brook', [
   worlds(),
   press(
     'New world',
     'Create a separate world. Choose a smaller grid on slower devices.',
-    panel('New world', '9 × 9 to 33 × 33', 'Grid size', 'grid-3x3'),
+    panel('New world', '9 × 9 to 100 × 100', 'Grid size', 'grid-3x3'),
     'Import',
   ),
   press(
@@ -1749,7 +2107,7 @@ const invite = () =>
 const join = () =>
   press(
     'Join a table',
-    'Open Menu → Join a table. Use the same TableVeil release as the host.',
+    'Choose Join a table from Home or Menu. Use the same TableVeil release as the host.',
     panel('Join a session', 'Choose your seat', 'Guest', 'users-round'),
   )
 const cloud = () =>
@@ -1775,6 +2133,132 @@ const connect = () =>
   )
 const cast = () =>
   press('Table', 'DMs with camera access open Move → Table or Menu → Table display.', 'Table display', 'Pieces')
+topic(
+  'break',
+  'player',
+  'Ask for a pause',
+  'bell',
+  'party',
+  [
+    session(),
+    press(
+      'Request pause',
+      'Ask a DM to pause. The table stays active until a DM accepts.',
+      panel('Pause requested', 'Waiting for a DM', 'Requested', 'bell'),
+    ),
+    press('Close', 'Return to the scene. This practice DM pauses after seeing your request.', {
+      card: null,
+      status: 'Paused · Read only',
+      sessionState: 'Paused',
+    }),
+    tap(
+      'Inspect the wolf',
+      'wolf',
+      'While paused you can look at visible pieces. You cannot move, turn or send a new marker.',
+      { localPick: 'wolf', labels: { wolf: 'Wolf' }, status: 'Wolf · Visible' },
+    ),
+    drag(
+      'Look around',
+      'screen',
+      'screenRight',
+      'Pan without changing the world. When a DM resumes, the regular controls return.',
+      { panX: -0.62, status: 'Still paused' },
+    ),
+  ],
+  { filtered: 'hero' },
+)
+
+topic('pause', dm, 'Pause and resume a session', 'circle-stop', 'party', [
+  session(),
+  press(
+    'Pause session',
+    'Pause from Session, with or without a player request. This stops edits for everyone. Dismiss request leaves play active.',
+    { sessionState: 'Paused', status: 'Paused · Read only' },
+    'Dismiss request',
+  ),
+  tap(
+    'Inspect Bryn',
+    'hero',
+    'Tap a visible piece for information while the session is paused. This pick stays on your screen.',
+    { localPick: 'hero', labels: { hero: 'Bryn' }, status: 'Bryn · Player' },
+  ),
+  drag(
+    'Look around',
+    'screen',
+    'screenRight',
+    'The map still responds to camera gestures. A paused game keeps its current positions.',
+    { panX: -0.78, status: 'Read only' },
+  ),
+  press('Clear selection', 'Use the cross beside the description to clear your private pick.', {
+    localPick: null,
+    labels: null,
+    status: 'Read only',
+  }),
+  press('Resume', 'The host or a co-DM can tap Resume beside Paused to restart play for everyone.', {
+    sessionState: null,
+    status: 'Active',
+  }),
+  drag('Move Bryn', 'hero', 'one', 'Now drag Bryn to the road. Only this practice map changes.', {
+    heroAt: [-1, 0],
+    status: 'Active · Bryn moved',
+  }),
+])
+
+topic(
+  'explore',
+  guest,
+  'Inspect an inactive table',
+  'wifi-off',
+  'gate',
+  [
+    press(
+      'Explore last session',
+      'If a connection drops and you return to Home, choose Explore last session when available. It opens your last shared view on this device.',
+      { card: null, empty: false, filtered: 'hero', sessionState: 'Inactive', status: 'Last shared view' },
+    ),
+    drag(
+      'Pan the last view',
+      'screen',
+      'screenRight',
+      'Explore the last scene you received. If the connection is interrupted during play, you can also pan while the app reconnects.',
+      { panX: -0.6, status: 'Read only' },
+    ),
+    tap(
+      'Inspect the door',
+      'door',
+      'Tap the door. The local pick reports the visible piece and its state. Your tap cannot open the door.',
+      { localPick: 'door', labels: { door: 'Door · Closed' }, status: 'Door · Closed' },
+    ),
+    drag(
+      'Orbit the door',
+      'screen',
+      'screenRight',
+      'Orbit with two fingers or right-drag. The camera cannot uncover anything beyond the view you received.',
+      { angleCam: 1.32, panX: 0, status: 'Last visible scene' },
+      'orbit',
+    ),
+    tap(
+      'Inspect the floor',
+      'two',
+      'Tap the floor to replace your private pick. Marker requests stay disabled until you reconnect.',
+      { localPick: 'two', labels: null, status: 'Ground · Read only' },
+    ),
+    press(
+      'Home',
+      'Return Home to rejoin. If a host removes your seat, the app returns you here without saving the view.',
+      {
+        empty: true,
+        filtered: null,
+        localPick: null,
+        sessionState: null,
+        ...panel('Home', 'Join a table · Worlds', 'Disconnected', 'house'),
+      },
+    ),
+    join(),
+  ],
+  { empty: true, card: ['Connection lost', 'Explore last session · Read only', 'wifi-off'], status: 'Home' },
+)
+
 topic('host', host, 'Invite a group over Wi-Fi', 'wifi', 'brook', [
   invite(),
   cloud(),
@@ -1839,7 +2323,7 @@ topic(
     press(
       'Leave session',
       'Use Session → Leave session when finished. Only your seat disconnects.',
-      panel('Disconnected', 'Return through Join a table', 'Left session', 'wifi-off'),
+      panel('Home', 'Return through Join a table', 'Left session', 'wifi-off'),
     ),
   ],
   { empty: true },
@@ -2107,7 +2591,11 @@ topic(
       'Pan on the DM device to reframe the TV. Tap Following you to stop directing.',
       { panX: -0.9, zoom: 0.9 },
     ),
-    press('Blackout', 'Pause the public display before changing a scene.', { blackout: true, status: 'TV paused' }),
+    press(
+      'Blackout',
+      'Hide the public display before changing a scene. Other devices stay active unless you pause the session.',
+      { blackout: true, status: 'TV hidden' },
+    ),
     press('Resume TV', 'Restore the selected public view when the group is ready.', {
       blackout: false,
       status: 'TV · Bryn',
@@ -2285,6 +2773,48 @@ topic(
 )
 
 group = 'TableVeil Studio'
+topic(
+  'studio-base',
+  studio,
+  'Set the grid base of a design',
+  'grid-3x3',
+  'party',
+  [
+    press(
+      'Design',
+      'Open a copy of the bridge in Studio. In Design, find Grid base. The bridge’s standard size spans three squares.',
+      { showBase: true, status: 'Auto · 3 × 1' },
+      'Parts',
+    ),
+    type(
+      'Width in grids',
+      '4',
+      'Set the width to four squares at normal size. Count the supports on the ground. Rails and decorations can overhang.',
+      { designBase: { baseWidth: 4 }, status: '4 × 1 · Shared' },
+    ),
+    type(
+      'Depth in grids',
+      '2',
+      'Give the base a depth of two squares. This changes its footprint while leaving the visible model alone.',
+      { designBase: { baseWidth: 4, baseDepth: 2 }, status: '4 × 2 · Shared' },
+    ),
+    press(
+      'Blocks placement',
+      'Enable warnings for other solid pieces that overlap this base. For a walkway you can let pieces share its squares.',
+      { designBase: { baseWidth: 4, baseDepth: 2, baseSolid: true }, status: '4 × 2 · Blocking' },
+    ),
+    press('Blocks placement', 'Restore the shared base so a hero can stand on the bridge.', {
+      designBase: { baseWidth: 4, baseDepth: 2, baseSolid: false },
+      status: '4 × 2 · Shared',
+    }),
+    press(
+      'Auto size',
+      'Restore the model’s default base. On the map, turning this bridge by a quarter turn changes its footprint to one by three.',
+      { designBase: null, status: 'Auto · 3 × 1' },
+    ),
+  ],
+  { empty: true, sample: 'bridge', pitch: 0.93, angleCam: 0.22, zoom: 0.8 },
+)
 const assembly = { part: true, beam: true, socket: true, linked: true }
 topic('parts', studio, 'Assemble a hanging lantern', 'component', 'studio', [
   press(

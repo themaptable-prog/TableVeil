@@ -81,13 +81,10 @@ export function heightAt(cell, x = cell.x, z = cell.z) {
     (u > v ? (u - v) * top(cell, 1) : (v - u) * top(cell, 3))
   )
 }
-function hidden(cell, focus) {
-  return focus.w > 0 && cell.y > focus.y + 1.2 && (cell.x - focus.x) ** 2 + (cell.z - focus.z) ** 2 <= focus.w ** 2
-}
 export function terrainHit(hit) {
   const data = hit?.object?.userData,
     ref = data?.terrainFaces?.[hit.faceIndex]
-  if (!ref || hidden(ref.cell, data.focus)) return null
+  if (!ref || data.occluded?.has(ref.cell)) return null
   const { cell, face, liquid } = ref
   return {
     x: cell.x,
@@ -95,7 +92,14 @@ export function terrainHit(hit) {
     face,
     cell,
     liquid,
-    y: liquid ? plane(cell) : heightAt(cell, hit.point.x, hit.point.z),
+    y:
+      face === 'bottom'
+        ? bottom(cell)
+        : face !== 'top'
+          ? hit.point.y
+          : liquid
+            ? plane(cell)
+            : heightAt(cell, hit.point.x, hit.point.z),
   }
 }
 
@@ -116,7 +120,7 @@ class Batch {
     this.tint.push(r, g, blue, r, g, blue, r, g, blue)
     this.faces.push(ref)
   }
-  mesh(mat, focus) {
+  mesh(mat, occluded) {
     const g = new T.BufferGeometry()
     for (const [name, buf, size] of [
       ['position', this.p, 3],
@@ -127,8 +131,17 @@ class Batch {
     ])
       g.setAttribute(name, new T.Float32BufferAttribute(buf, size))
     g.computeVertexNormals()
+    g.computeBoundingBox()
+    g.computeBoundingSphere()
+    // Each triangle retains its stable faceIndex during cutaways. Collapse
+    // hidden triangles to a single vertex so neither GPU nor raycaster sees
+    // a surface there. Only indices of affected chunks change during orbit.
+    const n = g.attributes.position.count
+    const indices = n <= 65535 ? new Uint16Array(n) : new Uint32Array(n)
+    for (let j = 0; j < n; j++) indices[j] = j
+    g.setIndex(new T.BufferAttribute(indices, 1).setUsage(T.DynamicDrawUsage))
     const mesh = new T.Mesh(g, mat)
-    mesh.userData = { terrain: true, terrainFaces: this.faces, focus }
+    mesh.userData = { terrain: true, terrainFaces: this.faces, occluded }
     mesh.receiveShadow = true
     // Reject hidden roof hits at the source, including in raw ray tests.
     const ray = mesh.raycast
@@ -152,7 +165,7 @@ function terrainMaterial(uniforms, liquid) {
   // Water is one thin sheet. Drawing separate front and back passes can double the
   // cost of every frame on mobile without adding any useful transparency ordering.
   mat.forceSinglePass = true
-  mat.customProgramCacheKey = () => (liquid ? 'tv-liquid-4' : 'tv-ground-4')
+  mat.customProgramCacheKey = () => (liquid ? 'tv-liquid-5' : 'tv-ground-5')
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms)
     const shared = `
@@ -160,7 +173,6 @@ function terrainMaterial(uniforms, liquid) {
       varying vec3 tvPivot;
       varying vec4 tvKind;
       varying vec3 tvInk;
-      uniform vec4 tvFocus;
       uniform float tvClock;
       uniform float tvGrid;
       uniform float tvRain;
@@ -201,11 +213,10 @@ function terrainMaterial(uniforms, liquid) {
       #include <color_fragment>
       vec2 uvG=tvPos.xz;
       vec2 delta=uvG-tvPivot.xz;
-      if(tvFocus.w>0. && tvPivot.y>tvFocus.y+1.2 && distance(tvPivot.xz,tvFocus.xz)<=tvFocus.w) discard;
       float style=floor(abs(tvKind.x)+.5);
       vec2 pix=max(fwidth(uvG),vec2(.0001));
       vec2 edge=(vec2(.5)-abs(delta))/pix;
-      float cellLine=1.-smoothstep(.05,1.1,min(edge.x,edge.y));
+      float cellLine=(1.-smoothstep(.05,1.1,min(edge.x,edge.y)))*(1.-smoothstep(.085,.26,max(pix.x,pix.y)));
       float detail=1.-smoothstep(.025,.14,max(pix.x,pix.y));
       ${
         liquid
@@ -582,12 +593,99 @@ function dressCell(batch, cell, surf, source, meta, rich) {
   }
 }
 
+// Intersect a tapering camera corridor with the occupied vertical interval
+// of each block. A low camera can look below the roof; a high one can see
+// through it. This only touches the view's authorised geometry. It never
+// removes an obstacle from sight tests, world storage or network snapshots.
+function cutaway(batches, pitch, occluded, at) {
+  let current = new Set(),
+    next = new Set()
+  const change = (attr, start, end, hide) => {
+    if (start === end) return
+    if (hide) attr.array.fill(0, start, end)
+    else for (let j = start; j < end; j++) attr.array[j] = j
+    attr.needsUpdate = true
+  }
+  const update = (b, hide) => {
+    change(b.g, b.g0, b.g1, hide)
+    change(b.w, b.w0, b.w1, hide)
+    if (hide) occluded.add(b.cell)
+    else occluded.delete(b.cell)
+  }
+  return (pt, radius = 4, camera) => {
+    if (!pt && !current.size) return
+    next.clear()
+    if (pt && radius > 0) {
+      const { x, z } = pt
+      let y = pt.y
+      // Panning across an elevated plain can put the orbit target inside a
+      // solid. Anchor at its true surface so the plain does not disappear.
+      if (pt.cellId == null && pt.id == null && pt.itemId == null) {
+        for (const b of at(Math.round(x), Math.round(z))) {
+          if (!b.cell.openTop && y >= b.min && y <= b.max) y = Math.max(y, b.level ?? heightAt(b.cell, x, z))
+        }
+      }
+      const dx = (camera?.x ?? x) - x,
+        dz = (camera?.z ?? z) - z,
+        dy = (camera?.y ?? y + 1) - y
+      const span = dx * dx + dz * dz
+      const margin = pitch * 0.71 + radius + 0.71
+      const active = pt.cellId ?? pt.id
+      // A generic orbit target can hover over uneven terrain. Don't cut
+      // away small steps under it unless a specific surface was chosen.
+      const clearance = active != null || pt.itemId != null ? 0.015 : 1.2
+      for (const sector of batches.values()) {
+        const ox = sector.x - x,
+          oz = sector.z - z
+        const t = span > 1e-8 ? clamp((ox * dx + oz * dz) / span, 0, 1) : 0
+        if ((ox - t * dx) ** 2 + (oz - t * dz) ** 2 > margin * margin) continue
+        for (const b of sector.blocks) {
+          if (active != null && b.cell.id === active) continue
+          const bx = b.x - x,
+            bz = b.z - z
+          if (
+            Math.abs(bx) <= 0.5 &&
+            Math.abs(bz) <= 0.5 &&
+            !b.cell.openTop &&
+            Math.abs(y - (b.level ?? heightAt(b.cell, x, z))) < 0.025
+          )
+            continue
+          if (!camera) {
+            if (b.max > y + clearance && bx * bx + bz * bz <= radius * radius) next.add(b)
+            continue
+          }
+          // Horizontal rays need a separate path to avoid NaN at infinity.
+          let first = 0,
+            last = 1
+          if (Math.abs(dy) < 1e-6) {
+            if (b.max <= y + clearance || b.min > y) continue
+          } else {
+            if (dy > 0 && b.max <= y + clearance) continue
+            if (dy < 0 && b.min >= y - clearance) continue
+            const u = (b.min - y) / dy,
+              v = (b.max - y) / dy
+            first = Math.max(0, Math.min(u, v))
+            last = Math.min(1, Math.max(u, v))
+            if (first > last) continue
+          }
+          const t = span > 1e-8 ? clamp((bx * dx + bz * dz) / span, first, last) : first
+          // Recess a broad opening in a suspended ceiling and only clear
+          // terrain at foot level where it obstructs the viewing ray.
+          const reach = (b.min > y + 0.04 ? radius * (1 - t) : 0) + 0.71
+          if ((bx - t * dx) ** 2 + (bz - t * dz) ** 2 <= reach * reach) next.add(b)
+        }
+      }
+    }
+    for (const b of current) if (!next.has(b)) update(b, false)
+    for (const b of next) if (!current.has(b)) update(b, true)
+    const swap = current
+    current = next
+    next = swap
+  }
+}
 export function buildTerrain(world, getDef = () => null, options = {}) {
   const group = new T.Group(),
-    ground = new Batch(),
-    water = new Batch(),
     stacks = new Map(),
-    all = [],
     defs = new Map()
   const short = options.quality === 'low',
     large = world.cells.length > 3800
@@ -606,10 +704,23 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
             ? 0.36
             : 0,
     },
-    tvFocus: { value: new T.Vector4(0, 0, 0, 0) },
   }
   const timeSteps = []
-  const focus = uniforms.tvFocus.value
+  const occluded = new Set()
+  const batches = new Map()
+  // At most 20×20 columns per VBO on large maps. Keep a compact room in one
+  // draw call. Splitting large maps lets Three reject off-camera chunks and
+  // lets the raycaster use its bounds test before doing any triangle work.
+  const pitch = 20,
+    chunked = world.cells.length > 900
+  let low = -1,
+    high = 1
+  for (const c of world.cells) {
+    low = Math.min(low, bottom(c))
+    high = Math.max(high, num(c.y, 0), num(c.base, 0), num(c.level, -Infinity))
+  }
+  const floorProxy = low - 8,
+    ceilingProxy = high + 8
   group.name = 'Terrain'
   const definition = (id) => {
     if (defs.has(id)) return defs.get(id)
@@ -636,15 +747,24 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
   for (const cell of world.cells) {
     const { x, y, z } = cell
     if (![x, y, z].every(Number.isFinite)) continue
-    const base = bottom(cell),
-      heights = corners.map((_, i) => top(cell, i)),
+    const base = cell.openBottom ? floorProxy : bottom(cell),
+      heights = cell.openTop
+        ? [ceilingProxy, ceilingProxy, ceilingProxy, ceilingProxy]
+        : corners.map((_, i) => top(cell, i)),
       surf = definition(cell.faces?.top || cell.mat || 'grass')
-    const liquid = cell.liquid ? definition(cell.liquid === true ? 'water' : cell.liquid) : null
-    const data = { cell, x, y, z, base, heights, surf, liquid, level: liquid ? plane(cell) : null }
+    const liquid = !cell.openTop && cell.liquid ? definition(cell.liquid === true ? 'water' : cell.liquid) : null
+    const level = liquid ? plane(cell) : null
+    const max = cell.openTop ? Infinity : Math.max(...heights, level ?? -Infinity)
+    const min = cell.openBottom ? -Infinity : base
+    const data = { cell, x, y, z, base, heights, surf, liquid, level, max, min }
+    const cx = Math.floor(x / pitch),
+      cz = Math.floor(z / pitch)
+    const sector = chunked ? key(cx, cz) : 'all'
+    if (!batches.has(sector)) batches.set(sector, { x: (cx + 0.5) * pitch, z: (cz + 0.5) * pitch, blocks: [] })
+    batches.get(sector).blocks.push(data)
     const k = key(x, z)
     if (!stacks.has(k)) stacks.set(k, [])
     stacks.get(k).push(data)
-    all.push(data)
     minX = Math.min(x, minX)
     maxX = Math.max(x, maxX)
     minZ = Math.min(z, minZ)
@@ -653,187 +773,228 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
   }
   for (const stack of stacks.values()) if (stack.length > 1) stack.sort((a, b) => a.base - b.base)
   const at = (x, z) => stacks.get(key(x, z)) || []
-  for (const data of all) {
-    const { cell, x, y, z, base, heights, surf, liquid, level } = data
-    const salt = hash(x, z),
-      meta = [x, y, z]
-    const points = corners.map(([dx, dz], i) => [x + dx, heights[i], z + dz])
-    const near = directions.map(([dx, dz]) => at(x + dx, z + dz))
-    const ref = { cell, face: 'top', liquid: false }
-    const source = surf.color.clone().multiplyScalar(0.935 + salt * 0.13)
-    const natural = (t) => t <= 3 || t === 6 || (t >= 16 && t <= 30) || t >= 46
-    ground.accent = surf.accent
-    const edgeStyles = near.map((stack, i) => {
-      let closest,
-        dist = 1e7,
-        waterline
-      const mid = (heights[i] + heights[(i + 1) % 4]) * 0.5
-      for (const other of stack) {
-        const edge = (other.heights[(i + 2) % 4] + other.heights[(i + 3) % 4]) * 0.5,
-          delta = Math.abs(mid - edge)
-        if (delta < dist) {
-          closest = other
-          dist = delta
+  let solidMaterial,
+    waterMaterial,
+    animated = false
+  for (const batch of batches.values()) {
+    const ground = new Batch(),
+      water = new Batch()
+    for (const data of batch.blocks) {
+      data.g0 = ground.faces.length * 3
+      data.w0 = water.faces.length * 3
+      const { cell, x, y, z, base, heights, surf, liquid, level } = data
+      const salt = hash(x, z),
+        meta = [x, y, z]
+      const points = corners.map(([dx, dz], i) => [x + dx, heights[i], z + dz])
+      const near = directions.map(([dx, dz]) => at(x + dx, z + dz))
+      const ref = { cell, face: 'top', liquid: false }
+      const source = surf.color.clone().multiplyScalar(0.935 + salt * 0.13)
+      // Open ends have no fictitious selectable caps. The finite proxy values
+      // only clip vertical faces, never surfaces or the logical interval.
+      if (!cell.openTop) {
+        const natural = (t) => t <= 3 || t === 6 || (t >= 16 && t <= 30) || t >= 46
+        ground.accent = surf.accent
+        const edgeStyles =
+          short || large
+            ? null
+            : near.map((stack, i) => {
+                let closest,
+                  dist = 1e7,
+                  waterline
+                const mid = (heights[i] + heights[(i + 1) % 4]) * 0.5
+                for (const other of stack) {
+                  const edge = (other.heights[(i + 2) % 4] + other.heights[(i + 3) % 4]) * 0.5,
+                    delta = Math.abs(mid - edge)
+                  if (delta < dist) {
+                    closest = other
+                    dist = delta
+                  }
+                  if (other.liquid && Math.abs(other.level - mid) < 0.45) waterline = other.liquid
+                }
+                const mix =
+                  natural(surf.type) && dist < 0.26 && natural(closest.surf.type) && closest.surf.id !== surf.id
+                const shade = stack.some(
+                  (n) => n.base < mid + 0.02 && (n.heights[(i + 2) % 4] + n.heights[(i + 3) % 4]) / 2 > mid + 0.08,
+                )
+                const terrace =
+                  natural(surf.type) && stack.length && stack.every((n) => n.base > mid + 0.08 || n.y < mid - 0.15)
+                let color = source.clone()
+                if (mix) color.lerp(closest.surf.color, 0.46)
+                if (shade) color.multiplyScalar(0.62)
+                if (terrace) color.multiplyScalar(1.13)
+                if (waterline) {
+                  if (waterline.type === LAVA) color.lerp(new T.Color('#6b3722'), 0.44)
+                  else if (waterline.type === ACID) color.lerp(waterline.color, 0.22)
+                  else color.multiplyScalar(0.68)
+                }
+                return { mix: mix || waterline || shade || terrace, color }
+              })
+        // Planks, paved floors and other deliberate hard joins keep their own edge.
+        const blended = edgeStyles?.some((e) => e.mix)
+        const colorAt = (i) => {
+          if (!blended) return source
+          const a = edgeStyles[i],
+            b = edgeStyles[(i + 3) % 4]
+          if (!a.mix) return b.color
+          if (!b.mix) return a.color
+          return a.color.clone().lerp(b.color, 0.5)
         }
-        if (other.liquid && Math.abs(other.level - mid) < 0.45) waterline = other.liquid
+        const surfaceInfo = [
+          surf.type,
+          liquid ? level : surf.liquid ? Math.max(...heights) + 0.02 : 0,
+          liquid || surf.liquid ? 1 : 0,
+          surf.rough,
+        ]
+        if (!blended) {
+          for (const [a, b, c] of [
+            [0, 2, 1],
+            [0, 3, 2],
+          ])
+            ground.tri(points[a], points[b], points[c], source, source, source, ref, meta, surfaceInfo)
+        } else {
+          const middle = [x, heightAt(cell, x, z), z]
+          // Move each interior point along its diagonal so blending never deforms a ramp.
+          const inside = points.map(([X, Y, Z], i) => {
+            const amount = 0.23 + hash(x, z, 501 + i) * 0.26
+            return [lerp(X, x, amount), lerp(Y, middle[1], amount), lerp(Z, z, amount)]
+          })
+          for (let i = 0; i < 4; i++) {
+            const j = (i + 1) % 4,
+              a = points[i],
+              b = points[j],
+              c = inside[i],
+              d = inside[j]
+            ground.tri(a, c, b, colorAt(i), source, colorAt(j), ref, meta, surfaceInfo)
+            ground.tri(b, c, d, colorAt(j), source, source, ref, meta, surfaceInfo)
+            ground.tri(c, middle, d, source, source, source, ref, meta, surfaceInfo)
+          }
+        }
       }
-      const mix = natural(surf.type) && dist < 0.26 && natural(closest.surf.type) && closest.surf.id !== surf.id
-      const shade = stack.some(
-        (n) => n.base < mid + 0.02 && (n.heights[(i + 2) % 4] + n.heights[(i + 3) % 4]) / 2 > mid + 0.08,
-      )
-      const terrace =
-        natural(surf.type) && stack.length && stack.every((n) => n.base > mid + 0.08 || n.y < mid - 0.15)
-      let color = source.clone()
-      if (mix) color.lerp(closest.surf.color, 0.46)
-      if (shade) color.multiplyScalar(0.62)
-      if (terrace) color.multiplyScalar(1.13)
-      if (waterline) {
-        if (waterline.type === LAVA) color.lerp(new T.Color('#6b3722'), 0.44)
-        else if (waterline.type === ACID) color.lerp(waterline.color, 0.22)
-        else color.multiplyScalar(0.68)
-      }
-      return { mix: mix || waterline || shade || terrace, color }
-    })
-    // Planks, paved floors and other deliberate hard joins keep their own edge.
-    const blended = !short && !large && edgeStyles.some((e) => e.mix)
-    const colorAt = (i) => {
-      if (!blended) return source
-      const a = edgeStyles[i],
-        b = edgeStyles[(i + 3) % 4]
-      if (!a.mix) return b.color
-      if (!b.mix) return a.color
-      return a.color.clone().lerp(b.color, 0.5)
-    }
-    const surfaceInfo = [
-      surf.type,
-      liquid ? level : surf.liquid ? Math.max(...heights) + 0.02 : 0,
-      liquid || surf.liquid ? 1 : 0,
-      surf.rough,
-    ]
-    if (!blended) {
-      for (const [a, b, c] of [
-        [0, 2, 1],
-        [0, 3, 2],
-      ])
-        ground.tri(points[a], points[b], points[c], source, source, source, ref, meta, surfaceInfo)
-    } else {
-      const middle = [x, heightAt(cell, x, z), z]
-      // Move each interior point along its diagonal so blending never deforms a ramp.
-      const inside = points.map(([X, Y, Z], i) => {
-        const amount = 0.23 + hash(x, z, 501 + i) * 0.26
-        return [lerp(X, x, amount), lerp(Y, middle[1], amount), lerp(Z, z, amount)]
-      })
+      const sideInfo = [-surf.type, 0, 0, 0]
       for (let i = 0; i < 4; i++) {
-        const j = (i + 1) % 4,
+        const side = sides[i],
           a = points[i],
-          b = points[j],
-          c = inside[i],
-          d = inside[j]
-        ground.tri(a, c, b, colorAt(i), source, colorAt(j), ref, meta, surfaceInfo)
-        ground.tri(b, c, d, colorAt(j), source, source, ref, meta, surfaceInfo)
-        ground.tri(c, middle, d, source, source, source, ref, meta, surfaceInfo)
+          b = points[(i + 1) % 4]
+        // The most common case in a large plain is a covered vertical wall.
+        const adjacent = near[i]
+        if (
+          adjacent.length === 1 &&
+          adjacent[0].base <= base &&
+          adjacent[0].heights[(i + 3) % 4] >= a[1] &&
+          adjacent[0].heights[(i + 2) % 4] >= b[1]
+        )
+          continue
+        const material = definition(cell.faces?.[side] || cell.mat || surf.id)
+        const bright = material.color.clone().multiplyScalar(0.91 + hash(x, z, i + 32) * 0.12),
+          dark = bright.clone().multiplyScalar(0.69)
+        const hit = { cell, face: side, liquid: false }
+        ground.accent = material.accent
+        sideInfo[0] = -material.type
+        sideInfo[3] = material.rough
+        visibleBands(a, b, base, near[i], i, (p, q, r, s) => {
+          if (q[1] - r[1] > 0.00001) ground.tri(p, q, r, bright, bright, dark, hit, meta, sideInfo)
+          if (p[1] - s[1] > 0.00001) ground.tri(p, r, s, bright, dark, dark, hit, meta, sideInfo)
+        })
       }
-    }
-    const sideInfo = [-surf.type, 0, 0, 0]
-    for (let i = 0; i < 4; i++) {
-      const side = sides[i],
-        a = points[i],
-        b = points[(i + 1) % 4]
-      const material = definition(cell.faces?.[side] || cell.mat || surf.id)
-      const bright = material.color.clone().multiplyScalar(0.91 + hash(x, z, i + 32) * 0.12),
-        dark = bright.clone().multiplyScalar(0.69)
-      const hit = { cell, face: side, liquid: false }
-      ground.accent = material.accent
-      sideInfo[0] = -material.type
-      sideInfo[3] = material.rough
-      visibleBands(a, b, base, near[i], i, (p, q, r, s) => {
-        if (q[1] - r[1] > 0.00001) ground.tri(p, q, r, bright, bright, dark, hit, meta, sideInfo)
-        if (p[1] - s[1] > 0.00001) ground.tri(p, r, s, bright, dark, dark, hit, meta, sideInfo)
-      })
-    }
-    // Bottoms of overhangs and map borders remain independently selectable.
-    if (!at(x, z).some((n) => n !== data && n.heights.every((h) => h === base))) {
-      const pointsB = points.map(([X, Y, Z]) => [X, base, Z])
-      const lower = definition(cell.faces?.bottom || cell.mat || surf.id)
-      ground.accent = lower.accent
-      const bottomRef = { cell, face: 'bottom', liquid: false },
-        C = lower.color
-      for (const [a, b, c] of [
-        [0, 1, 2],
-        [0, 2, 3],
-      ])
-        ground.tri(pointsB[a], pointsB[b], pointsB[c], C, C, C, bottomRef, meta, [-lower.type, 0, 0, lower.rough])
-    }
-    if (liquid || surf.liquid) {
-      const d = liquid || surf,
-        info = d.d,
-        tint = d.color,
-        type = d.type >= WATER && d.type <= ACID ? d.type : WATER
-      water.accent = d.accent
-      const h = liquid ? level : y + 0.011
-      const flow = cell.flow ?? info.flow
-      const speed = num(cell.speed, num(info.speed, flow == null ? 0.0 : type === LAVA ? 0.45 : 1))
-      const rad = (num(flow) * Math.PI) / 180
-      const bank = near.reduce(
-        (m, stack, i) =>
-          stack.some(
-            (n) =>
-              (n.liquid?.type === type && Math.abs(n.level - h) < 0.07) ||
-              (n.surf.type === type && Math.abs(n.y - h) < 0.07),
-          )
-            ? m
-            : m + (1 << i),
-        0,
-      )
-      const alpha = clamp(num(info.opacity, type === WATER ? 0.8 : 0.95), 0.025, 1)
-      const params = [type, speed * Math.sin(rad), speed * Math.cos(rad), bank + alpha * 0.5]
-      const hit = { cell, face: 'top', liquid: !!liquid }
-      for (const [a, b, c] of [
-        [0, 2, 1],
-        [0, 3, 2],
-      ]) {
-        const clipped = liquid
-          ? projectWater([points[a], points[b], points[c]], h)
-          : [points[a], points[b], points[c]].map(([X, Y, Z]) => [X, Y + 0.011, Z])
-        for (let j = 1; j < clipped.length - 1; j++) {
-          const ps = [clipped[0], clipped[j], clipped[j + 1]]
-          const colours = ps.map(([X, Y, Z]) => {
-            const depth = clamp(Y - heightAt(cell, X, Z), 0, 2)
-            return tint.clone().multiplyScalar(type === WATER ? 1.24 - 0.35 * depth : 1.04 - 0.09 * depth)
-          })
-          water.tri(...ps, ...colours, hit, meta, params)
-        }
+      // Bottoms of overhangs and map borders remain independently selectable.
+      if (!cell.openBottom && !at(x, z).some((n) => n !== data && n.heights.every((h) => h === base))) {
+        const pointsB = points.map(([X, Y, Z]) => [X, base, Z])
+        const lower = definition(cell.faces?.bottom || cell.mat || surf.id)
+        ground.accent = lower.accent
+        const bottomRef = { cell, face: 'bottom', liquid: false },
+          C = lower.color
+        for (const [a, b, c] of [
+          [0, 1, 2],
+          [0, 2, 3],
+        ])
+          ground.tri(pointsB[a], pointsB[b], pointsB[c], C, C, C, bottomRef, meta, [-lower.type, 0, 0, lower.rough])
       }
-      if (liquid)
-        for (let i = 0; i < 4; i++) {
-          if (!(bank & (1 << i))) continue
-          const a = points[i],
-            b = points[(i + 1) % 4]
-          const floorH = Math.max(
-            Math.min(a[1], b[1]),
-            ...near[i].filter((n) => n.level != null && n.level < h).map((n) => n.level),
-          )
-          if (floorH >= h) continue
-          visibleBands([a[0], h, a[2]], [b[0], h, b[2]], floorH, near[i], i, (p, q, r, s) => {
-            const param = [-type, 0, Math.max(0.25, speed), -1]
-            water.tri(p, q, r, tint, tint, tint, hit, meta, param)
-            water.tri(p, r, s, tint, tint, tint, hit, meta, param)
-          })
+      if (!cell.openTop && (liquid || surf.liquid)) {
+        const d = liquid || surf,
+          info = d.d,
+          tint = d.color,
+          type = d.type >= WATER && d.type <= ACID ? d.type : WATER
+        water.accent = d.accent
+        const h = liquid ? level : y + 0.011
+        const flow = cell.flow ?? info.flow
+        const speed = num(cell.speed, num(info.speed, flow == null ? 0.0 : type === LAVA ? 0.45 : 1))
+        const rad = (num(flow) * Math.PI) / 180
+        const bank = near.reduce(
+          (m, stack, i) =>
+            stack.some(
+              (n) =>
+                (n.liquid?.type === type && Math.abs(n.level - h) < 0.07) ||
+                (n.surf.type === type && Math.abs(n.y - h) < 0.07),
+            )
+              ? m
+              : m + (1 << i),
+          0,
+        )
+        const alpha = clamp(num(info.opacity, type === WATER ? 0.8 : 0.95), 0.025, 1)
+        const params = [type, speed * Math.sin(rad), speed * Math.cos(rad), bank + alpha * 0.5]
+        const hit = { cell, face: 'top', liquid: !!liquid }
+        for (const [a, b, c] of [
+          [0, 2, 1],
+          [0, 3, 2],
+        ]) {
+          const clipped = liquid
+            ? projectWater([points[a], points[b], points[c]], h)
+            : [points[a], points[b], points[c]].map(([X, Y, Z]) => [X, Y + 0.011, Z])
+          for (let j = 1; j < clipped.length - 1; j++) {
+            const ps = [clipped[0], clipped[j], clipped[j + 1]]
+            const colours = ps.map(([X, Y, Z]) => {
+              const depth = clamp(Y - heightAt(cell, X, Z), 0, 2)
+              return tint.clone().multiplyScalar(type === WATER ? 1.24 - 0.35 * depth : 1.04 - 0.09 * depth)
+            })
+            water.tri(...ps, ...colours, hit, meta, params)
+          }
         }
+        if (liquid)
+          for (let i = 0; i < 4; i++) {
+            if (!(bank & (1 << i))) continue
+            const a = points[i],
+              b = points[(i + 1) % 4]
+            const floorH = Math.max(
+              Math.min(a[1], b[1]),
+              ...near[i].filter((n) => n.level != null && n.level < h).map((n) => n.level),
+            )
+            if (floorH >= h) continue
+            visibleBands([a[0], h, a[2]], [b[0], h, b[2]], floorH, near[i], i, (p, q, r, s) => {
+              const param = [-type, 0, Math.max(0.25, speed), -1]
+              water.tri(p, q, r, tint, tint, tint, hit, meta, param)
+              water.tri(p, r, s, tint, tint, tint, hit, meta, param)
+            })
+          }
+      }
+      // Preserve clean grid edges and flat liquid surfaces.
+      if (!cell.openTop && !short && !large && !liquid && !surf.liquid) {
+        ground.accent = surf.accent
+        dressCell(ground, cell, surf, source, meta, options.quality === 'high')
+      }
+      data.g1 = ground.faces.length * 3
+      data.w1 = water.faces.length * 3
     }
-    // Preserve clean grid edges and flat liquid surfaces.
-    if (!short && !large && !liquid && !surf.liquid) {
-      ground.accent = surf.accent
-      dressCell(ground, cell, surf, source, meta, options.quality === 'high')
+    if (ground.faces.length) {
+      const mesh = ground.mesh((solidMaterial ??= terrainMaterial(uniforms, false)), occluded)
+      group.add(mesh)
+      batch.g = mesh.geometry.index
+    }
+    if (water.faces.length) {
+      const mesh = water.mesh((waterMaterial ??= terrainMaterial(uniforms, true)), occluded)
+      group.add(mesh)
+      batch.w = mesh.geometry.index
+      animated = true
+    }
+    for (const b of batch.blocks) {
+      b.g = batch.g
+      b.w = batch.w
     }
   }
-  if (ground.faces.length) group.add(ground.mesh(terrainMaterial(uniforms, false), focus))
-  if (water.faces.length) group.add(water.mesh(terrainMaterial(uniforms, true), focus))
-  const extent = all.length ? { minX, minZ, maxX, maxZ, maxY } : { minX: -2, maxX: 2, minZ: -2, maxZ: 2, maxY: 0 }
+  const extent = stacks.size ? { minX, minZ, maxX, maxZ, maxY } : { minX: -2, maxX: 2, minZ: -2, maxZ: 2, maxY: 0 }
   addEffects(group, world, getDef, options, timeSteps, extent, at)
-  group.userData.animated = water.faces.length > 0 || timeSteps.length > 0
+  group.userData.animated = animated || timeSteps.length > 0
   group.userData.setGrid = (v) => (uniforms.tvGrid.value = clamp(num(v), 0, 1))
-  group.userData.setFocus = (pt, radius = 4) => (pt ? focus.set(pt.x, pt.y, pt.z, radius) : focus.set(0, 0, 0, 0))
+  group.userData.setFocus = cutaway(batches, chunked ? pitch : Infinity, occluded, at)
   group.userData.tick = (t) => {
     uniforms.tvClock.value = t % 4096
     for (const step of timeSteps) step(t)
@@ -1202,7 +1363,7 @@ function addEffects(group, world, getDef, options, steps, extent, at) {
           Z = Math.round(z + it.z)
         const stack = at(X, Z),
           c = stack[stack.length - 1]
-        if (!c) continue
+        if (!c || c.cell.openTop) continue
         y = Math.max(roofMap.get(key(X, Z)) ?? -Infinity, c.level ?? c.y)
       } else if (type === 9) {
         const angle = (num(e.rot) * Math.PI) / 180

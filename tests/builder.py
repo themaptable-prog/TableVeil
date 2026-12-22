@@ -29,8 +29,12 @@ with sync_playwright() as pw:
     p = load(c)
     p.on("pageerror", lambda e: errors.append(e))
     p.set_default_timeout(50000)
-    p.wait_for_selector("#boot", state="detached")
     js = p.evaluate
+
+    def open_latest():
+        p.locator("#boot").wait_for(state="detached")
+        p.locator('#lobby [data-a="continue"]').tap()
+        p.locator('#hud [data-a="menu"]').wait_for()
 
     def click(a):
         p.locator('button[data-a="' + a + '"]:visible').first.evaluate("(b)=>b.click()")
@@ -45,6 +49,7 @@ with sync_playwright() as pw:
         print(s, "|", js("document.getElementById('notice').textContent"), flush=True)
 
     try:
+        open_latest()
         ok("start")
         click("mode:Build")
         click("terrain")
@@ -144,8 +149,10 @@ with sync_playwright() as pw:
         fc.value.set_files(dl.value.path())
         p.wait_for_function('_test.w.name!=="Blank grid"')
         ok(get("w.name"))
+        restored = get("w.name")
         p.reload()
-        p.wait_for_selector("#boot", state="detached")
+        open_latest()
+        assert get("w.name") == restored
         ok(get("w.name"))
         assert not errors, errors
         print("PASS")

@@ -1,6 +1,7 @@
 // Only the host persists a private scene. No scene or backup is ever sent to a service.
 import { zipSync, unzipSync } from './vendor/fflate.js'
 import { refs, sameContent } from './registry.js'
+import { validBounds, cloneData } from './volume.js'
 const scope = 'TableVeil.worlds.1:' + new URL('.', import.meta.url).pathname
 const fallback = scope + ':'
 const check = (ok, message) => {
@@ -54,7 +55,8 @@ function ordered(job) {
 async function write(id, world) {
   const db = await open()
   const create = (prev) => {
-    const unchanged = prev?.world && JSON.stringify(prev.world) === JSON.stringify(world)
+    const unchanged =
+      prev?.world && prev.world.rev === world.rev && JSON.stringify(prev.world) === JSON.stringify(world)
     lastTime = Math.max(Date.now(), lastTime + 1, (prev?.time || 0) + 1)
     return { id, world, time: lastTime, previous: unchanged ? prev.previous : prev?.world || null }
   }
@@ -97,7 +99,7 @@ export async function loadWorlds() {
 }
 export async function saveWorld(world) {
   check(world?.id, 'This world needs an ID.')
-  const copy = structuredClone(world)
+  const copy = cloneData(world)
   return ordered(() => write(copy.id, copy))
 }
 export async function deleteWorld(id) {
@@ -140,7 +142,7 @@ function validate(w) {
     w && Array.isArray(w.items) && Array.isArray(w.cells) && typeof w.name === 'string' && w.name.length <= 180,
     'Missing world data.',
   )
-  check(w.items.length <= 10000 && w.cells.length <= 100000, 'This world is too large for the current release.')
+  check(w.items.length <= 30000 && w.cells.length <= 100000, 'This world is too large for the current release.')
   validateData(w)
   check(Number.isFinite(w.unit) && w.unit > 0 && w.unit < 100000, 'Invalid grid scale.')
   const all = new Set(),
@@ -165,9 +167,17 @@ function validate(w) {
     for (const k of ['color', 'accent', 'lightColor', 'skin', 'hair'])
       if (o[k]) check(/^#[a-f0-9]{3,8}$/i.test(o[k]), 'Invalid colour in world.')
   }
-  for (const c of w.cells) check(isID(c.mat), 'Missing terrain material.')
+  for (const c of w.cells) {
+    check(isID(c.mat), 'Missing terrain material.')
+    check(validBounds(c), 'Invalid block limits, slopes or open surfaces.')
+    check(c.base == null || Math.abs(c.base) <= 10000, 'Invalid block height.')
+  }
   for (const item of w.items) {
     check(isID(item.asset), 'Missing object definition.')
+    for (const k of ['baseWidth', 'baseDepth']) {
+      if (item[k] !== undefined)
+        check(Number.isInteger(item[k]) && item[k] >= 1 && item[k] <= 32, 'Invalid piece footprint.')
+    }
     let node = item,
       depth = 0
     while (node?.parent) {
@@ -198,7 +208,7 @@ function assetFields(w, visit, lookup = () => undefined) {
   if (lookup(w.weather)?.kind === 'effect') map(w, 'weather')
 }
 export async function exportWorld(world, registry) {
-  const w = validate(structuredClone(world))
+  const w = validate(cloneData(world))
   await registry.ready
   const aliases = new Map(),
     extras = [],

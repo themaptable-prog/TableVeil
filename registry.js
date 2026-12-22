@@ -132,6 +132,14 @@ export function validateDefinition(d) {
     'Enter a design name up to 120 characters.',
   )
   ensure(kinds.has(d.kind), 'Unsupported design type for ' + d.name + '.')
+  for (const k of ['baseWidth', 'baseDepth']) {
+    if (d[k] !== undefined)
+      ensure(
+        Number.isInteger(d[k]) && d[k] >= 1 && d[k] <= 32,
+        'Grid base dimensions must be whole numbers from 1 to 32.',
+      )
+  }
+  if (d.baseSolid !== undefined) ensure(typeof d.baseSolid === 'boolean', 'Invalid grid base occupancy.')
   if (d.shape != null) ensure(validID(d.shape), 'Invalid model shape.')
   for (const key of ['color', 'accent', 'lightColor', 'skin', 'hair'])
     if (d[key] != null && d[key] !== '')

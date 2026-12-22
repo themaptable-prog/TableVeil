@@ -1,27 +1,40 @@
+import {
+  cloneData,
+  validBounds,
+  lowerBound,
+  upperBound,
+  supportingSurface,
+  ground,
+  floor,
+  rayTest,
+  surfacePath,
+} from './volume.js'
 import { composeLandscape, landscapes } from './scenery.js'
-import { heightAt } from './terrain.js'
+import { composeValley } from './valley.js'
+import { baseSize } from './footprints.js'
 export const uid = () => crypto.randomUUID?.() || [Date.now(), Math.random()].join('-')
-export const copy = (o) => structuredClone(o)
+export const copy = cloneData
 export const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z, (a.y || 0) - (b.y || 0))
 export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 export const cellKey = (c) => c.x + ',' + c.z
-export const ground = (w, x, z, y = Infinity) =>
-  w.cells
-    .filter((c) => c.x === Math.round(x) && c.z === Math.round(z) && c.y <= y + 0.58)
-    .sort((a, b) => b.y - a.y)[0]
-export const floor = (w, x, z, y) => {
-  let c = ground(w, x, z, y)
-  return c ? heightAt(c, x, z) : 0
-}
+export { validBounds, lowerBound, upperBound, supportingSurface, ground, floor, surfacePath }
 export const arenas = [
   ['Briarwater', 'grass', 'A riverside village with a mill, forest and bridge'],
-  ['Blank grid', 'grass', 'An open square map'],
+  ['Blank grid', 'grass', 'An open grid of any supported size'],
   ...landscapes.map(([name, mat, description]) => [name, mat, description]),
+  [
+    'Copperleaf Valley',
+    'grass',
+    '100 × 100 · 10,000 blocks and 5,200 pieces, with a village, orchard and river crossings',
+  ],
 ]
+export const largeWorldIndex = arenas.length - 1
 function rand(seed) {
   return () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
 }
-export function createWorld(index = 0, size = 17, name) {
+export function createWorld(index = 0, size = 17, name, depth = size) {
+  size = Math.min(100, Math.max(9, Math.floor(Number(size) || 17)))
+  depth = index === 1 ? Math.min(100, Math.max(9, Math.floor(Number(depth) || size))) : size
   let [title, mat] = arenas[index],
     r = rand(4256 + index),
     half = Math.floor(size / 2),
@@ -40,6 +53,7 @@ export function createWorld(index = 0, size = 17, name) {
       sunColor: '#ffedcf',
       fog: 0.1,
     }
+  if (index === largeWorldIndex) return composeValley(w, r)
   const used = new Set()
   function add(asset, x, z, scale = 1, rot = 0, more = {}) {
     if (Math.max(Math.abs(x), Math.abs(z)) > half + 0.3) return
@@ -47,7 +61,9 @@ export function createWorld(index = 0, size = 17, name) {
     w.items.push({ id: uid(), asset, x, z, y: floor(w, x, z), rot, scale, role, ...more })
     used.add(Math.round(x) + ',' + Math.round(z))
   }
-  for (let z = -half; z <= half; z++)
+  const north = index === 1 ? -Math.floor(depth / 2) : -half,
+    south = index === 1 ? Math.ceil(depth / 2) - 1 : half
+  for (let z = north; z <= south; z++)
     for (let x = -half; x <= half; x++) {
       const c = { id: 'c' + x + '_' + z, x, z, y: 0, mat }
       if (index === 0) {
@@ -118,6 +134,15 @@ export function createWorld(index = 0, size = 17, name) {
     add('knight', -2, 1, 1.13, 48, { role: 'pc', name: 'Bryn', sight: 'normal' })
     add('ranger', -1, 2, 1.14, 28, { role: 'pc', name: 'Ash', sight: 'low' })
   } else if (index !== 1) composeLandscape(w, index, half, r, uid)
+  // Existing recipes are centred on a single tile, so trim their extra
+  // positive edge on even boards after each recipe has finished composing.
+  if (size % 2 === 0) {
+    w.cells = w.cells.filter((c) => c.x < half && c.z < Math.ceil(depth / 2))
+    w.items = w.items.filter((i) => Math.round(i.x) < half && Math.round(i.z) < half)
+  }
+  // Materialise the legacy default when creating a map, so moving a new
+  // block never infers a different thickness from its new altitude.
+  for (const c of w.cells) c.base ??= lowerBound(c)
   return w
 }
 export function lights(w, get) {
@@ -147,76 +172,11 @@ export function sightWorld(w, get, focus = 'party') {
     shown = w.items.filter((i) => !i.private && !i.hidden)
   const empty = { ...w, cells: [], items: [] }
   if (!party.length) return empty
-  let columns = new Map(),
-    blocks = []
-  for (const c of w.cells) {
-    let k = cellKey(c)
-    if (!columns.has(k)) columns.set(k, [])
-    columns.get(k).push(c)
-  }
-  for (const i of shown) {
-    let d = get(i.asset, i.pin)
-    if (!d) continue
-    if (
-      (d.blocker ?? (d.kind === 'wall' || d.kind === 'roof' || ['smoke', 'fog'].includes(d.shape))) &&
-      !(i.open || i.angle >= 50 || i.on === false || d.shape === 'window' || d.shape === 'railing')
-    ) {
-      let a = (i.rot * Math.PI) / 180 || 0,
-        s = i.scale || 1
-      blocks.push({
-        ...i,
-        cs: Math.cos(a),
-        sn: Math.sin(a),
-        hw: (d.kind === 'prop' ? 0.93 : 0.49) * s,
-        hd: (d.kind === 'wall' ? 0.1 : d.kind === 'prop' ? 0.9 : 0.49) * s,
-        hy: i.y + (d.height ?? (d.kind === 'prop' ? 2 : 1.5)) * s,
-      })
-    }
-  }
-  function clear(from, to, ignore) {
-    let dx = to.x - from.x,
-      dy = to.y - from.y,
-      dz = to.z - from.z,
-      n = Math.ceil(Math.hypot(dx, dy, dz) * 4)
-    for (let j = 1; j < n; j++) {
-      let u = j / n,
-        x = from.x + u * dx,
-        z = from.z + u * dz,
-        y = from.y + dy * u
-      for (let c of columns.get(Math.round(x) + ',' + Math.round(z)) || [])
-        if (y < (c.corners ? heightAt(c, x, z) : c.y) - 0.02 && y > (c.base ?? -1)) return false
-    }
-    for (let b of blocks) {
-      if (b.id === ignore || b.id === from.id) continue
-      let x = from.x - b.x,
-        z = from.z - b.z,
-        lo = 0.001,
-        hi = 0.999
-      for (const [p, q, r] of [
-        [x * b.cs - z * b.sn, dx * b.cs - dz * b.sn, b.hw],
-        [x * b.sn + z * b.cs, dx * b.sn + dz * b.cs, b.hd],
-        [from.y - (b.hy + b.y) / 2, dy, (b.hy - b.y) / 2],
-      ]) {
-        if (Math.abs(q) < 1e-8) {
-          if (Math.abs(p) > r) {
-            lo = 2
-            break
-          }
-        } else {
-          let a = (-r - p) / q,
-            e = (r - p) / q
-          lo = Math.max(lo, Math.min(a, e))
-          hi = Math.min(hi, Math.max(a, e))
-        }
-      }
-      if (lo <= hi) return false
-    }
-    return true
-  }
+  const clear = rayTest(w.cells, shown, get, baseSize)
   let sources = lights({ ...w, items: shown }, get)
   const eyes = party.map((i) => ({
     ...i,
-    y: i.y + (i.pose === 'prone' ? 0.28 : ['kneel', 'sit'].includes(i.pose) ? 0.68 : 1) * i.scale,
+    y: i.y + (i.pose === 'prone' ? 0.28 : ['kneel', 'sit'].includes(i.pose) ? 0.68 : 1) * (i.scale || 1),
   }))
   function can(p, id) {
     return eyes.every((e) => {
@@ -239,83 +199,73 @@ export function sightWorld(w, get, focus = 'party') {
       })
     })
   }
-  let cells = w.cells.filter(
-      (c) => !c.private && can({ x: c.x, z: c.z, y: (c.liquid ? c.level : heightAt(c, c.x, c.z)) + 0.09 }, null),
-    ),
+  // A lower room needs its ceiling even when the upper floor is out of sight.
+  // A wall with no top has no horizontal surface to target. Probe a visible
+  // point on the near face at eye height instead.
+  function visibleCell(c) {
+    if (c.private || c.hidden) return false
+    const top = supportingSurface(c),
+      bottom = lowerBound(c)
+    if (top !== null && can({ x: c.x, z: c.z, y: top + 0.09 }, null)) return true
+    if (Number.isFinite(bottom) && eyes.some((e) => e.y < bottom) && can({ x: c.x, z: c.z, y: bottom - 0.035 }, null))
+      return true
+    if (!c.openTop && eyes.every((e) => e.y >= top)) return false
+    return eyes.some((e) => {
+      const dx = e.x - c.x,
+        dz = e.z - c.z,
+        extent = Math.max(Math.abs(dx), Math.abs(dz))
+      if (extent <= 0.5 || e.y < bottom || (!c.openTop && e.y > top)) return false
+      const t = 0.501 / extent
+      return can({ x: c.x + dx * t, z: c.z + dz * t, y: e.y }, null)
+    })
+  }
+  const cells = w.cells.filter(visibleCell),
     items = shown.filter(
       (i) =>
         (!i.invisible || eyes.every((e) => e.sight === 'true')) &&
-        can({ x: i.x, z: i.z, y: i.y + (i.pose === 'prone' ? 0.22 : 0.68) * i.scale }, i.id),
+        can({ x: i.x, z: i.z, y: i.y + (i.pose === 'prone' ? 0.22 : 0.68) * (i.scale || 1) }, i.id),
     )
   return { ...w, cells, items }
 }
-export function surfacePath(w, a, b) {
-  const map = new Map(),
-    near = (i) => {
-      let best,
-        score = 1e9
-      for (let c of map.get(Math.round(i.x) + ',' + Math.round(i.z)) || []) {
-        let d = Math.abs(c.y - i.y)
-        if (d < score) {
-          score = d
-          best = c
-        }
-      }
-      return best
-    }
-  for (let c of w.cells) {
-    let p = { x: c.x, y: c.liquid ? c.level : heightAt(c, c.x, c.z), z: c.z },
-      k = cellKey(c)
-    if (!map.has(k)) map.set(k, [])
-    map.get(k).push(p)
+// Most edits leave the rows in order. Walk the matching prefix directly
+// and allocate maps only for a suffix that gained or lost a row. Nested
+// fields (faces and corners, for example) still compare by value.
+function sameRow(a, b) {
+  if (a === b) return true
+  if (!a || !b) return false
+  let n = 0
+  for (const k in a) {
+    n++
+    if (a[k] === undefined && !Object.hasOwn(b, k)) return same(a, b)
+    if (a[k] !== b[k] && !same(a[k], b[k])) return false
   }
-  let start = near(a),
-    end = near(b)
-  if (!start || !end) return null
-  let q = [start],
-    cost = new Map([[start, 0]]),
-    prev = new Map()
-  while (q.length) {
-    q.sort((x, y) => cost.get(y) + dist(y, end) - cost.get(x) - dist(x, end))
-    let u = q.pop()
-    if (u === end) {
-      let path = [u]
-      while (prev.has(u)) {
-        u = prev.get(u)
-        path.unshift(u)
-      }
-      if (dist(path[0], a) > 0.01) path.unshift(a)
-      if (dist(path.at(-1), b) > 0.01) path.push(b)
-      return path
-    }
-    for (let [dx, dz] of [
-      [0, -1],
-      [0, 1],
-      [1, 0],
-      [-1, 0],
-    ])
-      for (let v of map.get(u.x + dx + ',' + (u.z + dz)) || []) {
-        if (Math.abs(v.y - u.y) > 1.05) continue
-        let t = cost.get(u) + dist(u, v)
-        if (t < (cost.get(v) ?? Infinity)) {
-          q.push(v)
-          cost.set(v, t)
-          prev.set(v, u)
-        }
-      }
-  }
-  return null
+  for (const k in b) n--
+  return n === 0 || same(a, b)
 }
 export function difference(a, b) {
   let out = []
   for (let bucket of ['cells', 'items']) {
-    const lhs = new Map(a[bucket].map((i) => [i.id, i])),
-      rhs = new Map(b[bucket].map((i) => [i.id, i]))
-    for (const id of new Set([...lhs.keys(), ...rhs.keys()])) {
-      let old = lhs.get(id) ?? null,
-        next = rhs.get(id) ?? null
-      if (!same(old, next)) out.push({ bucket, id, old, next })
+    const before = a[bucket],
+      after = b[bucket]
+    if (before === after) continue
+    let p = 0
+    while (p < before.length && p < after.length && before[p].id === after[p].id) {
+      const old = before[p],
+        next = after[p]
+      if (!sameRow(old, next)) out.push({ bucket, id: old.id, old, next })
+      p++
     }
+    if (p === before.length && p === after.length) continue
+    const rhs = new Map()
+    for (let j = p; j < after.length; j++) rhs.set(after[j].id, after[j])
+    for (let j = p; j < before.length; j++) {
+      const old = before[j],
+        id = old.id,
+        next = rhs.get(id) ?? null
+      if (!sameRow(old, next)) out.push({ bucket, id, old, next })
+      rhs.delete(id)
+    }
+    for (const [id, next] of rhs) out.push({ bucket, id, old: null, next })
   }
   for (let id of ['weather', 'sun', 'ambient', 'azimuth', 'elevation', 'sunColor', 'unit', 'name', 'fog'])
     if (a[id] !== b[id]) out.push({ bucket: 'settings', id, old: a[id], next: b[id] })
@@ -339,16 +289,21 @@ export function keepFacing(op, current) {
   return { ...op, old: current, next: { ...next, rot: current.rot } }
 }
 export function patch(w, ops, force = false) {
+  // An item-only edit cannot affect the floor index. Keep untouched
+  // arrays by reference so the renderer can also reuse its terrain.
   const out = { ...w },
-    maps = { items: new Map(w.items.map((i) => [i.id, i])), cells: new Map(w.cells.map((i) => [i.id, i])) }
+    maps = Object.create(null)
   for (const op of ops) {
-    const { bucket, id, old, next } = force ? op : keepFacing(op, maps.items.get(op.id))
+    const { bucket, id } = op
     if (bucket === 'settings') {
-      if (!force && w[id] !== old) return null
-      out[id] = next
+      if (!force && w[id] !== op.old) return null
+      out[id] = op.next
     } else {
-      const m = maps[bucket]
-      if (!m || (!force && !same(m.get(id) ?? null, old))) return null
+      if (bucket !== 'items' && bucket !== 'cells') return null
+      const m = (maps[bucket] ??= new Map(w[bucket].map((i) => [i.id, i])))
+      const current = m.get(id) ?? null
+      const { old, next } = force ? op : keepFacing(op, current)
+      if (!force && !same(current, old)) return null
       next ? m.set(id, next) : m.delete(id)
     }
   }

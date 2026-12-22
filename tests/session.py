@@ -70,7 +70,11 @@ def observe(request):
         const point=target ? view.project({...hero,x:hero.x-1}) : view.project(hero, .6*hero.scale)
         return [Math.round(point.x),Math.round(point.y)]
       },
-      count(){ return session.markers.length }
+      count(){ return session.markers.length },
+      status(){ return session.status },
+      pauseRequests(){ return session.pauseRequests.length },
+      weather(){ return shown.weather },
+      safe(){ return shown.items.length>0 && !shown.items.some(i=>i.private||i.hidden||i.name==='Tripwire') }
     }
     """,
     )
@@ -156,11 +160,11 @@ def check_player_tools(player, host):
         expect(tab.locator(marker)).to_contain_text("Attack")
     log("Touch preview stayed local and opened the marker menu on release")
 
-    button(player, "markersVisible", ".rightbar").tap()
+    press(player, "markersVisible", ".rightbar")
     expect(player.locator(marker)).to_have_count(0)
     expect(host.locator(marker)).to_have_count(1)
     assert player.evaluate("sceneProbe.count()") == 1
-    button(player, "markersVisible", ".rightbar").tap()
+    press(player, "markersVisible", ".rightbar")
     expect(player.locator(marker)).to_have_count(1)
     press(player, "marks", ".dock")
     expect(button(player, "clearMarkers", "#panel")).to_contain_text("Clear mine")
@@ -213,6 +217,9 @@ with sync_playwright() as pw:
 
     try:
         h = page()
+        expect(h.locator("#lobby")).to_be_visible()
+        press(h, "continue", "#lobby")
+        expect(h.locator("#lobby")).not_to_be_visible()
         if "--full" not in sys.argv:
             press(h, "worlds")
             sheet(h, "new")
@@ -237,8 +244,7 @@ with sync_playwright() as pw:
                 tabs[role] = reuse
             log("loaded", role)
             if manual:
-                press(g, "menu")
-                sheet(g, "join")
+                press(g, "join", "#lobby")
                 g.fill("#tv-link-input", code)
             g.fill("#tv-link-name", "Guest " + role)
             g.select_option("#tv-link-role", role)
@@ -283,8 +289,39 @@ with sync_playwright() as pw:
         expect(p.locator("#sheet")).to_contain_text("No open requests")
         close(p)
         log("player saw approval")
+        for action, dx in [("undo", 0), ("redo", -1)]:
+            press(h, "menu")
+            sheet(h, action)
+            close(h)
+            p.wait_for_function("x=>sceneProbe.hero().x===x", arg=original["x"] + dx)
+        log("host live undo and redo reached the player")
         dm = join("dm")
         expect(button(dm, "mode:Build")).to_be_visible()
+        press(p, "menu")
+        sheet(p, "session")
+        sheet(p, "askpause")
+        for tab in (h, dm):
+            tab.wait_for_function("sceneProbe.pauseRequests()===1")
+        log("pause request reached host and co-DM")
+        close(p)
+        press(h, "session", ".actions")
+        sheet(h, "pause")
+        for tab in (h, dm, p):
+            tab.wait_for_function(
+                "sceneProbe.status()==='paused' && !sceneProbe.pauseRequests()"
+            )
+        close(h)
+        expect(button(p, "resume")).not_to_be_visible()
+        expect(button(p, "moveask")).not_to_be_visible()
+        p.touchscreen.tap(*p.evaluate("sceneProbe.point()"))
+        expect(button(p, "clearPick")).to_be_visible()
+        assert p.evaluate("sceneProbe.count()") == 0
+        log("paused player can inspect privately")
+        press(dm, "resume")
+        for tab in (h, dm, p):
+            tab.wait_for_function("sceneProbe.status()==='active'")
+        close(dm)
+        log("player pause request, host pause and co-DM resume passed")
         press(dm, "roster")
         expect(dm.locator("#roster")).to_contain_text("Ash")
         expect(dm.locator("#roster")).not_to_contain_text("Tripwire")
@@ -316,13 +353,18 @@ with sync_playwright() as pw:
         expect(h.locator('#sheet [data-f="weather"]')).to_have_value("clear")
         close(h)
         log("co-DM live publish passed")
+        for action, weather in [("undo", "wind"), ("redo", "clear")]:
+            press(dm, "menu")
+            sheet(dm, action)
+            close(dm)
+            h.wait_for_function("weather=>sceneProbe.weather()===weather", arg=weather)
+        log("co-DM live undo and redo reached the host")
         press(h, "session", ".actions")
         h.locator("#sheet .pad").filter(has_text="Guest player").locator(
             'button[data-a^="kick:"]'
         ).click()
-        p.locator("#tv-link-root:visible").wait_for()
-        p.click("#tv-link-close")
-        close(p)
+        expect(p.locator("#lobby")).to_be_visible()
+        expect(button(p, "snapshot", "#lobby")).to_have_count(0)
         close(h)
         log("player disconnected")
         tv = join("table", True, p)
@@ -337,8 +379,14 @@ with sync_playwright() as pw:
         log("table blackout on/off passed")
         press(h, "invite")
         h.click("#tv-link-stop")
-        expect(dm.locator("#tv-link-status")).to_contain_text("Session ended")
-        expect(tv.locator("#tv-link-status")).to_contain_text("Session ended")
+        for guest in (dm, tv):
+            expect(guest.locator("#lobby")).to_be_visible()
+            expect(button(guest, "snapshot", "#lobby")).to_be_visible()
+        press(dm, "snapshot", "#lobby")
+        expect(dm.locator("#lobby")).not_to_be_visible()
+        expect(button(dm, "mode:Build")).not_to_be_visible()
+        assert dm.evaluate("sceneProbe.safe()")
+        log("staging, revocation and filtered inactive view passed")
         assert not errors, errors
         log("PASS")
     except Exception as e:

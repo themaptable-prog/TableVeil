@@ -1,6 +1,7 @@
 import * as T from './vendor/three.js'
 import { OrbitControls } from './vendor/orbit.js'
 import { model } from './models.js'
+import { district } from './district.js'
 import { buildTerrain, heightAt, terrainHit } from './terrain.js'
 import { lights, surfacePath } from './world.js'
 const vec = (p, y = 0) => new T.Vector3(p.x, p.y + y, p.z)
@@ -8,6 +9,7 @@ function dispose(el) {
   if (!el) return
   el.removeFromParent()
   el.traverse((n) => {
+    if (n.isInstancedMesh) n.dispose()
     n.geometry?.dispose()
     if (n.material)
       for (let m of [].concat(n.material)) {
@@ -51,12 +53,19 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     mouse = new T.PointLight(0xffe8ad, 0, 5, 1.5),
     ray = new T.Raycaster()
   scene.add(pieces, sky, sun, fill, points, marks, mouse)
+  const dense = district(scene)
+  let itemsByID = new Map(),
+    cellsByID = new Map(),
+    fogStrength = 0,
+    drawInfo = { calls: 0, triangles: 0 }
   let terrain,
     w,
     opt = {},
     get,
     aspect,
+    framed = false,
     dirty = true,
+    arranged = false,
     prevFrame = 0,
     prevMove = 0,
     gesture = false,
@@ -67,11 +76,14 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   function size() {
     let { clientWidth: x, clientHeight: y } = canvas
     if (!x || !y) return
+    const refit = framed && aspect !== x / y
     const ratio = Math.min(window.devicePixelRatio || 1, opt.quality === 'low' ? 1 : opt.quality === 'high' ? 2 : 1.5)
     if (gl.getPixelRatio() !== ratio) gl.setPixelRatio(ratio)
     if (canvas.width !== Math.floor(x * ratio) || canvas.height !== Math.floor(y * ratio)) gl.setSize(x, y, false)
     aspect = cam.aspect = x / y
     cam.updateProjectionMatrix()
+    arranged = false
+    if (refit) home(true)
     dirty = true
   }
   size()
@@ -88,13 +100,49 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     orbit.update()
     orbit.enableDamping = true
   }
+  function cameraRange(fit = 0) {
+    orbit.maxDistance = Math.max(100, fit * 1.4)
+    cam.far = Math.max(210, orbit.maxDistance * 2)
+    cam.updateProjectionMatrix()
+  }
   function home(top = false, small = false) {
     settle()
-    let span = w?.cells?.length
-      ? Math.max(...w.cells.map((c) => Math.abs(c.x)), ...w.cells.map((c) => Math.abs(c.z)))
-      : 8
-    let d = small ? 6.5 : Math.min(56, Math.max(12, span * 2.42)) * (aspect < 0.83 ? 1.13 : 1.04)
-    orbit.target.set(0, small ? 0.5 : 0.45, 0)
+    cameraRange()
+    framed = top && !small
+    let cx = 0,
+      cz = 0,
+      cy = small ? 0.5 : 0.45,
+      d = small ? 6.5 : 20
+    if (!small && w?.cells?.length) {
+      let x0 = Infinity,
+        x1 = -Infinity,
+        z0 = Infinity,
+        z1 = -Infinity,
+        peak = -Infinity,
+        base = Infinity
+      for (const c of w.cells) {
+        x0 = Math.min(x0, c.x)
+        x1 = Math.max(x1, c.x)
+        z0 = Math.min(z0, c.z)
+        z1 = Math.max(z1, c.z)
+        base = Math.min(base, c.y)
+        peak = Math.max(peak, c.y)
+      }
+      const span = Math.max(Math.abs(x0), Math.abs(x1), Math.abs(z0), Math.abs(z1))
+      if (!top && span <= 18 && x0 <= 0 && x1 >= 0 && z0 <= 0 && z1 >= 0) {
+        d = Math.min(56, Math.max(12, span * 2.42)) * (aspect < 0.83 ? 1.13 : 1.04)
+      } else {
+        cx = (x0 + x1) / 2
+        cz = (z0 + z1) / 2
+        const centre = w.cells.find((c) => Math.round(cx) === c.x && Math.round(cz) === c.z && !c.openTop)
+        cy = (centre?.y ?? base) + 0.45
+        const fit = Math.max((x1 - x0 + 1) / (aspect || 1), z1 - z0 + 1)
+        const overview = Math.max(12, peak - cy + (0.54 * fit) / Math.tan((cam.fov * Math.PI) / 360))
+        cameraRange(overview)
+        d = top ? overview : Math.max(14, Math.min(aspect < 0.83 ? 34 : 44, Math.max(x1 - x0, z1 - z0) * 1.35))
+      }
+    }
+    orbit.target.set(cx, cy, cz)
     cam.position
       .copy(orbit.target)
       .addScaledVector(new T.Vector3(...(top ? [0, 1, 0.001] : [0.42, 0.82, 1])).normalize(), d)
@@ -105,14 +153,19 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   const snap = () => ({ pos: cam.position.toArray(), at: orbit.target.toArray() })
   function setCam(v) {
     if (!v?.pos || !v?.at) return
+    framed = false
     settle()
     cam.position.fromArray(v.pos)
     orbit.target.fromArray(v.at)
+    // A shared camera can come from a map larger than the visible subset.
+    const distance = cam.position.distanceTo(orbit.target)
+    if (distance > orbit.maxDistance) cameraRange(distance)
     orbit.update()
     dirty = true
   }
   function look(p, size) {
     if (!p) return
+    framed = false
     settle()
     let offset = cam.position.clone().sub(orbit.target)
     if (size) offset.setLength(size)
@@ -121,32 +174,40 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     orbit.update()
   }
   function zoom(k) {
+    framed = false
     cam.position.sub(orbit.target).multiplyScalar(k).add(orbit.target)
     orbit.update()
     sendCam(snap())
   }
   const aim = (e, groundOnly = false) => {
     if (!w) return null
+    // A second tap may arrive before the first frame of a new world or view.
+    arrange()
     let b = canvas.getBoundingClientRect()
     ray.setFromCamera(
       new T.Vector2((2 * (e.clientX - b.left)) / b.width - 1, 1 - (2 * (e.clientY - b.top)) / b.height),
       cam,
     )
-    for (let h of ray.intersectObjects(
+    const hits = ray.intersectObjects(
       (groundOnly || opt.passThrough ? [terrain] : [pieces, terrain]).filter(Boolean),
       true,
-    )) {
+    )
+    if (!groundOnly && !opt.passThrough) {
+      const terrainCount = hits.length
+      dense.cast(ray, hits)
+      if (hits.length > terrainCount) hits.sort((a, b) => a.distance - b.distance)
+    }
+    for (let h of hits) {
       let n = h.object,
-        item,
+        item = h.pieceId && itemsByID.get(h.pieceId),
         t
-      while (n && n !== scene) {
-        if (n.userData.itemId) item = w.items.find((i) => i.id === n.userData.itemId)
+      while (!item && n && n !== scene) {
+        if (n.userData.itemId) item = itemsByID.get(n.userData.itemId)
         n = n.parent
       }
       if (item && !groundOnly && !opt.passThrough && !cache.get(item.id)?.m.userData.faded)
         return { item, point: h.point }
-      if ((t = terrainHit(h)))
-        return { ...t, cell: t.cell.id ? w.cells.find((c) => c.id === t.cell.id) : t.cell, point: h.point }
+      if ((t = terrainHit(h))) return { ...t, cell: t.cell.id ? cellsByID.get(t.cell.id) : t.cell, point: h.point }
     }
     let p = ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -Number(opt.floor ?? 0)), new T.Vector3())
     return p ? { x: Math.round(p.x), z: Math.round(p.z), y: p.y, point: p, face: 'top' } : null
@@ -276,12 +337,16 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     }
     if (!gesture && e.button === 0) tap(aim(e))
   })
-  orbit.addEventListener('start', () => (interactions = 1))
+  orbit.addEventListener('start', () => {
+    framed = false
+    interactions = 1
+  })
   orbit.addEventListener('end', () => {
     if (interactions) sendCam(snap())
     interactions = 0
   })
   orbit.addEventListener('change', () => {
+    arranged = false
     dirty = true
     let n = performance.now()
     if (interactions && n - prevMove > 110) {
@@ -289,11 +354,40 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       sendCam(snap())
     }
   })
+  // Leaving a session must discard its geometry and labels, including any
+  // cached private items. Keep the WebGL context for the next world.
+  function clear() {
+    interactions = 0
+    cancel()
+    orbit.enabled = false
+    trace()
+    readDistance.hidden = true
+    readDistance.textContent = ''
+    labels.replaceChildren()
+    for (const g of [pieces, marks, traces, points]) for (const el of [...g.children]) dispose(el)
+    dispose(terrain)
+    dense.update([])
+    cache.clear()
+    itemsByID.clear()
+    cellsByID.clear()
+    terrain = terrainKey = w = get = null
+    localPin = refreshHighlights = selection = selectionKey = readout = null
+    drag = aimStart = null
+    arranged = framed = false
+    opt = {}
+    mouse.intensity = 0
+    drawInfo = { calls: 0, triangles: 0 }
+    gl.renderLists.dispose()
+    gl.clear()
+  }
   function show(world, resolve, settings) {
+    orbit.enabled = true
     if (w?.id !== world.id || w?.rev !== world.rev || (!settings.aiming && !capturing)) trace()
     get = resolve
     opt = settings
     w = world
+    itemsByID = new Map(w.items.map((i) => [i.id, i]))
+    cellsByID = new Map(w.cells.map((c) => [c.id, c]))
     const constrained = (navigator.deviceMemory || 8) <= 3 || (navigator.hardwareConcurrency || 8) < 4
     if (settings.quality === 'auto' && (constrained || w.items.length > 280)) opt = { ...settings, quality: 'low' }
     size()
@@ -324,10 +418,16 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       scene.add(terrain)
       terrainKey = key
     } else terrain.userData.setGrid(opt.grid ?? 0.24)
+    const repeated = [],
+      batch = w.items.length > 320
     let seen = new Set()
     for (let i of w.items) {
       const d = get(i.asset, i.pin)
       if (!d || d.kind === 'effect') continue
+      if (batch && i.role !== 'pc') {
+        repeated.push(i)
+        continue
+      }
       // Translating or turning a model never needs a geometry rebuild.
       const { x, y, z, rot, scale, ...appearance } = i
       const key = JSON.stringify([d, appearance, opt.epoch, opt.quality])
@@ -365,6 +465,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         dispose(row.m)
         cache.delete(id)
       }
+    dense.update(repeated, get, opt.quality, opt.epoch)
     lighting()
     highlight()
     dirty = true
@@ -396,6 +497,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       w.weather === 'fog' ? 0xd0dbcd : 0x789b9b,
       w.weather === 'fog' ? 0.038 : (w.fog ?? 0.1) * 0.043,
     )
+    fogStrength = scene.fog.density
   }
   function line(path, col, dashed = false, parent = marks) {
     let mat = dashed
@@ -423,6 +525,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     m.rotation.x = -Math.PI / 2
     m.renderOrder = 9
     parent.add(m)
+    return m
   }
   function label(i, h, text, cl = '') {
     let a = document.createElement('span')
@@ -467,6 +570,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       grids + (grids === 1 ? ' grid · ' : ' grids · ') + Math.round(distance * w.unit * 10) / 10 + ' ft'
   }
   function transform(id, at) {
+    dense.transform(id, at)
     const m = cache.get(id)?.m
     if (m) {
       if (Number.isFinite(at.x)) m.position.set(at.x, at.y, at.z)
@@ -474,9 +578,11 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     }
     for (const row of labels.children)
       if (row.dataset.owner === id && Number.isFinite(at.x)) row.pos.copy(vec(at, row.offsetY || 0))
+    arranged = false
     dirty = true
   }
   function project(p, dy = 0) {
+    if (!arranged) cam.updateMatrixWorld()
     const a = vec(p, dy).project(cam)
     return {
       x: (a.x + 1) * 0.5 * canvas.clientWidth,
@@ -489,7 +595,68 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     a.dataset.owner = i.id
     a.offsetY = h
   }
+  // A DM can highlight a whole forest. Draw those rings together and reuse
+  // a small set of legible labels as the camera moves between locations.
+  let refreshHighlights, localPin
+  function manyHighlights(rows) {
+    const rings = new T.InstancedMesh(
+      new T.RingGeometry(0.388, 0.45, 24).rotateX(-Math.PI / 2),
+      new T.MeshBasicMaterial({ transparent: true, opacity: 0.6, depthTest: false, depthWrite: false }),
+      rows.length,
+    )
+    rings.renderOrder = 9
+    rings.frustumCulled = false
+    rings.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    marks.add(rings)
+    const point = new T.Vector3(),
+      at = new T.Matrix4(),
+      color = new T.Color(),
+      pool = []
+    return (overview) => {
+      let count = 0,
+        tags = 0
+      const width = canvas.clientWidth,
+        height = canvas.clientHeight
+      for (const { item, col } of rows) {
+        const pos = dense.visiblePoint(item)
+        if (!pos) continue
+        rings.setMatrixAt(count, at.makeTranslation(pos.x, pos.y + 0.06, pos.z))
+        rings.setColorAt(count++, color.set(col))
+        if (overview || tags >= 44) continue
+        const offset = 1.4 * (item.scale || 1)
+        point.set(pos.x, pos.y + offset, pos.z).project(cam)
+        if (Math.abs(point.x) > 1 || Math.abs(point.y) > 1 || Math.abs(point.z) > 1) continue
+        const x = point.x * width * 0.5,
+          y = point.y * height * 0.5
+        let free = true
+        for (let j = 0; j < tags; j++)
+          if (Math.abs(pool[j].px - x) < 86 && Math.abs(pool[j].py - y) < 26) {
+            free = false
+            break
+          }
+        if (!free) continue
+        const a = (pool[tags] ??= label(pos, offset, ''))
+        if (a.dataset.owner !== item.id) {
+          a.dataset.owner = item.id
+          a.textContent =
+            (item.private || item.hidden ? '◆ ' : '') + (item.name || get(item.asset, item.pin)?.name || 'Piece')
+        }
+        a.pos.set(pos.x, pos.y + offset, pos.z)
+        a.offsetY = offset
+        a.px = x
+        a.py = y
+        a.hidden = false
+        tags++
+      }
+      for (let j = tags; j < pool.length; j++) pool[j].hidden = true
+      rings.count = count
+      rings.instanceMatrix.needsUpdate = true
+      if (rings.instanceColor) rings.instanceColor.needsUpdate = true
+    }
+  }
   function highlight() {
+    if (!w) return
+    arranged = false
     if (!opt.aiming && !capturing) trace()
 
     controls()
@@ -499,8 +666,10 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     for (let el of [...marks.children]) dispose(el)
     labels.replaceChildren()
     readout = null
+    const ranks = new Map((opt.ordered || []).map((id, n) => [id, n]))
+    const extras = []
     for (let i of w.items) {
-      let order = opt.ordered?.indexOf(i.id) ?? -1,
+      let order = ranks.get(i.id) ?? -1,
         sel = i.id === opt.selected || order >= 0
       if (sel || i.role === 'pc' || opt.highlights?.includes(i.role) || i.private || i.hidden) {
         let col = sel
@@ -512,11 +681,15 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
               : i.role === 'monster'
                 ? '#ff7f62'
                 : '#ffd775'
+        if (!sel && i.role !== 'pc' && w.items.length > 320) {
+          extras.push({ item: i, col })
+          continue
+        }
         ring(i, sel ? 0.62 : 0.45, col, sel)
         if (sel || i.private || i.hidden || opt.highlights?.includes(i.role) || (opt.names && i.role === 'pc'))
           ownedLabel(
             i,
-            1.4 * i.scale,
+            1.4 * (i.scale || 1),
             (order >= 0 ? order + 1 + ' · ' : '') +
               (i.private || i.hidden ? '◆ ' : '') +
               (i.name || get(i.asset)?.name || 'Piece'),
@@ -524,6 +697,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
           )
       }
     }
+    refreshHighlights = extras.length ? manyHighlights(extras) : null
     selection = new T.Group()
     marks.add(selection)
     // A large joined plane is one fill and one outline batch, even on a phone.
@@ -546,30 +720,85 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         (c.liquid ? c.level : heightAt(c, c.x + x * 0.49, c.z + z * 0.49)) + 0.04,
         c.z + z * 0.49,
       ])
+      const lower = c.base ?? Math.min(-1, c.y - 0.1)
+      if (opt.aimFace === 'bottom' || c.openTop) {
+        for (const p of edge) p[1] = lower - 0.025
+      }
       quad(edge, fillVerts, segments)
       const face = ['n', 'e', 's', 'w'].indexOf(opt.aimFace)
       if (face >= 0) {
         const a = edge[face],
           b = edge[(face + 1) % 4],
-          h = Math.max(c.base ?? Math.min(-1, c.y - 0.1), c.y - 1)
+          h = c.openTop ? Math.max(c.y, lower + 1) : c.openBottom ? c.y - 1 : lower
         quad([a, b, [b[0], h, b[2]], [a[0], h, a[2]]], sideVerts, sideSegments)
       }
     }
-    function batch(arr, color, lines) {
+    function batch(arr, color, lines, parent = selection, alpha) {
       if (!arr.length) return
       const g = new T.BufferGeometry()
       g.setAttribute('position', new T.Float32BufferAttribute(arr, 3))
       const m = { color, transparent: true, depthWrite: false, depthTest: false }
       const obj = lines
         ? new T.LineSegments(g, new T.LineBasicMaterial(m))
-        : new T.Mesh(g, new T.MeshBasicMaterial({ ...m, opacity: opt.painting ? 0.46 : 0.3, side: T.DoubleSide }))
+        : new T.Mesh(
+            g,
+            new T.MeshBasicMaterial({ ...m, opacity: alpha ?? (opt.painting ? 0.46 : 0.3), side: T.DoubleSide }),
+          )
       obj.renderOrder = lines ? 10 : 8
-      selection.add(obj)
+      parent.add(obj)
     }
     batch(fillVerts, opt.painting ? 0x75e5c5 : 0xffcc63, false)
     batch(segments, 0xffedb1, true)
     batch(sideVerts, 0x39cfbf, false)
     batch(sideSegments, 0xa9fff3, true)
+    if (opt.footprint?.length) {
+      const free = [],
+        freeLines = [],
+        blocked = [],
+        blockedLines = []
+      for (const tile of opt.footprint) {
+        const y = (tile.y ?? opt.activePick?.y ?? 0) + 0.054
+        const corners = [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+        ].map(([x, z]) => [tile.x + x * 0.475, y, tile.z + z * 0.475])
+        if (tile.conflict) {
+          quad(corners, blocked, blockedLines)
+          blockedLines.push(...corners[0], ...corners[2], ...corners[1], ...corners[3])
+        } else quad(corners, free, freeLines)
+      }
+      batch(free, 0x29d0ab, false, marks, 0.25)
+      batch(freeLines, 0xa1fedd, true, marks)
+      batch(blocked, 0xeb4e54, false, marks, 0.35)
+      batch(blockedLines, 0xffc09a, true, marks)
+    }
+    localPin = null
+    if (opt.activePick) {
+      const p = opt.activePick
+      const tile = cellsByID.get(p.cellId)
+      let normal
+      if (p.face === 'top' && tile?.corners && !tile.liquid) {
+        const [nw, ne, se, sw] = tile.corners
+        normal = (
+          p.x - tile.x > p.z - tile.z ? new T.Vector3(nw - ne, 1, ne - se) : new T.Vector3(sw - se, 1, nw - sw)
+        ).normalize()
+      }
+      const active = ring(p, 0.245, '#9fefff')
+      const centre = ring(p, 0.072, '#ffffff')
+      localPin = [active, centre]
+      for (const m of localPin) {
+        m.position.copy(vec(p, p.face === 'bottom' ? -0.025 : 0.065))
+        m.material.depthWrite = false
+        m.renderOrder = 14
+        if (normal) m.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), normal)
+        if (['n', 's', 'w', 'e'].includes(p.face)) {
+          m.position.y = p.y
+          m.rotation.set(0, ['w', 'e'].includes(p.face) ? Math.PI / 2 : 0, 0)
+        }
+      }
+    }
     if (opt.pending) {
       const { at, text } = opt.pending
       ring(at, 0.55, '#ffd886')
@@ -599,19 +828,34 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     dirty = true
   }
 
-  function hide() {
-    let f = w.items.find((i) => i.id === opt.selected) || orbit.target,
-      target = vec(f, 0.35)
-    let r = new T.Raycaster(
-      cam.position,
-      target.clone().sub(cam.position).normalize(),
-      0,
-      cam.position.distanceTo(target) - 0.35,
-    )
-    let ids = new Set(opt.cut ? r.intersectObjects(pieces.children, true).map((h) => h.object.userData.itemId) : [])
-    terrain.userData.setFocus?.(opt.cut ? f : null, 2.1)
+  function arrange() {
+    if (arranged || !terrain) return
+    arranged = true
+    cam.updateMatrixWorld()
+    pieces.updateMatrixWorld()
+    const f = opt.activePick || itemsByID.get(opt.selected) || orbit.target
+    const target = vec(f, f.cellId ? 0.02 : 0.35)
+    const distance = cam.position.distanceTo(target)
+    const r =
+      opt.cut && distance > 0.05
+        ? new T.Raycaster(cam.position, target.clone().sub(cam.position).normalize(), 0, distance - 0.04)
+        : null
+    const ids = new Set(r ? r.intersectObjects(pieces.children, true).map((h) => h.object.userData.itemId) : [])
+    terrain.userData.setFocus?.(opt.cut ? f : null, 2.1, cam.position)
+    dense.frame(cam, canvas.clientHeight, opt, r)
+    const distanceToMap = cam.position.distanceTo(orbit.target)
+    scene.fog.density = fogStrength * Math.min(1, 55 / distanceToMap)
+    // Preserve a small visible centre on the whole-map view, even when
+    // individual grid squares are only a few screen pixels wide.
+    if (localPin) {
+      const distanceToPin = cam.position.distanceTo(localPin[0].position)
+      const focal = (canvas.clientHeight * 0.5) / Math.tan((cam.fov * Math.PI) / 360)
+      const scale = Math.max(1, (6 * distanceToPin) / (0.245 * (focal || 1)))
+      for (const m of localPin) m.scale.setScalar(scale)
+    }
+    refreshHighlights?.(distanceToMap > 74)
     for (let [id, { m }] of cache) {
-      const active = ids.has(id) && id !== opt.selected && w.items.find((i) => i.id === id)?.role !== 'pc'
+      const active = ids.has(id) && id !== opt.selected && id !== f.itemId && itemsByID.get(id)?.role !== 'pc'
       if (active === !!m.userData.faded) continue
       m.userData.faded = active
       m.traverse((n) => {
@@ -625,8 +869,9 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   }
   function frame(ms) {
     requestAnimationFrame(frame)
+    if (!terrain || document.hidden) return
     orbit.update()
-    if (!terrain || document.hidden || ms - prevFrame < (opt.quality === 'low' ? 32 : 16) - 1) return
+    if (ms - prevFrame < (opt.quality === 'low' ? 32 : 16) - 1) return
     if (
       !dirty &&
       (opt.reducedMotion || !terrain.userData.animated || ms - prevFrame < (opt.quality === 'low' ? 60 : 33))
@@ -634,7 +879,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       return
     prevFrame = ms
     if (dirty) {
-      hide()
+      arrange()
+      const overview = cam.position.distanceTo(orbit.target) > 74 && w.items.length > 320
       if (!readDistance.hidden) {
         const v = project(readDistance.pos)
         readDistance.style.left = v.x + 'px'
@@ -642,8 +888,12 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         readDistance.style.display = v.visible ? '' : 'none'
       }
       for (let a of labels.children) {
+        if (a.hidden || (overview && a.dataset.owner && !a.classList.contains('active'))) {
+          a.style.display = 'none'
+          continue
+        }
         let p = a.pos.clone().project(cam)
-        a.style.display = p.z > 1 ? 'none' : ''
+        a.style.display = Math.abs(p.z) > 1 ? 'none' : ''
         const pct = (p.x + 1) * 50
         if (a.classList.contains('pending') && pct >= 0 && pct <= 100) {
           const margin = (a.labelWidth ??= a.offsetWidth) / 2 + 6
@@ -658,11 +908,19 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     }
     terrain.userData.tick?.(opt.reducedMotion ? 0 : ms / 1000)
     gl.render(scene, cam)
+    drawInfo = { calls: gl.info.render.calls, triangles: gl.info.render.triangles }
     dirty = false
   }
   requestAnimationFrame(frame)
   return {
+    clear,
     show,
+    hit(x, y, groundOnly = false) {
+      return aim({ clientX: x, clientY: y }, groundOnly)
+    },
+    stats() {
+      return { ...dense.stats(), ...drawInfo, individual: cache.size, tiles: cellsByID.size }
+    },
     trace,
     transform,
     project,
@@ -707,6 +965,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       controls()
     },
     shot() {
+      arrange()
       gl.render(scene, cam)
       return canvas.toDataURL('image/png')
     },

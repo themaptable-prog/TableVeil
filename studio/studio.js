@@ -1,6 +1,7 @@
 import * as T from '../vendor/three.js'
 import { OrbitControls } from '../vendor/orbit.js'
 import { catalogue, model, choices } from '../models.js'
+import { baseSize, footprint } from '../footprints.js'
 import { previewGround } from '../terrain.js'
 import { thumbnails } from '../thumbs.js'
 import { Registry, openRegistry, validateDefinition } from '../registry.js'
@@ -148,7 +149,7 @@ function fail(e) {
 function help() {
   show(
     'Studio guide',
-    '<h3>Start a design</h3><p>Choose a library entry or tap New for an original assembly. Use Design to edit its visual recipe. Parts adds objects and attachment points to any miniature. Drag the edge of the phone inspector to resize it.</p><h3>Preview and fit</h3><p>Orbit with one finger, pinch to zoom or pan with two. Y is up, +Z is forward. One unit equals one grid. Rotation is in degrees. Use Anchors to inspect mounts. Select a part, enter its local position or use the nudge buttons.</p><h3>Poses</h3><p>Set the starting pose and switches in Design or Poses. Select a part in Poses and choose a transform key. Changes at that key leave its base position intact. Use visible states to swap components during movement.</p><h3>Publish safely</h3><p>Studio autosaves drafts on this browser. Publish puts a revision into the local TableVeil library. Use Publish as copy to preserve the original. Use Import / export for bulk packs and rollback. Back up your work before clearing browser data.</p><p>TableVeil Studio · ' +
+    '<h3>Start a design</h3><p>Choose a library entry or tap New for an original assembly. Use Design to edit its visual recipe. Parts adds objects and attachment points to any miniature. Drag the edge of the phone inspector to resize it.</p><h3>Preview and fit</h3><p>Orbit with one finger, pinch to zoom or pan with two. Y is up, +Z is forward. One unit equals one grid. Rotation is in degrees. Use Anchors to inspect mounts. Select a part, enter its local position or use the nudge buttons.</p><h3>Grid base</h3><p>Design shows the squares reserved at the current scale. Amber bases warn about overlap. Mint bases can share space. Auto size follows ground-level supports, leaving room beneath overhangs. Enter normal width and depth for a fixed design base. The DM can also resize a single copy on the map.</p><h3>Poses</h3><p>Set the starting pose and switches in Design or Poses. Select a part in Poses and choose a transform key. Changes at that key leave its base position intact. Use visible states to swap components during movement.</p><h3>Publish safely</h3><p>Studio autosaves drafts on this browser. Publish puts a revision into the local TableVeil library. Use Publish as copy to preserve the original. Use Import / export for bulk packs and rollback. Back up your work before clearing browser data.</p><p>TableVeil Studio · ' +
       h(VERSION) +
       '</p><button id="install">Installation and updates</button><button id="understood">Close guide</button>',
   )
@@ -532,6 +533,13 @@ const selNodes = () =>
     sel,
   )
 const isActor = () => ['hero', 'monster', 'pose'].includes(def.kind)
+const hasBase = () => !['terrain', 'effect', 'pose'].includes(def.kind)
+const getDesign = (key, pin) => reg.get(key, pin)
+function baseText(instance) {
+  const { width, depth } = footprint(instance, getDesign)
+  const auto = def.baseWidth === undefined && def.baseDepth === undefined
+  return (auto ? 'Auto' : 'Custom') + ' · ' + width + ' × ' + depth + ' at current scale'
+}
 function designHtml() {
   const d = def,
     k = d.kind
@@ -556,6 +564,20 @@ function designHtml() {
       num('variant', 'Variant', d.variant ?? 0, 0, k === 'light' ? 19 : 9, 1),
     )
   if (d.shape === 'custom') html += '<p>Use Parts to change the geometry and colours of individual pieces.</p>'
+  if (hasBase()) {
+    const base = baseSize(d, getDesign)
+    html += group(
+      'Grid base',
+      row(
+        num('baseWidth', 'Width in grids', base.width, 1, 32, 1),
+        num('baseDepth', 'Depth in grids', base.depth, 1, 32, 1),
+      ),
+      row(check('baseSolid', 'Blocks placement', base.solid), btn('autoBase', 'Auto size')),
+      '<p><strong id="baseReadout">' +
+        baseText(d) +
+        '</strong><br>Size the base at normal scale. Growth and quarter turns adjust its squares on the map. Blocking pieces warn the DM when bases overlap.</p>',
+    )
+  }
   if (isActor()) {
     html += group(
       'Appearance',
@@ -823,7 +845,7 @@ function applyField(k, v) {
       }
     },
     {
-      reset: ['kind', 'shape'].includes(k),
+      reset: ['kind', 'shape', 'baseWidth', 'baseDepth'].includes(k),
       inspector: ['kind', 'shape', 'open', '$angle', '$parent', '@shape'].includes(k),
     },
   )
@@ -835,7 +857,8 @@ $('tools').oninput = (e) => {
   if (!k || el.tagName === 'SELECT' || el.type === 'checkbox') return
   if (el.type === 'number' && (!el.value || !Number.isFinite(el.valueAsNumber))) return
   const numeric = ['range', 'number'].includes(el.type)
-  const value = numeric ? Math.max(+el.min, Math.min(+el.max, el.valueAsNumber)) : el.value
+  let value = numeric ? Math.max(+el.min, Math.min(+el.max, el.valueAsNumber)) : el.value
+  if (k === 'baseWidth' || k === 'baseDepth') value = Math.round(value)
   const last = dragChange === el ? undo.at(-1) : null
   const before = j(def)
   applyField(k, value)
@@ -855,6 +878,7 @@ $('tools').onchange = (e) => {
   if (el.tagName === 'SELECT' || el.type === 'checkbox') applyField(k, el.type === 'checkbox' ? el.checked : el.value)
   else if (el.type === 'number') {
     if (!el.value || !Number.isFinite(el.valueAsNumber)) fields()
+    else if (k === 'baseWidth' || k === 'baseDepth') el.value = def[k]
     else el.value = Math.max(+el.min, Math.min(+el.max, el.valueAsNumber))
   }
   saveDraft(true)
@@ -932,6 +956,14 @@ function addNode(socket, o) {
 $('tools').onclick = (e) => {
   const a = e.target.dataset.action
   if (!a) return
+  if (a === 'autoBase')
+    return edit(
+      () => {
+        delete def.baseWidth
+        delete def.baseDepth
+      },
+      { inspector: true, reset: true },
+    )
   const n = node()
   if (a === 'link' || a === 'changeLink') return linkDialog(a === 'changeLink')
   if (a === 'part')
@@ -1069,6 +1101,28 @@ function previewInstance() {
   }
   return i
 }
+function drawBase(instance) {
+  if (!hasBase() || tab !== 'design' || !grid.visible) return
+  const base = footprint(instance, getDesign)
+  const { width, depth, x, z } = base
+  const color = base.solid ? 0xfec270 : 0x87e0ca
+  const surface = new T.Mesh(
+    new T.PlaneGeometry(width, depth),
+    new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.18, depthWrite: false, side: T.DoubleSide }),
+  )
+  surface.rotation.x = -Math.PI / 2
+  surface.position.set(x, grid.position.y + 0.008, z)
+  markers.add(surface)
+  const points = []
+  for (let i = 0; i <= width; i++) points.push(V(i, 0, 0), V(i, 0, depth))
+  for (let i = 0; i <= depth; i++) points.push(V(0, 0, i), V(width, 0, i))
+  const outline = new T.LineSegments(
+    new T.BufferGeometry().setFromPoints(points),
+    new T.LineBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false }),
+  )
+  outline.position.set(x - width / 2, grid.position.y + 0.01, z - depth / 2)
+  markers.add(outline)
+}
 function refreshMarkers(instance) {
   if (markers) {
     scene.remove(markers)
@@ -1077,6 +1131,7 @@ function refreshMarkers(instance) {
   markers = new T.Group()
   selectedMarker = null
   scene.add(markers)
+  drawBase(instance)
   for (const n of nodes()) {
     const selected = (tab === 'parts' || tab === 'pose') && n === node()
     if (!selected && (!axis || !isSocket(n))) continue
@@ -1136,6 +1191,15 @@ function home(dir = V(4.65, 3.65, 7.9)) {
   size()
 }
 function buildPreview(reset = false) {
+  if ($('baseReadout') && hasBase()) {
+    $('baseReadout').textContent = baseText(def)
+    const base = baseSize(def, getDesign)
+    for (const [key, value] of [
+      ['baseWidth', base.width],
+      ['baseDepth', base.depth],
+    ])
+      if (def[key] === undefined) $('tools').querySelector('[data-field=' + key + ']').value = value
+  }
   if (!renderer) return
   const old = object
   try {
@@ -1151,14 +1215,15 @@ function buildPreview(reset = false) {
     if (box.isEmpty()) box = new T.Box3(V(-0.5, 0, -0.5), V(0.5, 1, 0.5))
     const dimensions = box.getSize(V())
     if (reset || diameter == null) {
+      const base = hasBase() && tab === 'design' ? footprint(instance, getDesign) : null
       diameter = Math.max(
         0.25,
+        base ? Math.hypot(base.width, base.depth) * 0.85 : 0,
         dimensions.y,
         dimensions.x,
         dimensions.z,
         Math.hypot(dimensions.x, dimensions.z) * 0.79,
       )
-      grid.scale.setScalar(Math.max(1, diameter / 6))
       home()
     }
     grid.position.y = Math.min(-0.008, box.min.y - 0.012)
@@ -1206,7 +1271,8 @@ function initView() {
   rim.position.set(-3, 5, -6)
   previewLight = new T.PointLight(0xffeeab, 1.5, 4)
   scene.add(hemi, key, rim, previewLight)
-  grid = new T.GridHelper(24, 24, 0xa4cbbb, 0x88a79d)
+  grid = new T.GridHelper(48, 48, 0x88a79d, 0x88a79d)
+  grid.position.x = grid.position.z = 0.5
   grid.material.opacity = 0.25
   grid.material.transparent = true
   scene.add(grid)
@@ -1300,6 +1366,7 @@ function initView() {
   }
   $('grid').onclick = () => {
     grid.visible = !grid.visible
+    refreshMarkers(previewInstance())
     $('grid').setAttribute('aria-pressed', grid.visible)
     repaint = true
   }

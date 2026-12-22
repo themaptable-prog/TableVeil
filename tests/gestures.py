@@ -29,6 +29,8 @@ def start(pw, width=390, height=844, quality="low", scale=0.5):
     c.route("**/*", mock)
     p = load(c)
     p.wait_for_selector("#boot", state="detached", timeout=30000)
+    p.locator('#lobby [data-a="continue"]').tap()
+    p.locator('#hud [data-a="menu"]').wait_for()
     return b, c, p
 
 
@@ -97,13 +99,22 @@ with sync_playwright() as pw:
         p.touchscreen.tap(x, y)
         assert p.locator("#sideHandle output").text_content() == "East"
         drag((x, y), (x + 43, y))
-        assert js("debug.w.cells.find(c=>c.x===1&&c.z===0).y===1")
+        # The new span rests on the existing floor. Both blocks share X/Z.
+        assert js(
+            "debug.w.cells.filter(c=>c.x===1&&c.z===0).map(c=>[c.base,c.y]).sort((a,b)=>a[1]-b[1])"
+        ) == [[-1, 0], [0, 1]]
         act("undo", "stop")
+        assert js("debug.w.cells.filter(c=>c.x===1&&c.z===0).map(c=>[c.base,c.y])") == [
+            [-1, 0]
+        ]
         p.wait_for_timeout(350)
         tap(0, 0.5, 0.5)
         assert js("debug.cells[0]==='c0_0'")
         drag(point(0, 0.5, 0.5), point(0, 1.5, 0.5))
-        assert js("debug.w.cells.find(c=>c.x===0&&c.z===1).y===1")
+        # The new span rests on the existing floor. Both blocks share X/Z.
+        assert js(
+            "debug.w.cells.filter(c=>c.x===0&&c.z===1).map(c=>[c.base,c.y]).sort((a,b)=>a[1]-b[1])"
+        ) == [[-1, 0], [0, 1]]
         act("undo", "stop", "use:wall", "brushstart")
         drag(point(-1, 1), point(1, 1))
         assert js(

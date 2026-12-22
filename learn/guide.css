@@ -398,6 +398,9 @@ canvas,
   background: var(--mint);
   border-radius: 50%;
 }
+#badge.held b {
+  background: var(--gold);
+}
 #status {
   max-width: 66%;
   color: var(--gold);

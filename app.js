@@ -1,3 +1,5 @@
+import { baseSize, footprint, fitFootprint, footprintIndex } from './footprints.js'
+import { lobbyMarkup } from './lobby.js'
 import { rectangle, joinedFaces, strokeTiles, facingDial } from './map-tools.js'
 import { heading, SpinLimiter } from './spin.js'
 import { catalogue, choices } from './models.js'
@@ -5,6 +7,11 @@ import { Registry, openRegistry } from './registry.js'
 import { loadWorlds, saveWorld, deleteWorld, previousWorld, exportWorld, importWorld } from './storage.js'
 import {
   createWorld,
+  largeWorldIndex,
+  validBounds,
+  lowerBound,
+  upperBound,
+  supportingSurface,
   copy,
   uid,
   dist,
@@ -19,7 +26,7 @@ import {
   same,
 } from './world.js'
 import { createView } from './view.js'
-import { Session } from './sync.js'
+import { Session, visiblePoint } from './sync.js'
 import { icon as I } from './icons.js'
 import { openInstall, setSessionActive, VERSION } from './pwa.js'
 
@@ -220,13 +227,14 @@ const session = new Session(registry, {
   world: () => local,
   commit,
   changed: sessionChanged,
+  closed: sessionClosed,
   note,
   camera: (v) => {
     if (role() === 'table') view.setCam(v)
   },
 })
 const link = session.link,
-  role = () => session.me?.role || 'host',
+  role = () => inactiveView?.role || session.me?.role || 'host',
   host = () => role() === 'host',
   dm = () => ['host', 'dm'].includes(role()),
   can = (k) => host() || !!(role() === 'dm' && session.me?.caps?.[k]),
@@ -234,8 +242,631 @@ const link = session.link,
   item = () => rendered.items.find((i) => i.id === selected),
   nameOf = (i) => i?.name || get(i?.asset)?.name || 'Piece',
   pos = (i) => ({ x: i.x, y: i.y, z: i.z }),
-  selectedCells = () => rendered.cells.filter((c) => cells.includes(c.id))
+  selectedCells = () => {
+    if (!cells.length) return []
+    const ids = new Set(cells)
+    return rendered.cells.filter((c) => ids.has(c.id))
+  }
 setSessionActive(() => link.mode !== 'idle')
+// Home and read-only exploration are device states. A disconnected guest never
+// falls through to their private DM editor while looking at a shared projection.
+let onStage = true,
+  inactiveView = null,
+  lastSession = null,
+  arrival = '',
+  activePick = null
+let lastStatus = 'active',
+  requestsCount = 0,
+  closingToHome = false
+const frozen = () => !!inactiveView || session.status !== 'active'
+const mayEdit = () => !onStage && !frozen() && !display && !locked
+const lobby = $('lobby')
+function drawLobby() {
+  lobby.innerHTML = lobbyMarkup(local, worlds, lastSession, arrival, largeWorldIndex)
+}
+function stageVisible(state) {
+  onStage = state
+  $('app').classList.toggle('on-stage', state)
+  lobby.hidden = !state
+  if (state) {
+    view.clear()
+    setHud('')
+    drawLobby()
+    lobby.scrollTop = 0
+  } else {
+    lobby.replaceChildren()
+  }
+}
+function enterWorld() {
+  if (!onStage || session.me || locked) return
+  stageVisible(false)
+  reset()
+  live = true
+  mode = 'Move'
+  base = local
+  refresh()
+  view.home()
+}
+function returnHome() {
+  if (locked || display) return
+  if (edited && !confirm('Discard this draft and return home?')) return
+  if (link.mode !== 'idle') {
+    if (!confirm(host() ? 'End this session for everyone and return home?' : 'Leave this session and return home?'))
+      return
+    closingToHome = true
+    return link.close()
+  }
+  if (session.paused) session.setPaused(false)
+  goHome()
+}
+function goHome() {
+  if (inactiveView) {
+    registry.release()
+    epoch++
+  }
+  inactiveView = null
+  if (document.getElementById('tv-portraits')) import('./portraits.js').then((m) => m.closePortrait())
+  reset()
+  cleanDraft()
+  conflict = null
+  guestID = null
+  guestSent = false
+  live = true
+  driving = false
+  hiddenHud = false
+  homeOnJoin = false
+  mode = 'Move'
+  base = rendered = shown = local
+  lastStatus = 'active'
+  requestsCount = 0
+  curtain.hidden = true
+  curtain.replaceChildren()
+  stageVisible(true)
+}
+function sessionClosed(data) {
+  if (data.role === 'host' && !closingToHome) return
+  closingToHome = false
+  if (locked) return
+  lastSession = data.world ? data : null
+  arrival = data.voluntary ? '' : data.revoked ? 'Your access to the session ended.' : data.reason || 'Session ended.'
+  goHome()
+}
+function exploreLast() {
+  if (!lastSession?.world || !onStage || link.mode !== 'idle') return
+  const defs = [],
+    pins = []
+  for (const [k, v] of lastSession.definitions || []) (k.startsWith('pin:') ? pins : defs).push(v)
+  registry.adopt(defs, pins)
+  epoch++
+  inactiveView = lastSession
+  base = rendered = shown = inactiveView.world
+  stageVisible(false)
+  reset()
+  mode = 'Play'
+  live = true
+  party = inactiveView.seat?.pc || 'party'
+  refresh()
+  const centre = shown.items.find((i) => i.id === party) || shown.items.find((i) => i.role === 'pc')
+  if (centre) view.look(centre, 12)
+  else view.home()
+}
+function changeStatus() {
+  if (session.status !== lastStatus) {
+    lastStatus = session.status
+    // Cancel staged input before any captured pointer can commit on release.
+    if (frozen()) {
+      const priorParty = party,
+        handing = display
+      liftDrag = sideDrag = null
+      driving = false
+      hiddenHud = false
+      resetTools()
+      tool = 'select'
+      selected = null
+      cells = []
+      anchor = anchorSurface = null
+      ghostMark = null
+      stamp = null
+      who = null
+      dragSculpt = false
+      party = priorParty
+      display = handing
+      closeSheet()
+      if ($('tv-portraits')) import('./portraits.js').then((m) => m.closePortrait())
+    } else {
+      closeSheet()
+      if (!inactiveView) note('Session active')
+    }
+  }
+  if (session.pauseRequests.length > requestsCount && dm() && !display && !locked)
+    note((session.pauseRequests.at(-1)?.name || 'Player') + ' requested a pause.')
+  requestsCount = session.pauseRequests.length
+}
+function pauseTools() {
+  const asks = session.pauseRequests
+  return (
+    '<div class="pause-panel">' +
+    '<div class="status-copy"><i></i><b>Session active</b></div>' +
+    (dm()
+      ? btn('pause', null, 'Pause session')
+      : role() === 'player'
+        ? btn('askpause', 'bell', asks.length ? 'Pause requested' : 'Request pause', tag(asks.length))
+        : '') +
+    '</div>' +
+    (dm()
+      ? asks
+          .map(
+            (p) =>
+              '<div class="pause-panel"><span>' +
+              esc(p.name) +
+              ' asked to pause</span>' +
+              ib('declinePause:' + p.id, 'x', 'Dismiss request') +
+              '</div>',
+          )
+          .join('')
+      : '')
+  )
+}
+function pickRow() {
+  if (!activePick) return null
+  return activePick.itemId
+    ? shown.items.find((i) => i.id === activePick.itemId)
+    : shown.cells.find((c) => c.id === activePick.cellId)
+}
+function syncPick() {
+  if (!activePick) return
+  const r = pickRow()
+  if (!r || display || activePick.world !== shown.id) {
+    activePick = null
+    return
+  }
+  if (r.asset) Object.assign(activePick, pos(r))
+  else if (activePick.face === 'top') {
+    if (r.openTop) {
+      activePick = null
+      return
+    }
+    activePick.y = supportingSurface(r)
+  } else if (activePick.face === 'bottom') {
+    if (r.openBottom) {
+      activePick = null
+      return
+    }
+    activePick.y = lowerBound(r)
+  } else if (activePick.y < lowerBound(r) || activePick.y > upperBound(r) + 1) activePick = null
+}
+function rememberPick(t) {
+  if (!t?.cell && !t?.item) {
+    activePick = null
+    return
+  }
+  const r = t.item || t.cell,
+    face = t.face || 'top'
+  activePick = { ...pos(r), world: shown.id }
+  if (t.item) activePick.itemId = r.id
+  else {
+    activePick.cellId = r.id
+    activePick.face = face
+    if (!['top', 'bottom'].includes(face) && t.point) {
+      activePick.x = t.point.x
+      activePick.z = t.point.z
+    }
+    activePick.y =
+      face === 'bottom' ? lowerBound(r) : face === 'top' ? supportingSurface(r) : (t.point?.y ?? t.y ?? r.y)
+    if (!Number.isFinite(activePick.y)) activePick.y = r.y
+  }
+}
+function pickDescription() {
+  const r = pickRow()
+  if (!r) return ''
+  if (r.asset) {
+    const d = get(r.asset, r.pin)
+    const states = [nameOf(r)]
+    if (r.open != null || d?.open != null || d?.shape === 'door') states.push((r.open ?? d?.open) ? 'Open' : 'Closed')
+    if (r.on != null || ['effect', 'light'].includes(d?.kind)) states.push(r.on === false ? 'Off' : 'On')
+    if (r.pose) states.push(title(r.pose))
+    const size = footprint(r, get)
+    states.push(size.width + ' × ' + size.depth)
+    return states.join(' · ')
+  }
+  const id = (r.liquid && activePick.face === 'top' && r.liquid) || r.faces?.[activePick.face] || r.mat
+  return (
+    (get(id)?.name || 'Surface') +
+    ' · ' +
+    (faces.find((f) => f[0] === activePick.face)?.[1] || 'Surface') +
+    ' · Height ' +
+    num(activePick.y)
+  )
+}
+function pickText() {
+  const from = shown.items.find((i) => i.id === (session.assigned || inactiveView?.seat?.pc || party))
+  const delta = from ? dist(from, activePick) : 0
+  return pickDescription() + (delta > 0.01 ? ' · ' + num(delta * shown.unit) + ' ft' : '')
+}
+function markLast() {
+  syncPick()
+  const hero = ownHero()
+  if (!activePick || !hero || frozen() || display || onStage) return note('Select a visible point and a hero first.')
+  if (dm()) {
+    const known = sightWorld(rendered, get, hero.id)
+    if (
+      !(activePick.itemId
+        ? known.items.some((i) => i.id === activePick.itemId)
+        : known.cells.some((c) => c.id === activePick.cellId))
+    )
+      return note('That point is outside this character’s sight.')
+    party = hero.id
+  }
+  const at = pos(activePick)
+  selected = hero.id
+  tool = 'marker'
+  markerType = 'Attention'
+  ghostMark = {
+    id: uid(),
+    type: markerType,
+    pc: hero.id,
+    start: pos(hero),
+    target: { ...at },
+    anchor: { ...at },
+    sender: nameOf(hero),
+  }
+  lift = 0
+  view.trace()
+  refresh()
+  openSheet('aim')
+}
+function frozenHud() {
+  const paused = session.paused && !inactiveView
+  const status = paused ? 'Paused' : 'Inactive'
+  const by = paused ? session.pausedBy : ''
+  const extra = paused
+    ? (by ? 'By ' + by + ' · ' : '') + 'Explore only'
+    : inactiveView
+      ? 'Last shared view'
+      : 'Connection interrupted'
+  return (
+    '<div class="float frozen-info"><i></i><span><b>' +
+    status +
+    '</b><small>' +
+    esc(extra) +
+    '</small></span>' +
+    (paused && dm() && !display && !locked ? btn('resume', 'play', 'Resume', 'gold') : '') +
+    ib('backstage', 'house', 'Home') +
+    '</div>' +
+    '<div class="rightbar float">' +
+    ib('top', 'compass', 'Top view') +
+    ib('in', 'plus', 'Zoom in') +
+    ib('out', 'minus', 'Zoom out') +
+    ib('home', 'focus', 'Frame map') +
+    ib('cut', 'layers', 'Toggle cutaway', tag(opts.cut)) +
+    ib('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Toggle markers', tag(!opts.showMarkers)) +
+    ib('pan', 'hand', 'Swap controls', tag(!pan)) +
+    '</div>' +
+    '<div class="read-hint float">' +
+    I('eye', 18) +
+    '<span>' +
+    esc(activePick ? pickText() : 'Tap a visible surface or piece to inspect it') +
+    '</span>' +
+    (activePick ? ib('clearPick', 'x', 'Clear selection') : '') +
+    '</div>'
+  )
+}
+
+// Keep the placement index local to the active projection. A host preview,
+// a clipped level or a co-DM's feed can each contain different geometry.
+let fitCache
+function clearFit() {
+  fitCache = null
+}
+function fitFor(i) {
+  const assets = epoch + (session.assetEpoch || 0)
+  if (fitCache?.world !== shown || fitCache.assets !== assets) {
+    fitCache = { world: shown, assets, index: footprintIndex(shown, get) }
+  }
+  return fitFootprint(shown, i, get, fitCache.index)
+}
+function fitInfo(i) {
+  if (!i || !dm() || mode === 'Play' || display) return ''
+  const fit = fitFor(i)
+  return fit.width + ' × ' + fit.depth + ' · ' + fit.message
+}
+function fitTiles() {
+  if (!selected || !dm() || mode === 'Play' || display || hiddenHud) return []
+  const piece = shown.items.find((i) => i.id === selected)
+  if (!piece || get(piece.asset, piece.pin)?.kind === 'effect') return []
+  const candidate = dragPreview?.id === selected ? { ...piece, ...dragPreview } : piece
+  return fitFor(candidate).tiles
+}
+function fitAllowed(i) {
+  if (!i || !dm() || mode === 'Play' || display) return true
+  const base = footprint(i, get)
+  if (!base.solid || base.tiles.length < 2) return true
+  const fit = fitFor(i)
+  if (fit.ok) return true
+  return confirm(
+    nameOf(i) +
+      ' · ' +
+      fit.width +
+      ' × ' +
+      fit.depth +
+      ' base\n' +
+      fit.message +
+      '\n\nPlace here anyway? Cancel to choose another spot.',
+  )
+}
+function fitPanel(i) {
+  if (
+    !i ||
+    !dm() ||
+    mode === 'Play' ||
+    display ||
+    !shown.items.some((piece) => piece.id === i.id) ||
+    get(i.asset, i.pin)?.kind === 'effect'
+  )
+    return ''
+  const size = baseSize(i, get)
+  const overridden = i.baseWidth != null || i.baseDepth != null
+  const input = (key, name, value) =>
+    '<label class="field" title="' +
+    name +
+    ' in grids">' +
+    name[0] +
+    '<input type="number" min="1" max="32" step="1" inputmode="numeric" aria-label="Base ' +
+    name.toLowerCase() +
+    ' in grids" data-f="' +
+    key +
+    '" value="' +
+    value +
+    '"></label>'
+  return (
+    sub('Grid base · ' + fitInfo(i)) +
+    row(
+      input('baseWidth', 'Width', size.width),
+      input('baseDepth', 'Depth', size.depth),
+      overridden ? btn('baseReset', 'undo-2', 'Reset', '', 'Restore design base') : '',
+    ) +
+    hint(
+      (overridden ? 'Custom base. ' : 'Design base. ') +
+        'Width and depth at normal size. Scaling and quarter turns adjust the marked squares.',
+    )
+  )
+}
+
+// Keep the numeric reference when a limit is open. Closing a side later
+// restores its last finite height, including for an enclosed room.
+const blockBase = (c) => c.base ?? Math.min(-1, c.y - 0.1)
+const blockCeiling = (c) =>
+  c.openTop
+    ? Infinity
+    : Math.max(c.y + (c.corners ? Math.max(...c.corners) : 0), c.liquid ? supportingSurface(c) : -Infinity)
+const blockColumn = (c) => Math.round(c.x) + ',' + Math.round(c.z)
+function blockLimits(c) {
+  if (!c) return ''
+  const group = c.id ? selectedCells() : [c]
+  if (!group.length) return ''
+  const input = (id, title, read) => {
+    const v = read(c),
+      same = group.every((b) => read(b) === v)
+    return (
+      '<label>' +
+      title +
+      '<input type="number" id="block-' +
+      id +
+      '" min="-5000" max="5000" step="any" value="' +
+      (same ? esc(Number(v.toFixed(6))) : '') +
+      '" placeholder="Mixed" data-target="' +
+      esc(c.id || '') +
+      '"></label>'
+    )
+  }
+  const toggle = (id, title, field) => {
+    const checked = !!c[field],
+      mixed = group.some((b) => !!b[field] !== checked)
+    const attr = 'id="block-' + id + '"'
+    if (mixed)
+      return (
+        '<label>' +
+        title +
+        '<select ' +
+        attr +
+        '><option value="">Mixed</option><option value="1">Yes</option><option value="0">No</option></select></label>'
+      )
+    return (
+      '<label style="display:flex;align-items:center;gap:6px;min-height:40px"><input type="checkbox" ' +
+      attr +
+      (checked ? ' checked' : '') +
+      ' style="width:20px;height:20px;accent-color:var(--g)">' +
+      title +
+      '</label>'
+    )
+  }
+  const stack =
+    group.length === 1
+      ? rendered.cells.filter((b) => b.x === c.x && b.z === c.z).sort((a, b) => lowerBound(b) - lowerBound(a))
+      : []
+  return (
+    sub('Block limits') +
+    row(
+      input('base', 'Lower · minimum', blockBase),
+      input('top', 'Upper · maximum', (b) => b.y),
+    ) +
+    row(toggle('down', 'Open below', 'openBottom'), toggle('up', 'Open above', 'openTop')) +
+    (c.id
+      ? row(btn('bounds', 'check', 'Apply bounds', 'gold'), btn('layer', 'layers', 'Add layer'))
+      : btn('bounds', 'plus', 'Build on empty space', 'gold')) +
+    hint(
+      'An open side has no height limit. ' +
+        (group.length > 1 ? 'Mixed values stay unchanged. ' : '') +
+        (c.id
+          ? 'Add layer with unchanged heights to place a ¼-grid slab 3 grids higher.'
+          : 'Set the heights in grids.'),
+    ) +
+    (stack.length > 1
+      ? sub('Layers at ' + c.x + ', ' + c.z) +
+        grid(
+          stack.map((b) =>
+            btn(
+              'layerpick:' + b.id,
+              '',
+              (b.openBottom ? '−∞' : num(blockBase(b))) + ' to ' + (b.openTop ? '∞' : num(b.y)),
+              tag(b.id === c.id),
+            ),
+          ),
+        )
+      : '')
+  )
+}
+function selectBlockLayers(rows) {
+  const target = rows[0]
+  if (!target) return
+  anchor = anchorSurface = null
+  selected = null
+  cells = rows.map((c) => c.id)
+  selectMode = rows.length === 1 ? 'one' : 'multi'
+  face = target.openTop ? (target.openBottom ? 'n' : 'bottom') : 'top'
+  if (directions[face]) edge = face
+  rememberPick({ cell: target, face, y: target.y })
+  if (viewFloor !== null && rows.some((c) => c.y > viewFloor + 0.1)) {
+    viewFloor = null
+    refresh()
+  } else markAndShow()
+  reopen()
+}
+function pickLayer(id) {
+  if (!mayEdit() || !can('build') || mode !== 'Build') return
+  const c = rendered.cells.find((v) => v.id === id)
+  if (c) selectBlockLayers([c])
+}
+function applyBounds(addLayer = false, autoDeck = false) {
+  if (!mayEdit() || !can('build') || mode !== 'Build') return
+  const sel = selectedCells(),
+    blank = !sel.length
+  if (blank && !anchor) return note('Select a block or an empty square first.')
+  const lo = $('block-base'),
+    hi = $('block-top')
+  if (!lo || !hi || lo.dataset.target !== (sel[0]?.id || '')) return note('Select the block again.')
+  for (const el of [lo, hi]) {
+    if (!el.validity.valid || (!el.value && el.defaultValue)) {
+      el.focus()
+      return note('Use a height between −5,000 and 5,000.')
+    }
+  }
+  const changed = (el) => !autoDeck && el.value !== '' && el.valueAsNumber !== Number(el.defaultValue || NaN)
+  const opening = (id, initial) => {
+    const el = $('block-' + id)
+    return el.type === 'checkbox' ? el.checked : el.value === '' ? !!initial : el.value === '1'
+  }
+  if (blank)
+    sel.push({
+      x: Math.round(anchor.x),
+      z: Math.round(anchor.z),
+      y: anchor.y,
+      mat: get(paint)?.liquid ? 'grass' : paint,
+    })
+  const creating = addLayer || blank,
+    placed = [],
+    updates = new Map(),
+    columns = new Map(),
+    shifts = new Map()
+  for (const c of sel) columns.set(blockColumn(c), { before: [], after: [] })
+  for (const c of rendered.cells) columns.get(blockColumn(c))?.before.push(c)
+  // Stage every proposed span first. A conflict on any square cancels the
+  // entire batch, including the motion of the pieces that stand on it.
+  for (const c of sel) {
+    const stack = columns.get(blockColumn(c))
+    if (addLayer && stack.after.length) continue
+    const next = creating
+      ? {
+          id: uid(),
+          x: c.x,
+          z: c.z,
+          mat: c.mat,
+          ...(c.private ? { private: true } : {}),
+          ...(c.pin ? { pin: c.pin } : {}),
+        }
+      : { ...c }
+    let base = changed(lo) ? lo.valueAsNumber : blockBase(c)
+    let y = changed(hi) ? hi.valueAsNumber : c.y
+    let down = opening('down', c.openBottom),
+      up = opening('up', c.openTop)
+    if (addLayer && !blank) {
+      // Make an ordinary deck even if the reference floor has an open end.
+      if (autoDeck || $('block-down').defaultChecked === down || $('block-down').value === '') down = false
+      if (autoDeck || $('block-up').defaultChecked === up || $('block-up').value === '') up = false
+      if (!changed(lo) && !changed(hi)) {
+        let roof = Infinity,
+          floor = -Infinity
+        for (const b of stack.before) {
+          if (b.openTop) roof = Math.min(roof, lowerBound(b))
+          else floor = Math.max(floor, blockCeiling(b))
+        }
+        y = down
+          ? Math.min(...stack.before.map(lowerBound)) - 3
+          : Math.min(roof - 0.25, Number.isFinite(floor) ? floor + 3 : roof - 3)
+        base = y - 0.25
+      } else if (!changed(lo)) base = y - 0.25
+      else if (!changed(hi)) y = base + 0.25
+    }
+    if (down !== !!next.openBottom) next.openBottom = down
+    if (up !== !!next.openTop) next.openTop = up
+    if (next.openTop && next.liquid) return note('Drain the liquid before removing this upper limit.')
+    if (next.liquid) next.level = supportingSurface(c) + (y - c.y)
+    next.y = y
+    next.base = base
+    if (!validBounds(next) || Math.abs(y) > 5000 || Math.abs(base) > 5000)
+      return note('Keep the minimum below the entire top surface and both heights within 5,000 grids.')
+    placed.push(next)
+    stack.after.push(next)
+    if (!creating) updates.set(c.id, next)
+  }
+  for (const stack of columns.values()) {
+    for (const c of stack.before) if (!updates.has(c.id)) stack.after.push(c)
+    stack.after.sort((a, b) => lowerBound(a) - lowerBound(b))
+    for (let j = 1; j < stack.after.length; j++) {
+      const b = stack.after[j]
+      if (blockCeiling(stack.after[j - 1]) > lowerBound(b) + 1e-6)
+        return note('Another layer occupies this height at ' + b.x + ', ' + b.z + '. Choose a clear span.')
+    }
+  }
+  for (const i of rendered.items) {
+    const stack = columns.get(blockColumn(i))
+    if (!stack || i.parent) continue
+    let support,
+      gap = 0.59
+    for (const c of stack.before) {
+      const top = supportingSurface(c, i.x, i.z)
+      if (top === null) continue
+      const d = Math.abs(i.y - top)
+      if (d < gap) {
+        support = c
+        gap = d
+      }
+    }
+    const moved = updates.get(support?.id)
+    if (moved?.openTop) return note('Move the pieces on this surface before removing its upper limit.')
+    const dy = moved ? moved.y - support.y : 0
+    if (dy) shifts.set(i.id, dy)
+    const y = i.y + dy
+    if (stack.after.some((c) => c !== moved && lowerBound(c) < y + 0.01 && upperBound(c, i.x, i.z) > y + 0.01))
+      return note('A piece would be inside this block. Move it first or choose a different height.')
+  }
+  if (shifts.size) {
+    const byId = new Map(rendered.items.map((i) => [i.id, i]))
+    for (const i of rendered.items)
+      if (i.parent) {
+        let carrier = i
+        for (let n = 0; n < 50 && carrier?.parent; n++) carrier = byId.get(carrier.parent)
+        if (shifts.has(carrier?.id)) shifts.set(i.id, shifts.get(carrier.id))
+      }
+  }
+  const ok = edit(creating ? 'Add block layer' : 'Change block limits', (w) => {
+    if (creating) w.cells.push(...placed)
+    else w.cells = w.cells.map((c) => updates.get(c.id) || c)
+    if (shifts.size) for (const i of w.items) if (shifts.has(i.id)) i.y += shifts.get(i.id)
+  })
+  if (ok && (host() || !live)) selectBlockLayers(placed)
+}
+
 // Local tool state lives outside world data. Guest-only aiming and unpublished
 // brush previews never enter a world diff.
 let multi = false,
@@ -275,6 +906,7 @@ function limiterFor(id) {
   return limiters.get(id)
 }
 function dialTarget() {
+  if (!mayEdit()) return
   if (display || role() === 'table' || hiddenHud || sheet || queue || !curtain.hidden) return
   const i = item()
   if (!i || !shown.items.some((v) => v.id === i.id)) return
@@ -334,8 +966,9 @@ const dial = facingDial($('facing'), {
       }
     }
     if (cancel || !can('move') || dialTarget()?.id !== id) return restore()
-    if (start.rows.length === 1) updateItem({ rot: heading(angle) }, 'Turn ' + nameOf(item()), id)
-    else
+    if (start.rows.length === 1) {
+      if (!updateItem({ rot: heading(angle) }, 'Turn ' + nameOf(item()), id)) restore()
+    } else
       edit('Turn selection', (w) => {
         for (const row of start.rows) {
           const i = w.items.find((v) => v.id === row.id)
@@ -346,6 +979,8 @@ const dial = facingDial($('facing'), {
   },
 })
 function resetTools() {
+  activePick = null
+  clearFit()
   view.cancel()
   view.trace()
   order = []
@@ -359,10 +994,10 @@ function resetTools() {
   dragPreview = null
 }
 function pending() {
-  if (display || hiddenHud) return
+  if (!mayEdit() || hiddenHud) return
   if (mode === 'Build' && tools.includes(tool) && anchorSurface && selectMode === 'box') {
     const c = anchorSurface
-    return { at: { x: c.x, y: c.liquid ? c.level : c.y, z: c.z }, text: '1 · Pick opposite corner' }
+    return { at: activePick || { x: c.x, y: c.liquid ? c.level : c.y, z: c.z }, text: '1 · Pick opposite corner' }
   }
   if (tool === 'paste' && clip) return { at: clip.origin, text: '1 · Pick stamp location' }
   if (tool === 'attach' && item()) return { at: item(), text: '1 · Pick carrier' }
@@ -388,6 +1023,7 @@ function showControls() {
   if (dragPreview) view.transform(dragPreview.id, dragPreview)
   const handle = $('liftHandle')
   const active =
+    mayEdit() &&
     mode === 'Build' &&
     tools.includes(tool) &&
     cells.length &&
@@ -515,6 +1151,7 @@ function markAndShow() {
   updateHud()
 }
 function toggleAim(hero) {
+  activePick = null
   const disarm = tool === 'marker' && selected === hero.id
   closeSheet()
   ghostMark = null
@@ -537,7 +1174,8 @@ function traceTarget(t) {
   view.trace(pos(a), movePoint(t), markerType)
 }
 function pickPiece(i) {
-  if (!i) return
+  if (!i || !mayEdit()) return
+  rememberPick({ item: i })
   closeSheet()
   tool = 'select'
   if (multi) {
@@ -551,6 +1189,7 @@ function pickPiece(i) {
   markAndShow()
 }
 function selectTile(t) {
+  rememberPick(t)
   const c = t.cell
   if (!c) {
     if (selectMode === 'box' && anchorSurface) return note('Choose the opposite corner on the map.')
@@ -571,7 +1210,7 @@ function selectTile(t) {
       anchorSurface = c
       cells = [c.id]
     } else {
-      cells = rectangle(shown.cells, anchorSurface, c)
+      cells = rectangle(shown.cells, anchorSurface, c, face)
       anchorSurface = null
     }
   } else if (selectMode === 'multi') {
@@ -581,7 +1220,7 @@ function selectTile(t) {
     selectMode = 'multi'
     note(cells.length + ' connected · Multi on')
   } else cells = [c.id]
-  if (!c.private) session.preview({ ...pos(c), label: tool })
+
   markAndShow()
   if (tools.includes(sheet)) openSheet(tool, true)
 }
@@ -640,12 +1279,24 @@ function groupAction(a) {
       for (const i of w.items) if (ids.has(i.parent)) delete i.parent
     } else if (a === 'duplicate') {
       const mapping = new Map(order.map((id) => [id, uid()]))
+      const spans = rows.map((i) => footprint(i, get))
+      const stride =
+        spans.reduce((max, b) => Math.max(max, b.left + b.width), -Infinity) -
+        spans.reduce((min, b) => Math.min(min, b.left), Infinity)
+      const copies = []
       for (const i of rows) {
-        const v = { ...copy(i), x: i.x + 1, id: mapping.get(i.id) }
+        const v = { ...copy(i), x: i.x + stride, id: mapping.get(i.id) }
         if (mapping.has(i.parent)) v.parent = mapping.get(i.parent)
         else delete v.parent
-        w.items.push(v)
+        copies.push(v)
       }
+      const issues = copies.filter((v) => !fitFor(v).ok)
+      if (
+        issues.length &&
+        !confirm(issues.length + ' copies have occupied or unsupported squares. Place the group anyway?')
+      )
+        return
+      w.items.push(...copies)
       for (const id of order) newIds.push(mapping.get(id))
     } else if (['hide', 'show', 'poweron', 'poweroff', 'raise', 'lower'].includes(a)) {
       for (const i of rows) {
@@ -755,6 +1406,7 @@ function finishBrush(v) {
     d = get(id)
   if (!d || !canPaint() || !painting) return markAndShow()
   const changed = edit('Paint ' + d.name, (w) => {
+    const occupancy = material || replacePaint ? null : footprintIndex(w, get)
     const seen = new Set(
       w.items
         .filter((i) => i.asset === id)
@@ -762,6 +1414,7 @@ function finishBrush(v) {
     )
     for (const c of w.cells) {
       if (!covered.has(c.id) || !same(covered.get(c.id), c)) continue
+      if (c.openTop && (!material || d.liquid)) continue
       if (material) {
         if (d.liquid) {
           c.liquid = id
@@ -789,7 +1442,7 @@ function finishBrush(v) {
       } else {
         const p = { x: c.x, z: c.z, y: c.liquid ? c.level : floor(w, c.x, c.z, c.y) }
         if (!replacePaint && seen.has(c.x + ',' + c.z + ',' + Math.round(p.y * 4))) continue
-        w.items.push({
+        const candidate = {
           id: uid(),
           asset: id,
           ...p,
@@ -797,18 +1450,21 @@ function finishBrush(v) {
           scale: scatterStyle ? 0.8 + Math.random() * 0.4 : 1,
           role: d.kind === 'monster' ? 'monster' : id === 'trap' ? 'trap' : 'object',
           ...(host() && (privatePlace || id === 'trap' || c.private) ? { private: true } : {}),
-        })
+        }
+        if (occupancy && !fitFootprint(w, candidate, get, occupancy).ok) continue
+        occupancy?.reserve(candidate)
+        w.items.push(candidate)
       }
     }
   })
-  if (!changed) note('No new tiles to paint.')
+  if (!changed) note('No clear tiles to paint. Check support and stacking.')
   markAndShow()
 }
 function canInteract() {
-  return !display && !locked && !hiddenHud && role() !== 'table' && curtain.hidden && !queue
+  return mayEdit() && !hiddenHud && role() !== 'table' && curtain.hidden && !queue
 }
 function dropPoint(t) {
-  if (!t?.cell) return null
+  if (!t?.cell || t.cell.openTop) return null
   const point = movePoint(t)
   const bridge = shown.items.find(
     (i) => get(i.asset)?.shape === 'bridge' && Math.abs(i.z - point.z) < 0.55 && Math.abs(i.x - point.x) < 1.7,
@@ -833,7 +1489,7 @@ const pointerActions = {
     if (painting && canPaint()) {
       const v = {
         kind: 'brush',
-        stroke: strokeTiles(shown.cells, radius, tool === 'paint' ? 1 : spacing, brushShape),
+        stroke: strokeTiles(shown.cells, radius, tool === 'paint' ? 1 : spacing, brushShape, t.face || 'top'),
         face: t.face || 'top',
       }
       brushSample(v, t)
@@ -858,11 +1514,18 @@ const pointerActions = {
     if (!p) return
     if (!v.active) {
       v.active = true
+      activePick = null
       selected = v.i.id
       closeSheet()
       markAndShow()
     }
+    const moved = !dragPreview || dist(dragPreview, p) > 0.001
     dragPreview = { id: v.i.id, ...p }
+    if (moved) {
+      view.mark(markOpts())
+      const title = hud.querySelector('.context-title')
+      if (title) title.textContent = fitInfo({ ...v.i, ...p })
+    }
     view.transform(v.i.id, p)
     view.trace(v.origin, p, 'Move')
     if (!v.i.private && !v.i.hidden && !t?.cell?.private && performance.now() - v.last > 120) {
@@ -904,7 +1567,7 @@ const pointerActions = {
     if (i) view.transform(i.id, i)
     view.trace()
     dragPreview = paintStroke = null
-    if (v.kind === 'brush') markAndShow()
+    if (v.kind === 'brush' || v.kind === 'drag') markAndShow()
   },
 }
 function quickBar() {
@@ -937,6 +1600,8 @@ function quickBar() {
         btn('tilebox', 'square-dashed', 'Box', tag(selectMode === 'box'))
     }
     if (dm()) rail += ib('undo', 'undo-2', 'Undo last edit', 'small-undo')
+    if (dm() && (!live ? draftRedo.length : host() ? redo.length : session.canRedo))
+      rail += ib('redo', 'redo-2', 'Redo last edit', 'small-undo')
   }
   if (queue) {
     const complete = queue.index >= queue.ids.length
@@ -963,7 +1628,12 @@ function quickBar() {
       btn('brushend', 'check', 'Done', 'gold') +
       stopBtn
   } else if (tool === 'place') {
-    msg = (privatePlace ? 'Private · ' : '') + 'Tap to place ' + short(stamp?.name || get(asset)?.name || 'piece')
+    const bounds = footprint({ asset, ...stamp }, get)
+    msg =
+      (privatePlace ? 'Private · ' : '') +
+      'Tap to place ' +
+      short(stamp?.name || get(asset)?.name || 'piece') +
+      (bounds.solid ? ' · ' + bounds.width + ' × ' + bounds.depth : '')
     if (canPaint())
       actions = btn('brushstart', 'paintbrush', 'Paint', 'gold') + ib('brushsettings', 'settings-2', 'Brush settings')
     actions += stopBtn
@@ -978,6 +1648,10 @@ function quickBar() {
       ) +
       btn('pc', 'user-round', 'Hero') +
       stopBtn
+  } else if (play && activePick) {
+    msg = pickText()
+    actions =
+      (ownHero() ? btn('markLast', 'map-pin', 'Mark here', 'gold') : '') + ib('clearPick', 'x', 'Clear selection')
   } else if (play) msg = dm() ? 'Tap a hero to aim · Choose a view below' : 'Tap your hero to aim and turn'
   else if (['attach', 'move', 'paste'].includes(tool)) {
     msg =
@@ -1013,11 +1687,14 @@ function quickBar() {
     } else if (tool === 'paint') actions = btn('brushstart', 'paintbrush', 'Paint', 'gold')
     actions += ib(tool, 'settings-2', 'Edit selection') + stopBtn
   } else if (picked) {
-    msg = short(nameOf(picked), 28) + (isStructure(picked) ? ' · Structure' : ' · Drag to move')
+    msg = short(nameOf(picked), 22) + ' · ' + fitInfo(picked)
     actions =
       (!isStructure(picked) || build ? btn('move', 'move', 'Move', 'gold') : '') +
       btn('inspect', 'settings-2', 'Details') +
       stopBtn
+  } else if (activePick) {
+    msg = pickText()
+    actions = ib('clearPick', 'x', 'Clear selection')
   }
   const msgHtml = msg ? '<div class="context-title">' + esc(msg) + '</div>' : ''
   return (
@@ -1062,6 +1739,16 @@ function cleanDraft() {
 }
 function sessionChanged() {
   keepAwake()
+  if (session.me && onStage) {
+    stageVisible(false)
+    closeSheet()
+  }
+  if (session.me) {
+    lastSession = null
+    arrival = ''
+  }
+  if (onStage) return
+  changeStatus()
   const id = session.me?.id || ''
   if ((guestID || '') !== id) {
     guestID = id
@@ -1111,13 +1798,17 @@ function sessionChanged() {
   }
   if (!host() && !session.remote) {
     closeSheet()
+    view.clear()
+    setHud('')
     curtainView()
     return
   }
   refresh()
   if (homeOnJoin && (!session.me || session.remote?.cells.length)) {
     homeOnJoin = false
-    view.home()
+    const hero = shown.items.find((i) => i.id === session.assigned)
+    if (hero && Math.hypot(hero.x, hero.z) > 12) view.look(hero, 11)
+    else view.home()
   }
   if (
     ['session', 'marks', 'cast', 'inspect', 'roster'].includes(sheet) &&
@@ -1139,20 +1830,26 @@ function curtainView() {
       (blank
         ? 'Intermission'
         : wait
-          ? 'At the campfire'
+          ? session.paused
+            ? 'Session paused'
+            : 'At the campfire'
           : link.connected
             ? 'Joining the table'
             : 'Waiting for the host') +
       '</h1><p>' +
       (wait
-        ? guestSent
-          ? 'Character sent. The DM can now place your miniature.'
-          : 'Create a miniature or choose a saved character while the DM sets the scene.'
+        ? session.paused
+          ? 'The DM can resume this session.'
+          : guestSent
+            ? 'Character sent. The DM can now place your miniature.'
+            : 'Create a miniature or choose a saved character while the DM sets the scene.'
         : blank
           ? 'The DM has paused the table display.'
           : 'The scene will appear when the host is ready.') +
       '</p>' +
-      (wait ? btn('portrait', 'user-round', guestSent ? 'Edit character' : 'Choose character', 'gold') : '') +
+      (wait && !frozen()
+        ? btn('portrait', 'user-round', guestSent ? 'Edit character' : 'Choose character', 'gold')
+        : '') +
       (wait ? guideLink('player', 'Player walkthrough') : '') +
       btn('leave', 'x', 'Leave session')
   } else if (locked && display === 'unlock') {
@@ -1165,25 +1862,28 @@ function curtainView() {
   curtain.innerHTML = html
 }
 function commit(ops, label, author = 'host', record = true) {
-  if (!host() || !ops.length) return false
+  if (frozen() || !host() || !ops.length) return false
   let next = patch(local, ops)
   if (!next) return false
+  const heroes = ops.some((o) => o.bucket === 'cells') ? next.items.filter((i) => i.role === 'pc') : []
   for (let op of ops)
     if (op.bucket === 'cells' && op.old && (!op.next || op.next.y < op.old.y - 1.1)) {
       let c = op.old
-      if (
-        next.items.some(
-          (i) =>
-            i.role === 'pc' && Math.abs(i.x - c.x) < 0.51 && Math.abs(i.z - c.z) < 0.51 && Math.abs(i.y - c.y) < 0.3,
-        )
-      ) {
+      if (heroes.some((i) => Math.abs(i.x - c.x) < 0.51 && Math.abs(i.z - c.z) < 0.51 && Math.abs(i.y - c.y) < 0.3)) {
         note('Move the character off that tile first.')
         return false
       }
     }
-  if (record && author === 'host') {
+  if (record) {
     undo.push({ ops, label })
-    if (undo.length > 60) undo.shift()
+    let total = 0
+    for (let n = undo.length - 1; n >= 0; n--) {
+      total += undo[n].ops.length
+      if ((total > 40000 || undo.length - n > 60) && n < undo.length - 1) {
+        undo.splice(0, n + 1)
+        break
+      }
+    }
     redo = []
   }
   if (edited && author !== 'host') {
@@ -1204,10 +1904,39 @@ function commit(ops, label, author = 'host', record = true) {
   return true
 }
 function edit(label, fn) {
+  if (!mayEdit() || !dm()) return false
   let w = copy(edited || base)
   fn(w)
   let ops = difference(edited || base, w)
   if (!ops.length) return false
+  const affected = new Set(
+    ops
+      .filter(
+        (o) =>
+          o.bucket === 'cells' &&
+          o.next &&
+          (!o.old || blockCeiling(o.next) !== blockCeiling(o.old) || lowerBound(o.next) !== lowerBound(o.old)),
+      )
+      .map((o) => blockColumn(o.next)),
+  )
+  if (affected.size) {
+    const columns = new Map()
+    for (const c of w.cells) {
+      const key = blockColumn(c)
+      if (!affected.has(key)) continue
+      const group = columns.get(key) || []
+      if (group.some((b) => blockCeiling(b) > lowerBound(c) + 1e-6 && blockCeiling(c) > lowerBound(b) + 1e-6)) {
+        note('Another block occupies this height. Edit Block limits to separate the layers.')
+        return false
+      }
+      group.push(c)
+      columns.set(key, group)
+    }
+  }
+  if (ops.some((op) => op.bucket === 'cells' && op.next && !validBounds(op.next))) {
+    note('Check block limits. Open tops cannot hold liquids.')
+    return false
+  }
   if (!live) {
     draftUndo.push({ ops, label })
     draftRedo = []
@@ -1225,7 +1954,7 @@ function edit(label, fn) {
   return commit(ops, label)
 }
 function applyDraft() {
-  if (!edited) return
+  if (!mayEdit() || !edited) return
   let ops = difference(base, edited),
     d = edited
   cleanDraft()
@@ -1242,6 +1971,7 @@ function applyDraft() {
   refresh()
 }
 function reverse(back) {
+  if (!mayEdit()) return
   let s = live ? (back ? undo : redo) : back ? draftUndo : draftRedo,
     t = live ? (back ? redo : undo) : back ? draftRedo : draftUndo
   let e = s.at(-1)
@@ -1261,16 +1991,12 @@ function reverse(back) {
 function markerVisible(a) {
   if (!display && mode !== 'Play') return true
   const q = a.anchor || a.target
-  return (
-    shown.items.some((i) => i.id === a.pc) &&
-    (shown.items.some((i) => dist(i, q) < 0.2) ||
-      shown.cells.some(
-        (c) => Math.round(q.x) === c.x && Math.round(q.z) === c.z && Math.abs((c.liquid ? c.level : c.y) - q.y) < 1.2,
-      ))
-  )
+  return shown.items.some((i) => i.id === a.pc) && visiblePoint(shown, q)
 }
 function markOpts() {
   return {
+    activePick: display ? null : activePick,
+    footprint: mayEdit() && mode !== 'Play' ? fitTiles() : [],
     step,
     ordered: display ? [] : order,
     pending: pending(),
@@ -1282,25 +2008,26 @@ function markOpts() {
     selected: display ? null : selected,
     cells: display ? [] : paintStroke || (mode === 'Build' ? selectedCells() : []),
     markers: [
-      ...(opts.showMarkers ? session.markers.filter(markerVisible) : []),
+      ...(opts.showMarkers ? (inactiveView?.markers || session.markers).filter(markerVisible) : []),
       ...(!display && ghostMark ? [ghostMark] : []),
     ],
-    ghost: dm() && !display && mode !== 'Play' ? session.ghost : null,
+    ghost: !frozen() && dm() && !display && mode !== 'Play' ? session.ghost : null,
     names: opts.names,
     highlights: dm() && !display && mode !== 'Play' ? opts.highlights : [],
   }
 }
 function refresh() {
+  if (onStage) return
   if (session.me && !session.remote) {
     curtainView()
     return
   }
-  rendered = edited || base
-  let restricted = display || (mode === 'Play' && dm())
+  rendered = frozen() ? base : edited || base
+  let restricted = display || (!inactiveView && mode === 'Play' && dm())
   if (!display && restricted && party !== 'party' && !pcs().some((p) => p.id === party)) party = 'party'
   if (display) party = session.focus
   shown = restricted ? sightWorld(display ? base : rendered, get, party) : rendered
-  if (viewFloor !== null && !restricted && dm())
+  if (!frozen() && viewFloor !== null && !restricted && dm())
     shown = {
       ...shown,
       cells: shown.cells.filter((c) => c.y <= viewFloor + 0.1),
@@ -1324,15 +2051,16 @@ function refresh() {
     closeSheet()
   }
   if (display && session.blackout) shown = { ...shown, cells: [], items: [] }
+  syncPick()
   view.show(shown, get, {
     ...opts,
     ...markOpts(),
-    floor: viewFloor,
-    work: !display && opts.work && mode === 'Build',
-    cursor: !display && opts.cursor && mode === 'Build',
+    floor: frozen() ? null : viewFloor,
+    work: mayEdit() && opts.work && mode === 'Build',
+    cursor: mayEdit() && opts.cursor && mode === 'Build',
     epoch: epoch + (session.assetEpoch || 0),
-    build: !display && mode === 'Build',
-    passThrough: mode === 'Build' && tools.includes(tool),
+    build: mayEdit() && mode === 'Build',
+    passThrough: mayEdit() && mode === 'Build' && tools.includes(tool),
   })
   curtainView()
   updateHud()
@@ -1355,7 +2083,15 @@ function setHud(content) {
   lastHud = content
 }
 function updateHud() {
+  if (onStage) {
+    setHud('')
+    return
+  }
   showControls()
+  if (frozen() && !locked && !display) {
+    setHud(frozenHud())
+    return
+  }
   if (display || role() === 'table' || hiddenHud) {
     setHud(
       '<div class="float exit">' +
@@ -1396,6 +2132,7 @@ function updateHud() {
     picked = item(),
     cnt =
       session.markers.length +
+      session.pauseRequests.length +
       session.pending.length +
       Array.from(session.members.values()).filter((m) => m.character && !m.pc).length
   let actions = build
@@ -1522,6 +2259,9 @@ function updateHud() {
             live ? 'green' : 'gold',
           ) +
           '</div>'
+        : '') +
+      (dm() && session.pauseRequests.length
+        ? '<div class="float pause-alert">' + btn('session', 'bell', 'Pause requested', 'gold') + '</div>'
         : '') +
       quickBar(),
   )
@@ -1665,10 +2405,17 @@ function spawn(id, p, d = {}) {
     note('Choose a shared tile for the player.')
     return
   }
+  if (!fitAllowed(it)) return
   if (edit('Place ' + def.name, (w) => w.items.push(it))) return it.id
 }
 function tap(t) {
-  if (!t || display || role() === 'table' || hiddenHud) return
+  if (!t || onStage || display || hiddenHud || !curtain.hidden) return
+  if (frozen()) {
+    rememberPick(t)
+    return markAndShow()
+  }
+  if (role() === 'table') return
+  if (tool === 'select') rememberPick(t)
   let p = movePoint(t)
   if (mode === 'Play' || tool === 'marker') {
     const hero =
@@ -1684,13 +2431,14 @@ function tap(t) {
     if (hero?.role === 'pc' && (dm() || hero.id === session.assigned) && !ghostMark) {
       if (tool !== 'marker' || hero.id === selected) return toggleAim(hero)
     }
-    if (tool !== 'marker') {
-      note(dm() ? 'Choose a hero or marker first.' : 'Tap your hero or choose an action to aim.')
-      return
-    }
+    if (tool !== 'marker') return markAndShow()
     const a = ownHero()
     if (!a) return note('Place a player character first.')
     if (!t.cell && !t.item) return note('Choose a visible target.')
+    if (t.cell && t.face && t.face !== 'top') {
+      rememberPick(t)
+      p = pos(activePick)
+    }
     view.trace()
     ghostMark = {
       id: uid(),
@@ -1706,6 +2454,8 @@ function tap(t) {
     openSheet('aim')
     return
   }
+  if (t.cell?.openTop && ['sequence', 'move', 'place', 'paste'].includes(tool))
+    return note('Choose a floor or another supporting surface.')
   if (tool === 'sequence') return placeNext(t, p)
   if (multi) {
     if (t.item) pickPiece(t.item)
@@ -1730,7 +2480,7 @@ function tap(t) {
     let it = item()
     if (t.item && t.item.id === selected) return
     if (t.item && get(t.item.asset)?.shape === 'bridge') p.y += 0.16
-    updateItem(p, 'Move ' + nameOf(it))
+    if (!updateItem(p, 'Move ' + nameOf(it))) return
     tool = 'select'
     closeSheet()
     refresh()
@@ -1769,7 +2519,11 @@ function tap(t) {
     tool = 'terrain'
     refresh()
     selectTile(t)
-  } else stop()
+  } else {
+    stop()
+    rememberPick(t)
+    markAndShow()
+  }
 }
 function guideLink(r = role(), label = 'Live walkthrough', lesson = '') {
   return (
@@ -1786,6 +2540,13 @@ function guideLink(r = role(), label = 'Live walkthrough', lesson = '') {
   )
 }
 function updateItem(values, label = 'Edit piece', id = selected) {
+  const original = shown.items.find((i) => i.id === id)
+  if (
+    original &&
+    ['scale', 'x', 'y', 'z', 'baseDepth', 'baseWidth', 'rot'].some((k) => k in values) &&
+    !fitAllowed({ ...original, ...values })
+  )
+    return false
   return edit(label, (w) => {
     const v = w.items.find((a) => a.id === id)
     if (!v) return
@@ -1833,7 +2594,17 @@ function contents(s) {
     case 'menu':
       return [
         'TableVeil',
-        guideLink() +
+        full(
+          'backstage',
+          'house',
+          'Home',
+          link.mode === 'idle'
+            ? 'Worlds, heroes and joining a table'
+            : host()
+              ? 'End this session and return home'
+              : 'Leave this session and return home',
+        ) +
+          guideLink() +
           worldPick +
           full(
             'session',
@@ -1912,6 +2683,17 @@ function contents(s) {
           full('install', 'download', 'Offline readiness', VERSION),
       ]
     case 'worlds':
+      if (onStage)
+        return [
+          'Your worlds',
+          row(btn('new', 'plus', 'New world', 'gold'), btn('restore', 'file-up', 'Import')) +
+            sub('On this device') +
+            worlds
+              .map((w) =>
+                full('load:' + w.id, 'map', w.name, w.cells.length + ' blocks · ' + w.items.length + ' pieces'),
+              )
+              .join(''),
+        ]
       return [
         'Your worlds',
         row(btn('new', 'plus', 'New world', 'gold'), btn('restore', 'file-up', 'Import')) +
@@ -1942,10 +2724,11 @@ function contents(s) {
         select(
           'size',
           'Grid size',
-          [9, 13, 17, 21, 25, 33].map((n) => [n, n + ' × ' + n]),
+          [9, 10, 13, 17, 21, 25, 33, 50, 75, 100].map((n) => [n, n + ' × ' + n]),
           size,
         ) +
-          hint('Choose an arena to create a separate world. Every material works in every arena.') +
+          full('rect', 'grid-3x3', '1,000 squares', 'Blank grid · 40 × 25') +
+          hint('Choose an arena for a new world. Copperleaf Valley always uses 100 × 100 squares.') +
           arenas.map(([n, m, t], idx) => full('arena:' + idx, 'mountain', n, t)).join(''),
       ]
     case 'settings':
@@ -2312,6 +3095,7 @@ function inspector(i, d) {
       btn('duplicate', 'copy', 'Copy'),
       ib('favourite', fav.includes(i.asset) ? 'pin-off' : 'pin', 'Favourite', tag(fav.includes(i.asset))),
     ) +
+    fitPanel(i) +
     (canOpen
       ? row(
           btn('toggleopen', i.open ? 'door-closed' : 'door-open', i.open ? 'Close' : 'Open'),
@@ -2403,6 +3187,7 @@ function measure(m) {
 function sessionPanel() {
   let members = Array.from(session.members.values())
   return (
+    pauseTools() +
     (host()
       ? link.mode === 'idle'
         ? row(btn('invite', 'user-round-plus', 'Host', 'gold'), btn('join', 'scan-qr-code', 'Join'))
@@ -2536,7 +3321,6 @@ function builder(s) {
   if (s === 'terrain')
     return (
       intro +
-      (!count && anchor ? full('add', 'plus', 'Build on empty space') : '') +
       select(
         'step',
         'Grid step',
@@ -2551,6 +3335,7 @@ function builder(s) {
       hint(
         'Use Lift to drag vertically. Tap the side handle to change direction. Drag left to push or right to pull. You can also drag a selected side directly.',
       ) +
+      blockLimits(sel[0] || anchor) +
       sub('Gradient') +
       select(
         'corner',
@@ -2640,11 +3425,8 @@ function sculptBy(delta) {
   edit('Sculpt terrain', (w) => {
     const tiles = w.cells.filter((c) => chosen.has(c.id))
     for (let i of w.items) {
-      const c = tiles.find(
-        (c) =>
-          Math.round(i.x) === c.x && Math.round(i.z) === c.z && Math.abs(i.y - (c.liquid ? c.level : c.y)) < 0.59,
-      )
-      if (c) i.y += delta
+      const c = ground(w, i.x, i.z, i.y)
+      if (c && chosen.has(c.id) && Math.abs(i.y - supportingSurface(c, i.x, i.z)) < 0.59) i.y += delta
     }
     for (let c of tiles) {
       c.y += delta
@@ -2657,7 +3439,9 @@ function sculptBy(delta) {
 }
 function build(a) {
   if (!can('build') || mode !== 'Build') return
+  if (a === 'stack' && cells.length) return applyBounds(true, true)
   if (a === 'reselect') {
+    activePick = null
     anchorSurface = null
     cells = []
     anchor = null
@@ -2671,13 +3455,7 @@ function build(a) {
     closeSheet()
     return refresh()
   }
-  if (a === 'add' && anchor) {
-    let cell = { ...anchor, id: uid(), mat: get(paint)?.liquid ? 'grass' : paint }
-    if (edit('Add block', (w) => w.cells.push(cell))) cells = [cell.id]
-    anchor = null
-    refresh()
-    return reopen()
-  }
+  if (a === 'add' && anchor) return applyBounds()
   if (!cells.length) return note('Select tiles on the map first.')
   anchor = null
   anchorSurface = null
@@ -2693,12 +3471,15 @@ function build(a) {
   if (a === 'capture') {
     const origin = sel[0]
     if (!origin) return
+    // Copy the contents of the selected surfaces, keeping other floors intact.
+    const pieces = rendered.items.filter((i) => {
+      const c = ground(rendered, i.x, i.z, i.y)
+      return c && ids.has(c.id) && Math.abs(i.y - supportingSurface(c, i.x, i.z)) < 2.2
+    })
     clip = copy({
       cells: sel,
       origin,
-      items: rendered.items.filter((i) =>
-        sel.some((c) => Math.round(i.x) === c.x && Math.round(i.z) === c.z && Math.abs(i.y - c.y) < 2.2),
-      ),
+      items: pieces,
     })
     note('Copied ' + sel.length + ' tiles and ' + clip.items.length + ' pieces.')
     return reopen()
@@ -2707,7 +3488,9 @@ function build(a) {
   let next = []
   edit(title(a), (w) => {
     let targets = w.cells.filter((c) => ids.has(c.id))
-    let outside = (c, k) => !targets.some((t) => t.x === c.x + directions[k][0] && t.z === c.z + directions[k][1])
+    const targetKeys = new Set(targets.map(blockColumn))
+    const scatterSpace = a === 'scatter' ? footprintIndex(w, get) : null
+    let outside = (c, k) => !targetKeys.has(c.x + directions[k][0] + ',' + (c.z + directions[k][1]))
     for (let c of targets) {
       if (a === 'flat') delete c.corners
       if (a === 'slopeup' || a === 'slopedown') {
@@ -2715,10 +3498,6 @@ function build(a) {
         for (let n of corner < 4 ? [corner] : [corner - 4, (corner - 3) % 4])
           c.corners[n] += (a === 'slopeup' ? 1 : -1) * step
         if (c.y + Math.min(...c.corners) <= (c.base ?? -1)) c.base = c.y + Math.min(...c.corners) - 0.25
-      }
-      if (a === 'stack') {
-        if (w.cells.some((v) => v.x === c.x && v.z === c.z && Math.abs(v.y - c.y - 3) < 0.2)) continue
-        w.cells.push({ id: uid(), x: c.x, z: c.z, mat: c.mat, y: c.y + 3, base: c.y + 2.75 })
       }
       if (a === 'push' || a === 'pull') {
         let k = edge === 'all' ? 'n' : edge
@@ -2730,7 +3509,7 @@ function build(a) {
         let [dx, dz] = directions[k],
           x = c.x + dx,
           z = c.z + dz,
-          other = ground(w, x, z, c.y)
+          other = replacementSlot(w, { ...c, x, z })
         let v = { ...copy(c), x, z, id: other?.id || uid() }
         if (other) w.cells[w.cells.indexOf(other)] = v
         else w.cells.push(v)
@@ -2754,7 +3533,11 @@ function build(a) {
       }
       if (a === 'coat' || a === 'coatall' || a === 'dig') {
         if (get(paint)?.liquid) {
-          if (a === 'dig') c.y -= depth
+          if (c.openTop) continue
+          if (a === 'dig') {
+            c.y -= depth
+            if (!c.openBottom) c.base = Math.min(blockBase(c), c.y + Math.min(0, ...(c.corners || [])) - 0.25)
+          }
           c.liquid = paint
           c.level = c.y + depth
           c.flow = flow
@@ -2774,12 +3557,8 @@ function build(a) {
         delete c.flow
         delete c.speed
       }
-      if (
-        a === 'scatter' &&
-        Math.random() <= density &&
-        !w.items.some((i) => Math.round(i.x) === c.x && Math.round(i.z) === c.z)
-      ) {
-        w.items.push({
+      if (a === 'scatter' && !c.openTop && Math.random() <= density) {
+        const proposal = {
           id: uid(),
           asset: brush,
           role: 'object',
@@ -2789,7 +3568,12 @@ function build(a) {
           rot: Math.round(Math.random() * 360),
           scale: 0.7 + Math.random() * 0.45,
           ...(c.private ? { private: true } : {}),
-        })
+        }
+        proposal.y = supportingSurface(c)
+        if (fitFootprint(w, proposal, get, scatterSpace).ok) {
+          w.items.push(proposal)
+          scatterSpace.reserve(proposal)
+        }
       }
       if (a === 'walladd' || a === 'wallremove') {
         let roof = get(wall)?.kind === 'roof'
@@ -2817,18 +3601,30 @@ function build(a) {
   view.mark(markOpts())
   reopen()
 }
+// Side pulls and stamps replace the intersecting span, never a floor below
+// a bridge or above a tunnel. Reject ambiguous replacements as one batch.
+function replacementSlot(w, c) {
+  let slot
+  for (const b of w.cells) {
+    if (b.x !== c.x || b.z !== c.z) continue
+    if (blockCeiling(b) <= lowerBound(c) + 1e-6 || blockCeiling(c) <= lowerBound(b) + 1e-6) continue
+    if (slot) return null
+    slot = b
+  }
+  return slot
+}
 function pasteAt(p) {
   if (!clip || !can('build')) return
   const dx = Math.round(p.x) - clip.origin.x,
     dz = Math.round(p.z) - clip.origin.z,
     dy = p.y - clip.origin.y,
     relocate = (v) => ({ ...copy(v), id: uid(), x: v.x + dx, y: v.y + dy, z: v.z + dz })
-  edit('Stamp selection', (w) => {
+  const placed = edit('Stamp selection', (w) => {
     for (let c of clip.cells) {
       let v = relocate(c)
       if (v.liquid) v.level += dy
       if (v.base != null) v.base += dy
-      const old = ground(w, v.x, v.z, p.y)
+      const old = replacementSlot(w, v)
       if (old) w.cells[w.cells.indexOf(old)] = { ...v, id: old.id }
       else w.cells.push(v)
     }
@@ -2843,10 +3639,14 @@ function pasteAt(p) {
       w.items.push(v)
     }
   })
-  stop()
+  if (placed) stop()
 }
 function setWorld(w) {
-  if (!host() || !w) return
+  if (frozen() || !host() || !w) return
+  if (onStage) {
+    stageVisible(false)
+    mode = 'Move'
+  }
   conflict = null
   reset()
   cleanDraft()
@@ -2974,7 +3774,13 @@ async function act(code) {
     i = item(),
     d = i && get(i.asset, i.pin),
     m = session.markers.find((m) => m.id === id)
-  if (role() === 'table' && ['cut', 'markersVisible', 'pan'].includes(a) && session.remote && !session.blackout) {
+  if (
+    !frozen() &&
+    role() === 'table' &&
+    ['cut', 'markersVisible', 'pan'].includes(a) &&
+    session.remote &&
+    !session.blackout
+  ) {
     if (a === 'pan') {
       pan = !pan
       opts.panFirst = pan
@@ -2988,6 +3794,66 @@ async function act(code) {
   }
   if (locked && !['exitview', 'unlock', 'stay'].includes(a)) return
   if (display && !['exitview', 'unlock', 'stay'].includes(a)) return
+  if (onStage) {
+    if (a === 'continue') return enterWorld()
+    if (a === 'forget') {
+      lastSession = null
+      arrival = ''
+      return drawLobby()
+    }
+    if (a === 'snapshot') return exploreLast()
+    if (a === 'createHero') {
+      const { openPortrait } = await import('./portraits.js')
+      if (!onStage) return
+      return openPortrait(registry, {
+        button: 'Save & finish',
+        saveOnPick: true,
+        onpick: (look) => note(look.name + ' saved on this device.'),
+      })
+    }
+    if (
+      ![
+        'install',
+        'registry',
+        'worlds',
+        'new',
+        'load',
+        'arena',
+        'rect',
+        'restore',
+        'join',
+        'expand',
+        'close',
+      ].includes(a)
+    )
+      return
+  }
+  if (a === 'backstage') return returnHome()
+  if (a === 'clearPick') {
+    activePick = null
+    return markAndShow()
+  }
+  if (frozen() && !locked && !display) {
+    if (a === 'resume' && dm() && session.paused && !inactiveView) return session.setPaused(false)
+    if (a === 'leave') return returnHome()
+    if (['in', 'out'].includes(a)) return view.zoom(a === 'in' ? 0.8 : 1.25)
+    if (['top', 'home'].includes(a)) return view.home(a === 'top')
+    if (a === 'pan') {
+      opts.panFirst = pan = !pan
+      view.pan(pan)
+    } else if (a === 'cut') opts.cut = !opts.cut
+    else if (a === 'markersVisible') opts.showMarkers = !opts.showMarkers
+    else return
+    prefs()
+    return refresh()
+  }
+  if (a === 'pause' && dm()) return session.setPaused(true)
+  if (a === 'askpause' && role() === 'player') {
+    if (session.requestPause()) note('Pause requested.')
+    return
+  }
+  if (a === 'declinePause' && dm()) return session.dismissPause(id)
+  if (a === 'markLast' && mode === 'Play' && role() !== 'table') return markLast()
   if (
     session.me &&
     (!session.remote || role() === 'table' || (role() === 'player' && !session.assigned)) &&
@@ -3100,6 +3966,16 @@ async function act(code) {
   )
     return build(a)
   switch (a) {
+    case 'baseReset':
+      if (i && can('move')) updateItem({ baseWidth: undefined, baseDepth: undefined }, 'Restore design base')
+      return reopen()
+    case 'bounds':
+    case 'layer':
+      if (mode === 'Build' && can('build')) return applyBounds(a === 'layer')
+      return
+    case 'layerpick':
+      if (mode === 'Build' && can('build')) return pickLayer(id)
+      return
     case 'multi':
       if (!can('move') || mode === 'Play') return
       multi = !multi
@@ -3197,7 +4073,7 @@ async function act(code) {
     case 'undo':
     case 'redo':
       if (queue) return a === 'undo' ? undoQueue() : note('Finish the move sequence to redo.')
-      if (!host() && live) return note('Use a draft to undo before sending.')
+      if (!host() && live) return session.liveUndo(a === 'undo')
       reverse(a === 'undo')
       return reopen()
     case 'draft':
@@ -3304,11 +4180,14 @@ async function act(code) {
           }[a]
         })
       return reopen()
+    case 'rect':
+      if (canSwitch()) setWorld(createWorld(1, 40, undefined, 25))
+      return
     case 'arena':
       if (canSwitch()) setWorld(createWorld(+id, size))
       return
     case 'load':
-      if (id === local.id) return closeSheet()
+      if (id === local.id) return onStage ? enterWorld() : closeSheet()
       if (canSwitch()) setWorld(worlds.find((v) => v.id === id))
       return
     case 'clone':
@@ -3379,7 +4258,10 @@ async function act(code) {
                 w.cells.filter((p) => [p.mat, p.liquid, ...Object.values(p.faces || {})].includes(x)).length,
               0,
             ),
-          onselect: useDesign,
+          onselect: (x) => {
+            if (onStage) enterWorld()
+            useDesign(x)
+          },
         })
       }
       return
@@ -3395,7 +4277,7 @@ async function act(code) {
         waiting,
         button: waiting ? 'Send to DM' : target ? 'Apply look' : 'Place hero',
         onpick: (look) => {
-          if (seat !== guestID) return
+          if (seat !== guestID || frozen() || onStage) return
           look.name = look.name.replace(/[<>]/g, '').trim() || 'Hero'
           if (waiting) {
             guestSent = session.character(look)
@@ -3431,14 +4313,19 @@ async function act(code) {
       if (!i) return stop()
       if (isStructure(i) && mode !== 'Build') return note('Use Build to reposition or delete structures.')
       if (a === 'move') {
+        activePick = null
         tool = 'move'
         closeSheet()
         return markAndShow()
       }
       if (a === 'duplicate') {
-        let v = { ...copy(i), id: uid(), x: i.x + 1 }
+        let v = { ...copy(i), id: uid(), x: i.x + footprint(i, get).width }
         delete v.parent
-        if (edit('Copy piece', (w) => w.items.push(v))) selected = v.id
+        if (!fitAllowed(v)) return
+        if (edit('Copy piece', (w) => w.items.push(v))) {
+          selected = v.id
+          rememberPick({ item: v })
+        }
         view.mark(markOpts())
         return reopen()
       }
@@ -3497,6 +4384,7 @@ async function act(code) {
     case 'dropcue':
       return cueAction(a, id)
     case 'focus':
+      activePick = null
       selected = null
       view.trace()
       party = dm() ? id : session.assigned
@@ -3550,8 +4438,9 @@ async function act(code) {
       const visible = sightWorld(rendered, get, m.pc),
         c = ground(visible, m.anchor.x, m.anchor.z, m.anchor.y)
       if (
-        !(c && Math.abs((c.liquid ? c.level : c.y) - m.anchor.y) < 1.1) &&
-        !visible.items.some((i) => dist(i, m.anchor) < 0.15)
+        !visiblePoint(visible, m.anchor) ||
+        (!(c && Math.abs(supportingSurface(c, m.anchor.x, m.anchor.z) - m.anchor.y) < 0.3) &&
+          !visible.items.some((i) => dist(i, m.anchor) < 0.15))
       )
         return note('The target changed. Check the location and move manually.')
       if (dist(m.target, pc) < 0.001 || updateItem(pos(m.target), 'Move ' + nameOf(pc), m.pc)) {
@@ -3650,7 +4539,7 @@ function adjustLift(v) {
 function change(el) {
   let f = el.dataset.f,
     v = el.value
-  if (!f || locked || display || role() === 'table') return
+  if (!f || frozen() || locked || display || (onStage && f !== 'size') || role() === 'table') return
   if (['number', 'range'].includes(el.type)) {
     if (v === '' || !Number.isFinite(+v)) return
     v = Math.max(-5000, Math.min(5000, +v))
@@ -3667,6 +4556,10 @@ function change(el) {
     session.assign(f.slice(7), v)
     return reopen()
   }
+  if (['baseWidth', 'baseDepth'].includes(f) && item() && can('move')) {
+    updateItem({ [f]: Math.min(32, Math.max(1, Math.round(v))) }, 'Resize base')
+    return reopen()
+  }
   if (f.startsWith('i.') && item()) {
     let key = f.slice(2)
     if (isStructure(item()) && mode !== 'Build' && ['scale', 'x', 'y', 'z'].includes(key)) {
@@ -3679,6 +4572,7 @@ function change(el) {
     }
     if (key === 'name') v = v.replace(/[<>]/g, '').trim() || get(item().asset)?.name
     updateItem({ [key]: v, ...(key === 'angle' ? { open: v >= 50 } : {}) })
+    if (['scale', 'rot', 'x', 'y', 'z'].includes(key)) return reopen()
     return
   }
   switch (f) {
@@ -3849,7 +4743,10 @@ try {
     display = 'table'
   }
 } catch {}
-refresh()
-view.home()
+if (locked) {
+  stageVisible(false)
+  refresh()
+  view.home()
+} else stageVisible(true)
 $('boot').remove()
 if (!locked) link.open('auto')

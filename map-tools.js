@@ -7,11 +7,25 @@ const cardinal = [
 ]
 const key = (x, z) => x + ',' + z
 const equal = (a, b) => Math.abs(a - b) < 0.0001
-const lower = (c) => c.base ?? Math.min(-1, c.y - 0.1)
+const lower = (c) => (c.openBottom ? -Infinity : (c.base ?? Math.min(-1, c.y - 0.1)))
+const layer = (c, face) => (face === 'bottom' ? lower(c) : face === 'top' && c.openTop ? Infinity : c.y)
+function nearestLayer(layers, face, aim) {
+  let best = null,
+    distance = Infinity
+  for (const c of layers) {
+    const d = Math.abs(layer(c, face) - aim)
+    if (d < distance) {
+      best = c
+      distance = d
+    }
+  }
+  return best
+}
 const heights = (c) =>
   c.liquid ? [c.level, c.level, c.level, c.level] : (c.corners || [0, 0, 0, 0]).map((h) => c.y + h)
 function plane(c, face) {
-  if (face === 'bottom') return [0, 0, lower(c)]
+  if (face === 'bottom') return c.openBottom ? null : [0, 0, lower(c)]
+  if (c.openTop) return null
   const [a, b, d, e] = heights(c)
   if (!equal(d, a + (b - a) + (e - a))) return null
   return [b - a, e - a, a - (b - a) * (c.x - 0.5) - (e - a) * (c.z - 0.5)]
@@ -31,17 +45,32 @@ export function joinedFaces(cells, seed, face = 'top') {
     reference = plane(seed, face)
   if (side < 0 && !reference) return [seed.id]
   const [nx, nz] = cardinal[side] || [0, 0]
-  function strip(c) {
-    const h = heights(c),
-      near = stack.get(key(c.x + nx, c.z + nz)) || []
-    let hi = (h[side] + h[(side + 1) % 4]) / 2,
-      lo = lower(c)
-    for (const n of near) {
-      const h = heights(n),
-        y = (h[(side + 2) % 4] + h[(side + 3) % 4]) / 2
-      if (lower(n) < hi - 0.001) lo = Math.max(lo, y)
+  const strips = new Map()
+  // Subtract the occupied intervals on the far side of the edge. A hovering
+  // slab can hide the centre of a wall while leaving both ends connected.
+  function stripsOf(c) {
+    if (strips.has(c)) return strips.get(c)
+    const h = heights(c)
+    const bottom = lower(c),
+      top = c.openTop ? Infinity : (h[side] + h[(side + 1) % 4]) * 0.5
+    let bands = bottom < top ? [[bottom, top]] : []
+    for (const n of stack.get(key(c.x + nx, c.z + nz)) || []) {
+      const v = heights(n),
+        lo = lower(n),
+        hi = n.openTop ? Infinity : (v[(side + 2) % 4] + v[(side + 3) % 4]) * 0.5
+      const remaining = []
+      for (const [a, b] of bands) {
+        if (lo >= b || hi <= a) remaining.push([a, b])
+        else {
+          if (a < lo) remaining.push([a, lo])
+          if (b > hi) remaining.push([hi, b])
+        }
+      }
+      bands = remaining
+      if (!bands.length) break
     }
-    return [lo, hi]
+    strips.set(c, bands)
+    return bands
   }
   function adjacent(a, b) {
     if (a.id === b.id) return false
@@ -50,11 +79,8 @@ export function joinedFaces(cells, seed, face = 'top') {
       return !!p && p.every((v, i) => equal(v, reference[i]))
     }
     if ((a.x - b.x) * nx + (a.z - b.z) * nz !== 0) return false
-    const [low, high] = strip(a),
-      [l, h] = strip(b)
-    if (low >= high || l >= h) return false
-    const overlap = Math.min(high, h) - Math.max(low, l)
-    return a.x === b.x && a.z === b.z ? overlap >= -0.0001 : overlap > 0.0001
+    const tolerance = a.x === b.x && a.z === b.z ? -0.0001 : 0.0001
+    return stripsOf(a).some(([lo, hi]) => stripsOf(b).some(([l, h]) => Math.min(hi, h) - Math.max(lo, l) > tolerance))
   }
   const seen = new Set([seed.id]),
     queue = [seed]
@@ -77,7 +103,8 @@ export function joinedFaces(cells, seed, face = 'top') {
   }
   return [...seen]
 }
-export function rectangle(cells, start, end) {
+export function rectangle(cells, start, end, face = start.openTop ? 'bottom' : 'top') {
+  const ref = layer(start, face)
   const tiles = new Map()
   for (const c of cells) {
     if (
@@ -89,17 +116,32 @@ export function rectangle(cells, start, end) {
       continue
     const name = key(c.x, c.z),
       other = tiles.get(name)
-    if (!other || Math.abs(c.y - start.y) < Math.abs(other.y - start.y) || c.id === end.id || c.id === start.id)
+    if (c.id === start.id || c.id === end.id) tiles.set(name, c)
+    else if (
+      other?.id !== start.id &&
+      other?.id !== end.id &&
+      Number.isFinite(layer(c, face)) &&
+      (!other || Math.abs(layer(c, face) - ref) < Math.abs(layer(other, face) - ref))
+    )
       tiles.set(name, c)
   }
   return Array.from(tiles.values(), (c) => c.id)
 }
 // Resample at cell centres to avoid breaks in the trail during a fast swipe.
 // On stacked floors the layer closest to the sampled height wins.
-export function strokeTiles(cells, radius = 0, spacing = 1, shape = 'round') {
+export function strokeTiles(cells, radius = 0, spacing = 1, shape = 'round', face = 'top') {
   const stack = columns(cells),
     covered = new Map(),
     minDistance = spacing * spacing
+  const used = new Set()
+  function tooClose(c) {
+    if (spacing <= 1) return false
+    for (let dz = 1 - spacing; dz < spacing; dz++)
+      for (let dx = 1 - spacing; dx < spacing; dx++) {
+        if (dx * dx + dz * dz < minDistance && used.has(key(c.x + dx, c.z + dz))) return true
+      }
+    return false
+  }
   let last = null
   function add(x, z, y, exact) {
     for (let dz = -radius; dz <= radius; dz++)
@@ -107,17 +149,10 @@ export function strokeTiles(cells, radius = 0, spacing = 1, shape = 'round') {
         if (shape === 'round' && dx * dx + dz * dz > radius * radius + 0.01) continue
         const layers = stack.get(key(x + dx, z + dz))
         if (!layers) continue
-        const c =
-          dx === 0 && dz === 0 && exact
-            ? exact
-            : layers.reduce((a, b) => (Math.abs(a.y - y) < Math.abs(b.y - y) ? a : b))
-        if (covered.has(c.id)) continue
-        if (
-          spacing > 1 &&
-          Array.from(covered.values()).some((a) => (a.x - c.x) ** 2 + (a.z - c.z) ** 2 < minDistance)
-        )
-          continue
+        const c = dx === 0 && dz === 0 && exact ? exact : nearestLayer(layers, face, y)
+        if (!c || !Number.isFinite(layer(c, face)) || covered.has(c.id) || tooClose(c)) continue
         covered.set(c.id, c)
+        if (spacing > 1) used.add(key(c.x, c.z))
       }
   }
   return {
@@ -127,15 +162,20 @@ export function strokeTiles(cells, radius = 0, spacing = 1, shape = 'round') {
         last = null
         return false
       }
-      const size = covered.size
+      const size = covered.size,
+        at = layer(c, face)
       if (last) {
         const dx = c.x - last.x,
           dz = c.z - last.z,
           n = Math.max(Math.abs(dx), Math.abs(dz))
         for (let j = 1; j < n; j++)
-          add(last.x + Math.round((j * dx) / n), last.z + Math.round((j * dz) / n), last.y + (j * (c.y - last.y)) / n)
+          add(
+            last.x + Math.round((j * dx) / n),
+            last.z + Math.round((j * dz) / n),
+            layer(last, face) + (j * (at - layer(last, face))) / n,
+          )
       }
-      add(c.x, c.z, c.y, c)
+      add(c.x, c.z, at, c)
       last = c
       return covered.size > size
     },

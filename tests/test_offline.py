@@ -105,8 +105,9 @@ def run_page(ctx, label, studio, offline):
     if studio:
         page.wait_for_function("window.studioReady===true")
     else:
+        page.locator("#boot").wait_for(state="detached")
+        page.locator('#lobby [data-a="continue"]').tap()
         page.locator('#hud [data-a="menu"]').wait_for()
-        page.locator("#boot").wait_for(state="hidden")
     canvas = "#surface canvas" if studio else "#map"
     page.wait_for_function("q=>window.drawCount(q)>0", arg=canvas)
     stats = page.locator(canvas).first.evaluate("""el=>{

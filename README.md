@@ -1,10 +1,14 @@
 # TableVeil
 
-**v2026.12.22.3** · 44 world templates · 2,669 catalogue entries · 84 guided demonstrations
+**v2026.12.22.4** · 45 world templates · 2,669 catalogue entries · 96 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice, turns and rules.
 
-Open **Menu → Live walkthrough** to rehearse the controls. [Walkthroughs](learn/) has a separate practice map, search, role filters and step-by-step playback. Use **Try it** to perform the highlighted action or **Show step** to watch it again. The play icon on a tool panel jumps to its lesson. Practice actions use sample data and simulated connections, invitations and file operations. They cannot edit your world or send a message to a player.
+Start from **Home**. Use **Continue** for the last local world, **View all** to open or import a world, **Join a table** to connect, or **Create a hero** to save a miniature on this device. **Menu → Home** returns to the start screen. If you are hosting, this ends the live session after confirmation. A device locked in handover mode continues to show only the public table.
+
+**Update every participating device before joining.** The session format changed in this build to support coordinated pauses, live history and larger maps. Older clients must update before connecting. Existing worlds keep their data. Older tiles without explicit lower heights use their previous underside.
+
+Open **Walkthrough** on Home or **Menu → Live walkthrough** to rehearse the controls. [Walkthroughs](learn/) has a separate practice map, search, role filters and step-by-step playback. Use **Try it** to perform the highlighted action or **Show step** to watch it again. The play icon on a tool panel jumps to its lesson. Practice actions use sample data and simulated connections, invitations and file operations. They cannot edit your world or send a message to a player.
 
 Already have a site link? Start with [device setup](#prepare-each-device), then [join a session](#try-a-first-session).
 
@@ -19,7 +23,7 @@ Already have a site link? Start with [device setup](#prepare-each-device), then 
 
 ### Upgrading alongside Queuevid
 
-This release fixes an installation conflict on shared GitHub Pages domains. Keep Queuevid installed. Dismiss any Chrome prompt offering to replace it. Publish this entire release in the existing TableVeil repository. On a device that has opened the older version, visit TableVeil in a regular Chrome tab, then choose **Menu → Install & updates → Check for updates**. Save any work, close other TableVeil and Studio tabs and use **Restart & update**. Confirm the version is **v2026.12.22.3** or newer before installing. The Chrome prompt should name TableVeil. Leave site data intact so browsers retain saved worlds and libraries.
+The separate installation identities introduced in v2026.12.22.3 are preserved. Keep Queuevid installed. Dismiss any Chrome prompt offering to replace it. Publish this entire release in the existing TableVeil repository. On a device that has opened the older version, visit TableVeil in a regular Chrome tab, then choose **Menu → Install & updates → Check for updates**. Save any work, close other TableVeil and Studio tabs and use **Restart & update**. Confirm the version is **v2026.12.22.4** or newer before installing. The Chrome prompt should name TableVeil. Leave site data intact so browsers retain saved worlds and libraries.
 
 The two manifests inherit their install IDs from their directory-specific launch URLs. Under the standard Pages path these are `/TableVeil/` and `/TableVeil/studio/`. An explicit manifest `"id": "./"` would assign both to the domain root, including when other repositories have their own scopes. Keep the project path, spelling and case stable when updating.
 
@@ -31,9 +35,9 @@ Launch the saved app and **Verify offline files** for both TableVeil and Studio.
 
 ## Try a first session
 
-1. Open the sample village **Briarwater** on the host device. Tap **Play → View as** to compare **Whole party**, **Bryn** and **Ash**. Switch back to **Move**.
+1. On a new installation, choose **Continue** to open **Briarwater** on the host device. Tap **Play → View as** to compare **Whole party**, **Bryn** and **Ash**. Switch back to **Move**.
 2. Tap **Invite**, pick a [connection](#choose-a-connection) and select **Start session**. Keep the host awake and the app in the foreground.
-3. On another device, open **Menu → Join a table**, enter a name and choose a role. For a room, scan the QR, enter the eight-character code or paste the link, then select **Request to join**. For offline pairing, exchange the offer and answer below. Verify each name and role on the host before choosing **Approve**.
+3. On another device, open **Home → Join a table**, enter a name and choose a role. For a room, scan the QR, enter the eight-character code or paste the link, then select **Request to join**. For offline pairing, exchange the offer and answer below. Verify each name and role on the host before choosing **Approve**.
 4. For a player, open **Session → Connected devices** on the host and assign **Bryn** or **Ash** under **Character**. Each character has one seat. For a new character, let the player use **Choose character** at the campfire. Place their requested miniature on a public tile in **Live** mode.
 5. On the player's device, tap your assigned hero. Drag to a visible tile and release. Choose **Move**, adjust **Height above target** if needed and tap **Send marker**. On the host, open **Move → Requests** and choose **Move character** or **Clear**.
 
@@ -56,13 +60,33 @@ If pairing fails, check camera and local-network permissions, use the same build
 
 For one device, use **Preview Table** or **Hand over this phone**. The temporary passcode helps prevent accidental changes. Tabs in the same browser profile share access to saved data. Use a separate guest device for privacy.
 
+### Pause and reconnect
+
+| Situation | Available actions |
+| --- | --- |
+| Active | Players can tap **Session → Request pause**. The host and co-DMs can see who asked and dismiss the request or choose **Pause session**. |
+| Paused | Pan, orbit, zoom, cut away obstructions and inspect visible pieces or terrain. Map edits, turns, history commands, new markers and approvals are disabled. Interrupted gestures are cancelled. The host or a co-DM can resume. |
+| Connection interrupted | The guest can explore the last received scene while the link attempts to reconnect. The app waits for the host to confirm access and supply a fresh view before enabling changes. |
+| Session ended | Home may offer **Explore last session**. This read-only copy contains only the last authorised scene for that seat. Dismiss the notice, reload or join another session to forget it. |
+| Access removed or guest left | A guest who leaves or receives an access removal returns to Home without an exploration copy. |
+
+The last view lives in the current tab’s memory. A waiting player, a blanked table or a seat without a complete view may have no scene to explore. Any information that has already reached a guest’s device can be retained by the recipient.
+
 ## Build and run an encounter
 
 Drag empty space with one finger or the left mouse button to pan. Move two fingers together or right-drag to orbit. Pinch or scroll to zoom. **Menu → Display → Swap controls** reverses pan and orbit on this device. Use **Frame map** to recover the view. Tap the layers button on the right to toggle camera cutaway. The flag button hides or restores markers locally. These controls leave the character's actual sight unchanged.
 
 **Worlds** opens from the world name or menu. Choose **New world**, pick a grid size and select an arena or **Blank grid**. Set **Feet per grid** here. A blank grid needs a publicly placed hero before players can see it. Try the Sunken library, Lantern reef, Sky harbour or Goldrush tunnels. All their components remain editable. On slower phones, choose **Low** detail, turn on **Still effects** and start with a smaller grid.
 
+### Try a larger map
+
+On **Home**, tap the **Copperleaf Valley** demo to create an editable copy. It has 100 × 100 squares, 13 terrain heights, a separate water level and 5,200 pieces anchored on distinct squares. The initial view frames the village. Use **Top-down view** for the whole valley, then zoom in to explore the orchard, crossings and outposts. The renderer batches repeated scenery and varies the detail with distance. Frame rate and memory use depend on the device.
+
+**New world → 1,000 squares** makes a 40 × 25 blank grid. Choose **10 × 10 → Blank grid** for 100 squares or **100 × 100 → Blank grid** for an empty map the size of the valley. The valley demo always uses its own dimensions.
+
 ### Player controls
+
+- In **Play** with aiming off, tap a visible surface or piece. A private pin identifies your selection and sets the focus for camera cutaway. Inspect its details and distance. Tap **Mark here** to turn the pin into a preview, choose the type and height, then tap **Send marker** to share. The cross clears a private pick. During a pause or disconnection, inspection stays local and sharing is disabled.
 
 - Tap your hero to start aiming. Tap it again to cancel. Drag on the map or move your mouse for a live line and distance. Tap a visible target or release a drag to open the marker controls. The action buttons can also arm a specific type directly.
 - Choose **Attention**, **Attack** or **Move**. Raise the marker above its anchor using the slider or a vertical drag on the map. Direct distance includes height. Surface distance estimates a path along connected tiles to the anchor. The DM decides whether to move the character.
@@ -71,19 +95,28 @@ Drag empty space with one finger or the left mouse button to pan. Move two finge
 
 ### DM controls
 
+- **Menu → Undo** and **Redo** work on live world edits and on drafts. Use Ctrl or Command with Z to undo, and add Shift to redo. The host can reverse published DM changes, including accepted edits from another DM. Co-DMs with publishing access can reverse their own eligible live changes. The host checks current permissions and rejects a conflicting reversal. Players turning their pieces, markers, session controls and permissions stay outside map history.
+- Live history is kept in memory for the current world. It retains up to 60 recent edits with a budget of 40,000 changed records, so very large strokes can shorten it. A new edit clears redo. Use a private world backup before changing worlds or reloading.
+- **Details → Grid base** shows width and depth at normal size. Set either dimension from 1 to 32 squares or **Reset** to follow the design. Scale, body width and the nearest quarter turn change the occupied squares. Bases measure support, so branches, sails and equipment can overhang. **Studio** can define solid and shared bases or infer them from supporting parts. Built-in base rules live in `footprints.js` to keep previously registered revisions valid.
+- The footprint overlay flags occupied squares, blocking terrain and uneven support at the selected height. A solid multi-square placement asks before accepting a conflict. Shared decorations can overlap. Vertical clearance is approximate. The DM can intentionally stage pieces together.
+
 - **Move** lets you drag a piece directly to a surface. A tap selects it and shows its turn dial. **Details** opens its state, pose, equipment, size, sight and deletion controls. Use **Pieces** to find hidden objects. Moving walls and roofs requires **Build**.
 - With **Multi** active, tap pieces in order. Tap one again to remove it. **Group** offers batch tools. **Move in order** shows numbered selections and prompts for each destination. **Undo step** reverses the most recent placement. **Skip** leaves one piece where it is. **Cancel** ends the sequence and retains completed placements. Use a draft to discard a whole sequence. Co-DM sequences start in a draft for local undo.
 - **Play** offers party and character views. Choose **View as** or tap an eligible character. Marker previews and requests use the chosen character's sight. Use **Move → Table** to direct the shared screen.
 
 ### Terrain and brush controls
 
+- Select a square and open **Build → Sculpt → Block limits**. **Lower** is the underside and **Upper** is the top reference for slopes. **Apply bounds** changes selected solids. **Add layer** creates a separate solid in the same square. With unchanged heights it adds a quarter-grid slab three grids above the highest surface. **Layers at** lets you select the floor beneath it. Mixed fields stay unchanged unless edited.
+- Try a floor from −1 to 0 and a second solid from 2 to 2.5. Enable **Open below** on the floor and **Open above** on the ceiling to make an enclosed passage. An open end has no height limit. Numeric reference heights are retained for closing the block again. A finite top is needed for liquids. Intersecting spans are rejected together. The renderer uses finite geometry for open ends, while visibility and placement use the logical limits.
+- Tap the lower floor or select it from the layer list to focus the cutaway. The layers icon toggles the effect. This affects only your camera. Character sight still determines which pieces and surfaces are available.
+
 - In **Build**, tap a surface once for one tile. Tap the same face again to select adjoining faces on that plane and enter **Multi**. Neighbours must share an edge. **Box** waits for two opposite corners. A gold label identifies the pending first pick. Use **Sculpt** to reach terrain behind scenery.
-- Drag **Lift** to raise or lower a selection. Tap the adjacent direction handle to cycle between edges. Drag it right to extend a block or left to remove the outside layer. You can also drag a selected exposed side directly. **Pull** copies the edge into the neighbouring cell, replacing terrain there. Undo restores the earlier layout. Use **Sculpt → Gradient** for slopes.
+- Drag **Lift** to move the whole block, including its underside. Use **Block limits** when you want to move just one face. Tap the adjacent direction handle to cycle between edges. Drag it right to extend a block or left to remove the outside layer. You can also drag a selected exposed side directly. **Pull** extends the selected block into the neighbouring square. A touching floor stays in place. One intersecting block can be replaced, but an edit that crosses multiple layers is rejected. Undo restores the earlier layout. Use **Sculpt → Gradient** for slopes.
 - In **Surfaces**, choose a material or liquid, then **Paint**. To paint scenery, creatures, effects, walls or roofs, select a design under **Place** or **Effects** and use the floating **Paint** button. Drag across the map. Adjust the width, shape and placement options under **Brush**. Wall segments align to the chosen grid line. Clear the tool to pan freely again.
-- Each stroke commits one edit. **Undo** reverses it on the host or in a draft. On a co-DM device, switch to **Draft** first if you want undo before sending. For scattered objects, optional variation adjusts size and rotation. Stacking is off by default.
+- Each stroke commits one edit. **Undo** reverses the whole stroke. Painting skips occupied or unsupported solid bases unless **Allow stacking** is enabled. For scattered objects, optional variation adjusts size and rotation. Stacking is off by default.
 - **More** contains copy and stamp, private tiles and scene cues. **Lighting** controls sun, ambient light, haze and weather. **Work light** and **Cursor lamp** aid building.
 
-**Live** applies edits as you go, subject to permissions. Switch to **Draft** to stage several changes, then **Apply** or discard them. Other DMs can see a temporary selection preview on shared areas. Work in different areas to avoid overlapping changes. Review conflicts in **Session** or retry against the latest scene. Apply important map drafts before leaving or reloading.
+**Live** applies edits as you go, subject to permissions. Switch to **Draft** to stage several changes, then **Apply** or discard them. Other DMs can see a temporary preview while you drag or draft a shared edit. A simple inspection stays private. Work in different areas to avoid overlapping changes. Review conflicts in **Session** or retry against the latest scene. Apply important map drafts before leaving or reloading.
 
 ### Tools to try
 
@@ -129,10 +162,10 @@ Many entries share a base model. The props include 100 shapes with ten variants 
 
 ## Release an update
 
-Before committing runtime changes, run the Python 3 script from the app folder. This example prepares the fourth release on 22 December 2026.
+Before committing runtime changes, run the Python 3 script from the app folder. This example prepares the fifth release on 22 December 2026.
 
 ```sh
-python3 make_release.py v2026.12.22.4
+python3 make_release.py v2026.12.22.5
 ```
 
 Use `vYYYY.MM.DD.N`. Running `python3 make_release.py --next` increments the build for the current Sydney date and restarts at `1` on a new day. This option requires Python 3.9 or later with time zone data. Omitting the argument keeps the current version. Publish `pwa.js`, `sw.js`, `release.json` and all changed files together. The offline installer checks exact file bytes. Avoid post-build rewriting.
@@ -149,10 +182,19 @@ The delivered site runs directly from the release folder. Python and Playwright 
 python3 -m pip install playwright
 python3 -m playwright install chromium
 python3 tests/sight.py
+python3 tests/home.py
+python3 tests/volumes.py
+python3 tests/blocks.py
+python3 tests/layers.py
+python3 tests/footprints.py
+python3 tests/placement.py
+python3 tests/district.py
 python3 tests/builder.py
 python3 tests/gestures.py
 python3 tests/turns.py
-python3 tests/session.py
+python3 tests/session.py --full
+python3 tests/status.py
+python3 tests/walkthroughs.py
 python3 tests/test_offline.py --strict
 ```
 

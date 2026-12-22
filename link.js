@@ -6,7 +6,10 @@ import qrcode from './vendor/qr.js'
 import { zlibSync, unzlibSync } from './vendor/fflate.js'
 
 const alpha = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
+  // Keep room and QR discovery stable. Negotiate the new state protocol
+  // during admission so older players see an actionable update message.
   wire = 1,
+  protocol = 2,
   slice = 3500,
   max = 16 * 1024 * 1024
 const rand = (n = 20) =>
@@ -877,7 +880,7 @@ export class Link {
     }
   }
   hello(c) {
-    if (!this.ctrl(c, { t: 'hello', v: wire, name: this.guest.name, role: this.guest.role, resume: this.token }))
+    if (!this.ctrl(c, { t: 'hello', v: protocol, name: this.guest.name, role: this.guest.role, resume: this.token }))
       return
     this.setStatus('Request sent. Waiting for the host to approve.')
   }
@@ -893,7 +896,8 @@ export class Link {
     c.last = Date.now()
     if (m.t === 'beat') return
     if (m.t === 'bye') {
-      if (this.mode === 'join') this.terminal(clean(m.why) || 'The host ended this session.')
+      if (this.mode === 'join')
+        this.terminal(clean(m.why) || 'The host ended this session.', m.revoked === true, m.retain !== false)
       else {
         if (c.token) this.resumes.delete(c.token)
         this.drop(c)
@@ -903,7 +907,7 @@ export class Link {
     if (!c.seat) {
       if (this.mode === 'host') {
         if (m.t !== 'hello' || this.pending.has(c)) return
-        if (m.v !== wire) return this.reject(c, 'Incompatible app. Please update.')
+        if (m.v !== protocol) return this.reject(c, 'Incompatible app. Please update.')
         const prev = typeof m.resume === 'string' && this.resumes.get(m.resume)
         if (prev && prev.until > Date.now()) {
           // The fresh channel may arrive before the interrupted one has timed out.
@@ -913,6 +917,9 @@ export class Link {
           this.admit(c, prev.seat)
           return
         }
+        // A revoked or expired seat must leave its previous projection.
+        // A subsequent invitation starts with a new admission request.
+        if (m.resume) return this.reject(c, 'Your access has expired.')
         if (!this.openInvites) return this.reject(c, 'Invitations paused by the host.')
         const role = typeof m.role === 'string' && Object.hasOwn(roleLabel, m.role) ? m.role : 'player'
         c.request = { name: clean(m.name) || roleLabel[role], role }
@@ -935,7 +942,7 @@ export class Link {
         }
         if (
           m.t === 'ok' &&
-          m.v === wire &&
+          m.v === protocol &&
           m.seat &&
           typeof m.seat.role === 'string' &&
           Object.hasOwn(roleLabel, m.seat.role) &&
@@ -985,14 +992,14 @@ export class Link {
     c.seat = seat
     this.members.set(seat.id, seat)
     this.resumes.set(c.token, { seat, until: Infinity })
-    if (!this.ctrl(c, { t: 'ok', v: wire, seat, token: c.token })) return
+    if (!this.ctrl(c, { t: 'ok', v: protocol, seat, token: c.token })) return
     this.setStatus(seat.name + ' joined the session.')
     this.refreshRoster()
     this.event('onJoin', seat)
   }
   reject(c, reason) {
     if (c.token) this.resumes.delete(c.token)
-    this.ctrl(c, { t: 'bye', why: reason })
+    this.ctrl(c, { t: 'bye', why: reason, revoked: true })
     this.drop(c, reason, true)
   }
   kick(id) {
@@ -1103,14 +1110,16 @@ export class Link {
       Math.min(900 * this.attempt, 5500),
     )
   }
-  terminal(reason) {
+  terminal(reason, revoked = false, retain = true) {
     const view = this.view
-    this.close(reason, false)
+    const showStage = !!this.me && this.events.stageOnClose
+    this.close(reason, false, revoked, retain)
     this.setStatus(reason, true)
-    this.open(view)
+    if (!showStage) this.open(view)
   }
-  close(reason = 'Session ended.', notify = true) {
-    const old = this.mode
+  close(reason = 'Session ended.', notify = true, revoked = false, retain = true) {
+    const old = this.mode,
+      seat = this.me
     this.mode = 'idle'
     this.connected = false
     this.retrying = false
@@ -1129,7 +1138,9 @@ export class Link {
     for (const c of this.channels) {
       if (notify)
         try {
-          c.send(JSON.stringify({ t: 'bye', why: reason }))
+          // If a queued projection has not finished (e.g. a blackout or
+          // unassignment), the last displayed one may no longer be allowed.
+          c.send(JSON.stringify({ t: 'bye', why: reason, retain: !c.queue.length }))
         } catch {}
       setTimeout(() => {
         try {
@@ -1146,7 +1157,7 @@ export class Link {
     this.status = ''
     this.token = ''
     this.me = null
-    if (old !== 'idle') this.event('onClose', reason)
+    if (old !== 'idle') this.event('onClose', reason, { mode: old, seat, voluntary: notify, revoked, retain })
     this.event('onStatus')
   }
 }

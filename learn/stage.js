@@ -3,7 +3,9 @@
 import * as T from '../vendor/three.js'
 import { catalogue, model } from '../models.js'
 import { buildTerrain } from '../terrain.js'
-import { sightWorld } from '../world.js'
+import { createWorld, largeWorldIndex, sightWorld } from '../world.js'
+import { district } from '../district.js'
+import { fitFootprint } from '../footprints.js'
 
 const defs = new Map(catalogue.map((d) => [d.id, d])),
   get = (id) => defs.get(id)
@@ -89,6 +91,7 @@ function build(kind, v) {
               : 0
       if (tile && v.slope) extras.corners = [v.slope, v.slope, 0, 0]
       if (tile && v.face) extras.faces = { top: v.face }
+      if (tile && v.openBelow) extras.openBottom = true
       let mat = v.blank
         ? 'grass'
         : river
@@ -153,7 +156,7 @@ function build(kind, v) {
     put('boat', 'boat', 0, 0, 1, 10)
     hero(0, 0, 0.76)
     world.items.at(-1).y = 0.29
-  } else if (gate) {
+  } else if (gate && !v.empty) {
     hero(0, 1, 1)
     put('friend', 'ranger', -2, 0, 0.96, 30, { role: 'pc' })
     put('wolf', 'wolf', 0, -2, 1.1, 155, { role: 'monster', invisible: !!v.invisible })
@@ -196,6 +199,21 @@ function build(kind, v) {
     for (const x of [-1, 0, 1]) put('wall' + x, !x && v.wall === 'door' ? 'door' : 'stone-wall', x, -0.5, 1, 0)
   if (v.roof) for (const x of [-1, 0, 1]) put('roof' + x, 'straw-roof', x, -0.3, 1, 0, { y: 1.5 })
   if (v.ceiling) world.cells.push({ x: 0, z: 0, y: 3, base: 2.7, id: 'ceiling', mat: 'planks' })
+  if (v.layer)
+    world.cells.push({
+      id: 'layer',
+      x: 0,
+      z: 0,
+      base: v.layerBase,
+      y: v.layerTop,
+      openTop: !!v.openAbove,
+      mat: 'stone',
+    })
+  if (v.sample) {
+    const [x, z] = v.sampleAt || [0, 0]
+    put('sample', v.sample, x, z, v.sampleSize || 1, 0)
+    if (v.blocker) put('crate', 'crate', 2, 1, 1, 0)
+  }
   if (v.brushWide)
     for (const [j, x] of [-2, 0, 2].entries())
       for (const z of [-1, 1]) put('tree' + x + z, 'pine', x, z, 0.53 + 0.19 * (j % 2), x * 30 - 15)
@@ -224,7 +242,8 @@ export function createStage(canvas) {
   const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' })
   renderer.setPixelRatio(Math.min(1.5, devicePixelRatio || 1))
   const scene = new T.Scene(),
-    camera = new T.OrthographicCamera(-4, 4, 4, -4, 0.05, 100)
+    camera = new T.OrthographicCamera(-4, 4, 4, -4, 0.05, 260),
+    scenery = district(scene)
   const sun = new T.DirectionalLight('#ffedcf', 2),
     hemi = new T.HemisphereLight('#fffbe5', '#abc1c9', 1.72),
     torch = new T.PointLight('#ffce77', 0, 6, 1.5)
@@ -236,6 +255,7 @@ export function createStage(canvas) {
     markers = new T.Group()
   scene.add(markers)
   let world,
+    valley,
     ground,
     terrainKey,
     active,
@@ -284,6 +304,50 @@ export function createStage(canvas) {
     }
     return locations[key] || locations.middle
   }
+  function outline(x, z, y, colour) {
+    const edge = [
+      [-0.46, -0.46],
+      [0.46, -0.46],
+      [0.46, 0.46],
+      [-0.46, 0.46],
+      [-0.46, -0.46],
+    ]
+    line(
+      edge.map(([dx, dz]) => [x + dx, z + dz, y]),
+      colour,
+    )
+  }
+  function previewBase() {
+    const sample = world.items.find((i) => i.id === 'sample')
+    // A Studio exercise changes a temporary definition, never the registered model.
+    const lookup = (id) => (id === sample.asset && state.designBase ? { ...get(id), ...state.designBase } : get(id))
+    const base = fitFootprint(world, sample, lookup)
+    for (const { x, y, z, conflict } of base.tiles) {
+      const colour = conflict ? '#ff665c' : base.solid ? '#42ebbf' : '#76c6ff'
+      const tile = new T.Mesh(
+        new T.PlaneGeometry(0.92, 0.92),
+        new T.MeshBasicMaterial({
+          color: colour,
+          transparent: true,
+          opacity: conflict ? 0.45 : 0.29,
+          depthWrite: false,
+        }),
+      )
+      tile.position.set(x, y + 0.025, z)
+      tile.rotation.x = -Math.PI / 2
+      markers.add(tile)
+      outline(x, z, y + 0.045, colour)
+      if (conflict)
+        for (const dx of [-0.28, 0.28])
+          line(
+            [
+              [x - dx, z - 0.28, y + 0.05],
+              [x + dx, z + 0.28, y + 0.05],
+            ],
+            '#ffc4a0',
+          )
+    }
+  }
   function note() {
     for (let n of [...markers.children]) dispose(n)
     labels.replaceChildren()
@@ -309,6 +373,12 @@ export function createStage(canvas) {
         )
       } else ring(id)
       if (state.numbered) tag([p[0], p[1], meshes.has(id) ? 1.24 : 0.25], String(i + 1), true)
+    }
+    if (state.sample && state.showBase) previewBase()
+    if (state.layerSelected) outline(0, 0, state.layerTop + 0.04, '#ffe3a4')
+    if (state.localPick) {
+      ring(state.localPick, '#9fefff', 0.265)
+      ring(state.localPick, '#ffffff', 0.078)
     }
     if (state.pending) tag(resolve(state.pending, true), state.pendingText || '1 · Next corner')
     if (state.labels)
@@ -342,17 +412,28 @@ export function createStage(canvas) {
     kind = sceneType
     before = old
     state = now
-    world = build(kind, now)
-    const fx = world.items.filter((i) => get(i.asset)?.kind === 'effect')
-    const key = JSON.stringify([world.cells, world.weather, fx, now.grid])
+    world = now.valley ? (valley ??= createWorld(largeWorldIndex)) : build(kind, now)
+    const key = now.valley
+      ? 'valley'
+      : JSON.stringify([
+          world.cells,
+          world.weather,
+          world.items.filter((i) => get(i.asset)?.kind === 'effect'),
+          now.grid,
+        ])
     if (key !== terrainKey) {
       dispose(ground)
       ground = buildTerrain(world, get, { quality: 'low', grid: now.grid ?? 0.32 })
       scene.add(ground)
+      if (now.valley) scenery.update(world.items, get, 'low', 0)
+      else if (valley) {
+        scenery.update([], get, 'low', 0)
+        valley = null
+      }
       terrainKey = key
     }
     let seen = new Set()
-    for (let i of world.items) {
+    for (let i of now.valley ? [] : world.items) {
       const def = get(i.asset)
       if (!def || def.kind === 'effect') continue
       const hash = JSON.stringify(i),
@@ -441,14 +522,21 @@ export function createStage(canvas) {
           Math.sin(angle) * Math.cos(pitch),
           Math.sin(pitch),
           Math.cos(angle) * Math.cos(pitch),
-        ).multiplyScalar(18),
+        ).multiplyScalar(state.valley ? 125 : 18),
       )
     camera.lookAt(focus)
     const aspect = width / height,
-      span = Math.max(close ? 3.45 : 8.85, (close ? 3.15 : 6.7) * aspect) * value('zoom', 1)
+      span =
+        (state.valley ? Math.max(110, 110 * aspect) : Math.max(close ? 3.45 : 8.85, (close ? 3.15 : 6.7) * aspect)) *
+        value('zoom', 1)
     Object.assign(camera, { left: -span / 2, right: span / 2, top: span / aspect / 2, bottom: -span / aspect / 2 })
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld(true)
+    if (state.valley) scenery.frame(camera, height, { quality: 'low' })
+    if (state.focusFloor && state.localPick) {
+      const [x, z, y = 0] = resolve(state.localPick)
+      ground.userData.setFocus({ x, z, y, cellId: 'g' + x + '_' + z }, 0.9, camera.position)
+    } else ground.userData.setFocus(null)
     for (const { node, point } of tags) {
       const [x, y] = project(point)
       node.style.left = Math.max(node.offsetWidth / 2 + 2, Math.min(width - node.offsetWidth / 2 - 2, x)) + 'px'

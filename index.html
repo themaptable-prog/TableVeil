@@ -16,12 +16,14 @@
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <title>TableVeil · 3D tabletop</title>
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="lobby.css" />
   </head>
   <body>
     <div id="app">
       <canvas id="map" tabindex="0" aria-label="3D battle map. Drag to pan, use two fingers to orbit, pinch to zoom and tap to select."></canvas>
       <div id="labels"></div>
       <div id="hud"></div>
+      <main id="lobby" aria-label="TableVeil home" hidden></main>
       <div id="panel" hidden></div>
       <div id="curtain" hidden></div>
       <div id="notice" role="status" aria-live="polite"></div>

@@ -146,7 +146,10 @@ let end
 export function closePortrait() {
   end?.()
 }
-export function openPortrait(registry, { initial, button = 'Choose hero', onpick = () => {}, waiting = false } = {}) {
+export function openPortrait(
+  registry,
+  { initial, button = 'Choose hero', onpick = () => {}, waiting = false, saveOnPick = false } = {},
+) {
   closePortrait()
   const defs = registry.list(),
     get = (id) => registry.get(id)
@@ -458,6 +461,10 @@ export function openPortrait(registry, { initial, button = 'Choose hero', onpick
   }
   $('save').onclick = () => commit()
   $('choose').onclick = () => {
+    if (saveOnPick) {
+      commit()
+      if (dirty || !id) return
+    }
     const pick = sanitize({ ...a, name: a.name.trim() || get(a.asset).name })
     close()
     onpick(pick)

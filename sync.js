@@ -1,7 +1,21 @@
 // TableVeil session. The transport authenticates seats; the host alone evaluates edits,
 // illumination, focus, protected layers, placement and what each device needs to draw.
 import { Link } from './link.js'
-import { copy, uid, same, patch, difference, sightWorld, dist, keepFacing, lights } from './world.js'
+import {
+  copy,
+  uid,
+  same,
+  patch,
+  difference,
+  sightWorld,
+  dist,
+  keepFacing,
+  lights,
+  inverse,
+  validBounds,
+  lowerBound,
+  supportingSurface,
+} from './world.js'
 import { SpinLimiter, heading } from './spin.js'
 
 // Immediate first turn, then just the newest sample per interval. The final
@@ -96,6 +110,8 @@ const cells = [
   'faces',
   'corners',
   'base',
+  'openTop',
+  'openBottom',
   'liquid',
   'level',
   'flow',
@@ -115,6 +131,8 @@ const items = [
   'z',
   'rot',
   'scale',
+  'baseWidth',
+  'baseDepth',
   'asset',
   'role',
   'name',
@@ -152,19 +170,31 @@ const items = [
   'amount',
   ...look,
 ]
-const pick = (source, keys) =>
-  Object.fromEntries(Object.entries(source).filter(([k, v]) => keys.includes(k) && v !== undefined))
-const visible = (scene, p) => {
-  if (!p || !scene) return false
+const fieldSets = new WeakMap()
+function pick(source, keys) {
+  if (!fieldSets.has(keys)) fieldSets.set(keys, new Set(keys))
+  const allowed = fieldSets.get(keys),
+    data = {}
+  for (const k of Object.keys(source)) if (allowed.has(k) && source[k] !== undefined) data[k] = source[k]
+  return data
+}
+
+// Use only the seat's filtered scene here. Face picks carry the tile centre
+// and actual contact height, including the underside of an overhead slab.
+export function visiblePoint(scene, p) {
+  if (!scene || !pos(p)) return false
   return (
-    scene.cells.some(
-      (c) =>
-        Math.abs(c.x - p.x) <= 0.55 &&
-        Math.abs(c.z - p.z) <= 0.55 &&
-        Math.abs((c.liquid ? c.level : c.y) - p.y) <= 1.6,
-    ) ||
+    scene.cells.some((c) => {
+      if (c.private || c.hidden || Math.abs(c.x - p.x) > 0.55 || Math.abs(c.z - p.z) > 0.55) return false
+      const top = c.openTop
+        ? Infinity
+        : Math.max(c.y + Math.max(0, ...(c.corners || [])), c.liquid ? (c.level ?? c.y) : -Infinity)
+      return p.y >= lowerBound(c) - 0.1 && p.y <= top + 0.1
+    }) ||
     scene.items.some(
       (i) =>
+        !i.private &&
+        !i.hidden &&
         Math.abs(i.x - p.x) <= (i.scale || 1) * 0.9 &&
         Math.abs(i.z - p.z) <= (i.scale || 1) * 0.9 &&
         Math.abs(i.y - p.y) <= 2.2 * (i.scale || 1),
@@ -176,6 +206,10 @@ function validFields(obj, keys) {
   if (!plain(obj) || Object.keys(obj).length > keys.length) return false
   for (const [k, v] of Object.entries(obj)) {
     if (!keys.includes(k)) return false
+    if (k === 'baseWidth' || k === 'baseDepth') {
+      if (!Number.isInteger(v) || v < 1 || v > 32) return false
+      continue
+    }
     if (v == null) continue
     if (k === 'corners') {
       if (!Array.isArray(v) || v.length !== 4 || v.some((n) => !numeric(n))) return false
@@ -194,7 +228,9 @@ function validFields(obj, keys) {
       if (!numeric(v, 24) || v < 0.02) return false
       continue
     }
-    if (['open', 'on', 'invisible', 'hidden', 'locked', 'important', 'private'].includes(k)) {
+    if (
+      ['openTop', 'openBottom', 'open', 'on', 'invisible', 'hidden', 'locked', 'important', 'private'].includes(k)
+    ) {
       if (typeof v !== 'boolean') return false
       continue
     }
@@ -299,6 +335,7 @@ function needed(reg, w) {
 
 export class Session {
   constructor(registry, api = {}) {
+    this.initStatus()
     this.reg = registry
     this.api = api
     this.assetEpoch = 0
@@ -316,9 +353,10 @@ export class Session {
     this.inFlight = new Set()
     this.turns = new Map()
     this.outgoingTurns = new TurnStream(
-      (packet) => this.assigned === packet.pc && this.remote?.id === packet.wid && this.link.send('host', packet),
+      (packet) => this.assigned === packet.pc && this.remote?.id === packet.wid && this.sendAction(packet),
     )
     this.link = new Link({
+      stageOnClose: !!api.closed,
       onJoin: (m) => {
         this.cache.delete(m.id)
         this.push(m, true)
@@ -328,12 +366,23 @@ export class Session {
       onLeave: (id) => {
         for (const row of this.turns.values()) if (row.seat === id) row.stream.cancel()
         this.cache.delete(id)
+        if (this.pauseRequests.some((p) => p.id === id)) {
+          this.pauseRequests = this.pauseRequests.filter((p) => p.id !== id)
+          this.broadcastStatus()
+        }
+        if (this.paused && [...this.link.resumes.values()].some((r) => r.seat.id === id)) {
+          // An interrupted seat can resume without losing its submitted requests.
+          this.change()
+          return
+        }
         this.pending = this.pending.filter((p) => p.author !== id)
         this.markers = this.markers.filter((p) => p.owner !== id)
         this.publish()
         this.change()
       },
       onReady: () => {
+        // No input until the host has supplied both the projection and its state.
+        this.initStatus('inactive')
         this.outgoingTurns.cancel()
         this.sequence = 0
         this.received.clear()
@@ -343,17 +392,17 @@ export class Session {
         this.reg.adopt([], [])
         this.change()
       },
-      onClose: () => this.end(),
+      onClose: (reason, info) => this.end(reason, info),
       onStatus: () => {
         if (this.link.mode === 'host' && this.link.connected && !this.hosted) {
           this.hosted = true
           this.change()
         }
-        if (this.me && !this.link.connected && this.remote) {
-          this.outgoingTurns.cancel()
-          this.remote = null
-          this.markers = []
-          this.ghost = null
+        if (this.me && !this.link.connected && this.status !== 'inactive') {
+          // Preserve only this seat's last projection while Link retries. The
+          // host is authoritative again after a fresh, filtered state arrives.
+          this.status = 'inactive'
+          this.stopInput()
           this.change()
         }
       },
@@ -363,6 +412,178 @@ export class Session {
       },
     })
   }
+  initStatus(status = 'active') {
+    this.status = status
+    this.statusEpoch = 0
+    this.pausedBy = ''
+    this.pauseRequests = []
+    this.histories = new WeakMap()
+    this.historyVersion = 0
+    this.canUndo = this.canRedo = false
+  }
+  get active() {
+    return this.status === 'active' && (!this.me || this.link.connected)
+  }
+  get paused() {
+    return this.status === 'paused'
+  }
+  stopInput() {
+    this.outgoingTurns.cancel()
+    // Keep the spin allowances, cancel only unsent changes.
+    for (const row of this.turns.values()) row.stream.cancel()
+    this.turnDelta = null
+    this.ghost = null
+    clearTimeout(this.ghostTimer)
+  }
+  statusFor(member) {
+    const dm = member.role === 'dm'
+    const history = dm && this.histories.get(member)
+    return {
+      status: this.status,
+      epoch: this.statusEpoch,
+      pausedBy: this.pausedBy,
+      pauseRequests: dm ? this.pauseRequests : this.pauseRequests.filter((p) => p.id === member.id),
+      canUndo: !!(history && member.caps?.publish && history.undo.length),
+      canRedo: !!(history && member.caps?.publish && history.redo.length),
+      historyVersion: history?.version || 0,
+    }
+  }
+  notifyStatus(member) {
+    if (this.members.get(member.id) === member)
+      this.link.send(member.id, { t: 'status', id: member.id, ...this.statusFor(member) })
+  }
+  broadcastStatus() {
+    // Status changes are independent of map size and never carry world data.
+    for (const m of this.members.values()) this.notifyStatus(m)
+  }
+  applyStatus(msg) {
+    if (
+      !Number.isSafeInteger(msg.epoch) ||
+      msg.epoch < this.statusEpoch ||
+      !['active', 'paused'].includes(msg.status)
+    )
+      return false
+    if (msg.t === 'status') {
+      // A reconnect must install its fresh filtered world before taking
+      // input. A late status update by itself cannot reactivate a seat.
+      if (!this.sequence || !this.link.connected || this.status === 'inactive') return false
+      if (
+        msg.epoch === this.statusEpoch &&
+        msg.status === this.status &&
+        msg.historyVersion === this.historyVersion &&
+        msg.canUndo === this.canUndo &&
+        msg.canRedo === this.canRedo &&
+        same(msg.pauseRequests, this.pauseRequests)
+      )
+        return false
+    }
+    if (msg.epoch !== this.statusEpoch || msg.status === 'paused') this.stopInput()
+    this.status = msg.status
+    this.statusEpoch = msg.epoch
+    this.pausedBy = text(msg.pausedBy)
+    this.pauseRequests = Array.isArray(msg.pauseRequests)
+      ? msg.pauseRequests.filter((p) => idOK(p?.id)).map((p) => ({ id: p.id, name: text(p.name) }))
+      : []
+    this.canUndo = !!msg.canUndo
+    this.canRedo = !!msg.canRedo
+    this.historyVersion = msg.historyVersion || 0
+    return true
+  }
+  sendAction(data) {
+    return this.active && !!this.me && this.link.send('host', { ...data, epoch: this.statusEpoch })
+  }
+  requestPause() {
+    if (this.me?.role !== 'player' || this.pauseRequests.length) return false
+    return this.sendAction({ t: 'askPause' })
+  }
+  dismissPause(id) {
+    if (!this.active || !idOK(id)) return false
+    if (this.me) return this.me.role === 'dm' && this.sendAction({ t: 'dismissPause', id })
+    if (!this.pauseRequests.some((p) => p.id === id)) return false
+    this.pauseRequests = this.pauseRequests.filter((p) => p.id !== id)
+    this.broadcastStatus()
+    this.tell(id, 'The DM dismissed your pause request.')
+    this.change()
+    return true
+  }
+  setPaused(paused) {
+    if (typeof paused !== 'boolean' || this.status === 'inactive' || paused === this.paused) return false
+    if (this.me)
+      return (
+        this.me.role === 'dm' &&
+        this.link.connected &&
+        this.link.send('host', { t: 'pause', value: paused, epoch: this.statusEpoch })
+      )
+    return this.applyPause(paused, 'Host')
+  }
+  applyPause(paused, actor) {
+    if (this.me || paused === this.paused) return false
+    this.status = paused ? 'paused' : 'active'
+    this.pausedBy = paused ? text(actor) : ''
+    this.statusEpoch++
+    this.pauseRequests = []
+    this.stopInput()
+    this.broadcastStatus()
+    this.change()
+    this.notice(text(actor) + (paused ? ' paused the session.' : ' resumed the session.'))
+    return true
+  }
+  historyFor(m) {
+    if (!this.histories.has(m)) this.histories.set(m, { undo: [], redo: [], version: 0 })
+    return this.histories.get(m)
+  }
+  liveUndo(back = true) {
+    if (!this.active || !this.remote || this.me?.role !== 'dm') return false
+    if (!this.me.caps?.publish) {
+      this.notice('Only published edits with live access can be reversed.')
+      return false
+    }
+    if (!(back ? this.canUndo : this.canRedo)) {
+      this.notice(back ? 'Nothing to undo.' : 'Nothing to redo.')
+      return false
+    }
+    return this.sendAction({ t: 'history', back: !!back, wid: this.remote.id, version: this.historyVersion })
+  }
+  applyHistory(m, packet) {
+    // The guest asks only for a direction. The authoritative journal stays
+    // on the host, including any private fields to restore after a deletion.
+    if (!this.active || !m.caps?.publish || packet.wid !== this.world()?.id || typeof packet.back !== 'boolean')
+      return false
+    const history = this.historyFor(m),
+      back = packet.back
+    const from = back ? history.undo : history.redo,
+      to = back ? history.redo : history.undo
+    const entry = from.at(-1)
+    if (!entry || history.version !== packet.version) {
+      this.notifyStatus(m)
+      return false
+    }
+    const ops = back ? inverse(entry.ops) : entry.ops
+    const projection = ops.map(({ bucket, id, old, next }) => {
+      const project = (v) => (!v || bucket === 'settings' ? v : pick(v, bucket === 'cells' ? cells : items))
+      return { bucket, id, old: project(old), next: project(next) }
+    })
+    // Re-evaluate current visibility, capabilities and support rules. Also
+    // reject a divergence in fields omitted from the shared projection.
+    if (!this.check(m, projection, back) || !patch(this.world(), ops)) {
+      this.tell(m.id, 'A newer change or your access prevents this undo or redo.')
+      return false
+    }
+    const label = (back ? 'Undo · ' : 'Redo · ') + entry.label
+    from.pop()
+    to.push(entry)
+    history.version++
+    if (!this.commit(ops, label, m.id, false, true)) {
+      history.version--
+      from.push(to.pop())
+      this.tell(m.id, 'The scene changed. Review the current position.')
+      return false
+    }
+    this.notifyStatus(m)
+    this.tell(m.id, label)
+    return true
+  }
+
   get members() {
     return this.link.members
   }
@@ -381,7 +602,29 @@ export class Session {
   world() {
     return this.api.world?.()
   }
-  end() {
+  end(reason, { mode, seat, voluntary = true, revoked = false, retain = true } = {}) {
+    const role = seat?.role || (mode === 'host' ? 'host' : null)
+    const keep =
+      retain &&
+      !voluntary &&
+      !revoked &&
+      seat &&
+      this.remote &&
+      this.remote.id !== 'lobby' &&
+      (role !== 'player' || seat.pc) &&
+      (role !== 'table' || !this.blackout)
+    const snapshot = {
+      role,
+      reason,
+      voluntary,
+      revoked,
+      status: 'inactive',
+      seat: keep ? this.who(seat) : null,
+      world: keep ? this.remote : null,
+      markers: keep ? this.markers : [],
+      definitions: new Map(keep ? this.received : []),
+    }
+    this.initStatus()
     this.resetTurns()
     this.hosted = false
     this.remote = null
@@ -397,10 +640,19 @@ export class Session {
     this.cache.clear()
     this.inFlight.clear()
     clearTimeout(this.ghostTimer)
-    this.change()
+    try {
+      this.api.closed?.(snapshot)
+    } finally {
+      this.change()
+    }
   }
   reset() {
-    if (this.me) return false
+    if (this.me || !this.active) return false
+    this.histories = new WeakMap()
+    this.pauseRequests = []
+    // A world switch cancels queued commands, including requests with no
+    // object IDs. The fresh state below carries the new epoch to all seats.
+    this.statusEpoch++
     this.resetTurns()
     // Clear suspended seats as well. A reconnect must never restore an old character.
     for (const { seat } of this.link.resumes.values()) seat.pc = null
@@ -416,6 +668,7 @@ export class Session {
     return true
   }
   assign(id, pc) {
+    if (!this.active) return false
     const member = this.members.get(id)
     if (!member || member.role !== 'player') return false
     if (pc && !this.world().items.some((i) => i.id === pc && i.role === 'pc' && !i.hidden && !i.private)) {
@@ -437,6 +690,7 @@ export class Session {
     return true
   }
   grant(id, caps) {
+    if (!this.active) return false
     const member = this.members.get(id)
     if (!member || member.role !== 'dm') return false
     member.caps = Object.fromEntries(
@@ -478,6 +732,7 @@ export class Session {
       const packet = {
         t: 'state',
         ...row.state,
+        ...this.statusFor(m),
         seq: row.seq + 1,
         rev: rev + 1,
         keys: [...row.keys],
@@ -512,8 +767,8 @@ export class Session {
       if (!next || (m.role === 'table' && this.blackout)) return false
       if (m.role === 'player' && (a.owner !== m.id || m.pc !== a.pc)) return false
       if (a.pc && !next.items.some((i) => i.id === a.pc)) return false
-      if (!visible(next, a.anchor || a.target)) return false
-      if (!a.pc && m.role !== 'dm' && !visible(next, a.start)) return false
+      if (!visiblePoint(next, a.anchor || a.target)) return false
+      if (!a.pc && m.role !== 'dm' && !visiblePoint(next, a.start)) return false
       return true
     })
     const state = {
@@ -524,7 +779,7 @@ export class Session {
     }
     if (!full && old && !prior && !next && same(state, old.state)) return
     const seq = (old?.seq || 0) + 1
-    const msg = { t: 'state', seq, ...state, keys, defs, rev: next?.rev }
+    const msg = { t: 'state', seq, ...state, ...this.statusFor(m), keys, defs, rev: next?.rev }
     if (snapshot) msg.world = next
     else {
       msg.ops = difference(prior, next)
@@ -545,16 +800,20 @@ export class Session {
   }
   receive(msg) {
     if (!plain(msg)) return
+    if (msg.t === 'status' && msg.id === this.me.id) {
+      if (this.applyStatus(msg)) this.change()
+      return
+    }
     if (msg.t === 'note') {
       if (msg.action) this.inFlight.delete(msg.action)
       this.notice(text(msg.msg, 160))
       return
     }
-    if (msg.t === 'camera') {
+    if (this.active && msg.t === 'camera') {
       if (this.me.role === 'table' && !this.blackout && cameraOK(msg.cam)) this.api.camera?.(msg.cam)
       return
     }
-    if (msg.t === 'preview') {
+    if (this.active && msg.t === 'preview') {
       if (this.me.role === 'dm') this.showGhost(msg.value)
       return
     }
@@ -591,9 +850,12 @@ export class Session {
       this.focus = msg.focus || 'party'
       if (this.assigned !== msg.seat.pc) this.outgoingTurns.cancel()
       Object.assign(this.me, msg.seat)
+      this.applyStatus(msg)
       this.change()
     } catch (e) {
       this.remote = null
+      this.status = 'inactive'
+      this.stopInput()
       this.markers = []
       this.change()
       if (!full) this.link.send('host', { t: 'refresh' })
@@ -605,13 +867,30 @@ export class Session {
     return this.link.send(id, { t: 'note', msg, action })
   }
   command(m, packet) {
-    if (!plain(packet)) return
+    if (!plain(packet) || this.members.get(m?.id) !== m) return
+    if (packet.t === 'refresh') return this.push(m, true)
+    if ((packet.epoch ?? 0) !== this.statusEpoch) {
+      // Packets queued before a pause must not replay after a resume.
+      if (packet.t === 'edit' || packet.t === 'history')
+        this.tell(m.id, 'The session changed. Check the scene before trying again.')
+      return
+    }
+    if (packet.t === 'pause' && m.role === 'dm' && typeof packet.value === 'boolean')
+      return this.applyPause(packet.value, m.name)
+    if (!this.active) return
+    if (packet.t === 'askPause' && m.role === 'player') {
+      if (this.pauseRequests.some((p) => p.id === m.id)) return
+      this.pauseRequests.push({ id: m.id, name: m.name })
+      this.notice(m.name + ' requested a pause.')
+      this.broadcastStatus()
+      this.change()
+      return
+    }
+    if (packet.t === 'dismissPause' && m.role === 'dm') return this.dismissPause(packet.id)
+    if (packet.t === 'history' && m.role === 'dm') return this.applyHistory(m, packet)
     const dm = m.role === 'dm',
       cap = m.caps || {}
     switch (packet.t) {
-      case 'refresh':
-        this.push(m, true)
-        break
       case 'character': {
         if (m.role !== 'player') return
         const c = character(packet.value, this.reg)
@@ -701,7 +980,7 @@ export class Session {
           this.relayGhost({ ...pos(packet.value), label: m.name + ' · ' + text(packet.value.label, 32) }, m.id)
     }
   }
-  check(m, raw) {
+  check(m, raw, undoing = false) {
     const src = this.world(),
       scope = this.cache.get(m?.id)?.world
     if (
@@ -711,7 +990,7 @@ export class Session {
       scope.id !== src.id ||
       !Array.isArray(raw) ||
       !raw.length ||
-      raw.length > 8192
+      raw.length > 32768
     )
       return null
     const caps = m.caps || {},
@@ -733,6 +1012,28 @@ export class Session {
     const master = {
       cells: new Map(src.cells.map((i) => [i.id, i])),
       items: new Map(src.items.map((i) => [i.id, i])),
+    }
+    // Index the batch once. A floor lift can touch 10,000 different tiles
+    // with thousands of pieces, including several levels in each column.
+    const column = (x, z) => Math.round(x) * 65536 + Math.round(z)
+    const addTo = (map, key, value) => {
+      if (!map.has(key)) map.set(key, [])
+      map.get(key).push(value)
+    }
+    const movedFloors = new Map(),
+      additions = new Set()
+    for (const op of raw) {
+      if (op?.bucket === 'items' && op.next) additions.add(op.id)
+      if (
+        !caps.move &&
+        op?.bucket === 'cells' &&
+        op.next &&
+        op.old &&
+        Number.isInteger(op.old.x) &&
+        Number.isInteger(op.old.z)
+      ) {
+        addTo(movedFloors, column(op.old.x, op.old.z), op)
+      }
     }
     for (const change of raw) {
       if (!plain(change)) return null
@@ -769,7 +1070,10 @@ export class Session {
       const structure =
         !terrain && existing && ['wall', 'roof'].includes(this.reg.get(existing.asset, existing.pin)?.kind)
       if (!next) {
-        if (next !== null || !existing || (!terrain && (structure ? !caps.build : !caps.move))) return null
+        // A builder can reverse placement of a piece they created. Only
+        // the host's exact saved inverse can exercise that exception.
+        const remove = structure ? caps.build : caps.move || (undoing && caps.build)
+        if (next !== null || !existing || (!terrain && !remove)) return null
         out.push({ bucket, id, old: existing, next: null })
         continue
       }
@@ -777,6 +1081,7 @@ export class Session {
         return null
       if (terrain) {
         if (
+          !validBounds(next) ||
           !Number.isInteger(next.x) ||
           !Number.isInteger(next.z) ||
           !allowedAsset(next.mat, next.pin) ||
@@ -792,16 +1097,14 @@ export class Session {
           // A builder can lift pieces together with their floor but cannot move them independently.
           if (
             !same({ ...old, y: next.y }, next) ||
-            !raw.some(
-              (op) =>
-                op?.bucket === 'cells' &&
-                op.old &&
-                op.next &&
-                Math.round(old.x) === op.old.x &&
-                Math.round(old.z) === op.old.z &&
-                Math.abs(old.y - (op.old.liquid ? op.old.level : op.old.y)) < 0.59 &&
-                Math.abs(op.next.y - op.old.y - (next.y - old.y)) < 0.001,
-            )
+            !movedFloors
+              .get(column(old.x, old.z))
+              ?.some(
+                (op) =>
+                  !op.old.openTop &&
+                  Math.abs(old.y - supportingSurface(op.old, old.x, old.z)) < 0.59 &&
+                  Math.abs(op.next.y - op.old.y - (next.y - old.y)) < 0.001,
+              )
           )
             return null
         }
@@ -813,12 +1116,7 @@ export class Session {
           (!existing || ['asset', 'scale', 'rot', 'x', 'y', 'z', 'parent'].some((k) => old[k] !== next[k]))
         )
           return null
-        if (
-          next.parent &&
-          !projected.items.has(next.parent) &&
-          !raw.some((op) => op.bucket === 'items' && op.id === next.parent && op.next)
-        )
-          return null
+        if (next.parent && !projected.items.has(next.parent) && !additions.has(next.parent)) return null
         if (next.parent === next.id) return null
       }
       // Retain host-only per-instance fields while applying shared field edits.
@@ -833,20 +1131,20 @@ export class Session {
       (o) =>
         o.bucket === 'cells' &&
         o.old &&
-        (!o.next || o.next.y !== o.old.y || o.next.x !== o.old.x || o.next.z !== o.old.z),
+        !o.old.openTop &&
+        (!o.next || o.next.openTop || o.next.y !== o.old.y || o.next.x !== o.old.x || o.next.z !== o.old.z),
     )
-    if (
-      touches.some((o) =>
-        revised.items.some(
-          (i) =>
-            Math.round(i.x) === o.old.x &&
-            Math.round(i.z) === o.old.z &&
-            Math.abs(i.y - o.old.y) < 0.01 &&
-            !seen.has('items:' + i.id),
-        ),
-      )
-    )
-      return null
+    if (touches.length) {
+      const stationary = new Map()
+      for (const item of revised.items)
+        if (!seen.has('items:' + item.id)) addTo(stationary, column(item.x, item.z), item)
+      for (const { old } of touches) {
+        if (
+          stationary.get(column(old.x, old.z))?.some((i) => Math.abs(i.y - supportingSurface(old, i.x, i.z)) < 0.01)
+        )
+          return null
+      }
+    }
     const hierarchy = new Map(revised.items.map((i) => [i.id, i.parent]))
     for (const o of out) {
       if (o.bucket === 'items' && o.next?.parent) {
@@ -860,9 +1158,40 @@ export class Session {
     }
     return copy(out)
   }
-  commit(ops, label, author, turning = false) {
+  commit(ops, label, author, turning = false, reversing = false) {
+    if (!this.active) return false
     const before = this.publications
-    const accepted = this.api.commit?.(ops, label, author)
+    const member = this.members.get(author)
+    let history
+    if (
+      !turning &&
+      !reversing &&
+      member?.role === 'dm' &&
+      member.caps?.publish &&
+      !ops.some((o) => o.next?.hidden || o.old?.hidden)
+    ) {
+      history = this.historyFor(member)
+      history.undo.push({ ops, label })
+      history.version++
+    }
+    const accepted = this.api.commit?.(ops, label, author, !turning)
+    if (history) {
+      if (!accepted) {
+        history.undo.pop()
+        history.version--
+      } else {
+        history.redo = []
+        let size = 0
+        for (let i = history.undo.length - 1; i >= 0; i--) {
+          size += history.undo[i].ops.length
+          if (size > 40000 || history.undo.length - i > 60) {
+            history.undo.splice(0, i + 1)
+            break
+          }
+        }
+        this.notifyStatus(member)
+      }
+    }
     if (accepted) {
       if (before === this.publications) {
         this.publish()
@@ -872,8 +1201,9 @@ export class Session {
     return !!accepted
   }
   character(value) {
+    if (!this.active) return false
     if (this.me?.role !== 'player') return false
-    return this.link.send('host', { t: 'character', value: pick(value, ['name', 'asset', ...look]) })
+    return this.sendAction({ t: 'character', value: pick(value, ['name', 'asset', ...look]) })
   }
   resetTurns() {
     this.outgoingTurns.cancel()
@@ -882,6 +1212,7 @@ export class Session {
     this.turns.clear()
   }
   turn(pc, degrees) {
+    if (!this.active) return false
     if (
       this.me?.role !== 'player' ||
       !this.link.connected ||
@@ -894,6 +1225,7 @@ export class Session {
     return this.outgoingTurns.enqueue({ t: 'turn', wid: this.remote.id, pc, rot: heading(degrees) })
   }
   receiveTurn(m, packet) {
+    if (!this.active) return false
     // Read only the angle. A turn cannot change coordinates, a parent, a
     // carried item, or any other property even if the guest sends one.
     const pc = m.pc
@@ -910,7 +1242,8 @@ export class Session {
     if (!row) {
       const limiter = new SpinLimiter(false)
       const stream = new TurnStream(({ seat, world, angle }) => {
-        if (seat !== this.members.get(seat.id) || seat.pc !== pc || seat.role !== 'player') return false
+        if (!this.active || seat !== this.members.get(seat.id) || seat.pc !== pc || seat.role !== 'player')
+          return false
         const w = this.world()
         if (!w || w.id !== world || !this.cache.get(seat.id)?.world?.items.some((i) => i.id === pc)) return false
         const old = w.items.find((i) => i.id === pc && i.role === 'pc' && !i.hidden && !i.private)
@@ -942,11 +1275,13 @@ export class Session {
     return row.stream.enqueue({ seat: m, world: packet.wid, angle: packet.rot })
   }
   edit(ops, label = 'Shared edit') {
+    if (!this.active) return false
     if (!this.me) return this.commit(ops, label, 'host')
     if (!this.remote || this.me.role !== 'dm' || !ops?.length) return false
-    return this.link.send('host', { t: 'edit', action: uid(), wid: this.remote.id, ops, label })
+    return this.sendAction({ t: 'edit', action: uid(), wid: this.remote.id, ops, label })
   }
   review(id, accepted) {
+    if (!this.active) return false
     if (this.me) return false
     const index = this.pending.findIndex((p) => p.id === id)
     if (index < 0) return false
@@ -981,13 +1316,15 @@ export class Session {
     return true
   }
   mark(marker) {
+    if (!this.active) return false
     if (this.me) {
       if (this.me.role === 'table') return false
-      return this.link.send('host', { t: 'mark', value: marker })
+      return this.sendAction({ t: 'mark', value: marker })
     }
     return this.addMarker(marker)
   }
   addMarker(raw, m = null) {
+    if (!this.active) return false
     if (!plain(raw) || !pos(raw.target) || !['Attention', 'Move', 'Attack'].includes(raw.type)) return false
     const scene = m ? this.cache.get(m.id)?.world : this.world(),
       pc = m?.role === 'player' ? m.pc : raw.pc
@@ -997,7 +1334,7 @@ export class Session {
       m &&
       (!scene ||
         (m.role === 'player' && (!piece || (raw.pc && raw.pc !== pc))) ||
-        !visible(scene, anchor) ||
+        !visiblePoint(scene, anchor) ||
         dist(anchor, raw.target) > 160)
     ) {
       this.tell(m.id, 'Place a marker on a visible surface or object.')
@@ -1021,7 +1358,8 @@ export class Session {
     return record
   }
   dismiss(id) {
-    if (this.me) return this.link.send('host', { t: 'dismiss', id })
+    if (!this.active) return false
+    if (this.me) return this.sendAction({ t: 'dismiss', id })
     const n = this.markers.length
     this.markers = this.markers.filter((m) => m.id !== id)
     if (n !== this.markers.length) {
@@ -1032,13 +1370,15 @@ export class Session {
     return false
   }
   clearMarkers() {
+    if (!this.active) return false
     if (this.me) {
       if (this.me.role === 'table' || !this.remote) return false
-      return this.link.send('host', { t: 'clearMarkers', wid: this.remote.id })
+      return this.sendAction({ t: 'clearMarkers', wid: this.remote.id })
     }
     return this.clearOwnedMarkers(null)
   }
   clearOwnedMarkers(owner) {
+    if (!this.active) return false
     const kept = owner ? this.markers.filter((m) => m.owner !== owner) : []
     if (kept.length === this.markers.length) return true
     this.markers = kept
@@ -1047,8 +1387,9 @@ export class Session {
     return true
   }
   camera(v) {
+    if (!this.active) return false
     if (!cameraOK(v)) return false
-    if (this.me) return this.me.role === 'dm' && this.me.caps.tv && this.link.send('host', { t: 'camera', cam: v })
+    if (this.me) return this.me.role === 'dm' && this.me.caps.tv && this.sendAction({ t: 'camera', cam: v })
     this.cam = { at: [...v.at], pos: [...v.pos] }
     if (!this.blackout)
       for (const m of this.members.values())
@@ -1056,8 +1397,8 @@ export class Session {
     return true
   }
   table(focus = 'party', blackout = false) {
-    if (this.me)
-      return this.me.role === 'dm' && this.me.caps.tv && this.link.send('host', { t: 'table', focus, blackout })
+    if (!this.active) return false
+    if (this.me) return this.me.role === 'dm' && this.me.caps.tv && this.sendAction({ t: 'table', focus, blackout })
     this.focus = focus || 'party'
     this.blackout = !!blackout
     this.publish()
@@ -1065,9 +1406,10 @@ export class Session {
     return true
   }
   preview(value) {
+    if (!this.active) return false
     if (!pos(value)) return false
     const v = { ...pos(value), label: text(value.label || 'Editing', 32) }
-    if (this.me) return this.me.role === 'dm' && this.link.send('host', { t: 'preview', value: v })
+    if (this.me) return this.me.role === 'dm' && this.sendAction({ t: 'preview', value: v })
     if (!this.members.size) return false
     const c = this.world()
     if (
@@ -1078,12 +1420,14 @@ export class Session {
     return this.relayGhost({ ...v, label: 'Host · ' + v.label }, 'host')
   }
   relayGhost(value, from) {
+    if (!this.active) return false
     if (from !== 'host') this.showGhost(value)
     for (const m of this.members.values())
       if (m.role === 'dm' && m.id !== from) this.link.send(m.id, { t: 'preview', value })
     return true
   }
   showGhost(value) {
+    if (!this.active) return false
     if (!pos(value)) return
     clearTimeout(this.ghostTimer)
     this.ghost = { ...pos(value), label: text(value.label, 70) }

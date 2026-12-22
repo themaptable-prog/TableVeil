@@ -42,6 +42,8 @@ let prevState,
   ready = false
 const result = (step) => step.effect?.status || step.label
 function card(state) {
+  $('badge').lastChild.textContent = state.sessionState ? 'Practice · ' + state.sessionState : 'Practice map'
+  $('badge').classList.toggle('held', !!state.sessionState)
   $('handles').hidden = !state.handles
   $('edge').querySelector('b').textContent = state.handles || ''
   $('dial').hidden = !state.dial

@@ -34,6 +34,14 @@ class Server(SimpleHTTPRequestHandler):
         pass
 
 
+def open_latest(p, *, legacy=False):
+    p.locator("#boot").wait_for(state="detached")
+    entry = p.locator('#lobby [data-a="continue"]')
+    if not legacy or entry.is_visible():
+        entry.tap()
+    p.locator("#hud .worldname").wait_for()
+
+
 def install_dialog(p):
     p.locator("#hud [data-a=menu]").tap()
     p.locator("#panel [data-a=install]").tap()
@@ -74,6 +82,7 @@ with TemporaryDirectory(prefix="tv-update-") as tmp:
             p.wait_for_function(
                 "navigator.serviceWorker.controller?.state==='activated'"
             )
+            open_latest(p, legacy=True)
             p.locator("#hud .worldname").tap()
             name = p.locator("[data-f=rename]")
             name.fill("A saved encounter")
@@ -100,6 +109,7 @@ with TemporaryDirectory(prefix="tv-update-") as tmp:
             )
             with p.expect_navigation(wait_until="domcontentloaded", timeout=50000):
                 apply.tap()
+            open_latest(p)
             expect(p.locator("#hud .worldname")).to_contain_text(
                 "A saved encounter", timeout=30000
             )
