@@ -1,6 +1,7 @@
 // TableVeil • Shared terrain, water and particle renderer for TableVeil and Studio.
 // Grid centres are integral. The NW-SE diagonal used for picking is also the render diagonal.
 import * as T from './vendor/three.js'
+import { cutPadding, cutRadius, behindBuilding } from './cutaway.js'
 import { materialIndex, effectTypes } from './biomes.js'
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
@@ -662,7 +663,8 @@ function cutaway(batches, pitch, occluded, at) {
         dz = (camera?.z ?? z) - z,
         dy = (camera?.y ?? y + 1) - y
       const span = dx * dx + dz * dz
-      const margin = pitch * 0.71 + radius + 0.71
+      const padding = cutPadding(radius)
+      const margin = pitch * 0.71 + radius + padding
       const active = pt.cellId ?? pt.id
       // A generic orbit target can hover over uneven terrain. Don't cut
       // away small steps under it unless a specific surface was chosen.
@@ -701,10 +703,18 @@ function cutaway(batches, pitch, occluded, at) {
             last = Math.min(1, Math.max(u, v))
             if (first > last) continue
           }
-          const t = span > 1e-8 ? clamp((bx * dx + bz * dz) / span, first, last) : first
+          const along = bx * dx + bz * dz
+          const t = span > 1e-8 ? clamp(along / span, first, last) : first
           // Recess a broad opening in a suspended ceiling and only clear
           // terrain at foot level where it obstructs the viewing ray.
-          const reach = (b.min > y + 0.04 ? radius * (1 - t) : 0) + 0.71
+          const suspended = b.min > y + 0.04
+          // At foot level widen only towards the camera. This avoids erasing
+          // nearby steps and the walls behind the selected square.
+          let reach = 0.71
+          if (suspended) {
+            if (behindBuilding(b.cell, along, span, dy, first)) reach += Math.min(radius, cutRadius(1)) * (1 - t)
+            else reach = radius * (1 - t) + padding
+          } else if (b.max > y + 0.75 && along > 0) reach += (padding - 0.71) * (1 - t)
           if ((bx - t * dx) ** 2 + (bz - t * dz) ** 2 <= reach * reach) next.add(b)
         }
       }

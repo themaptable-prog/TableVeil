@@ -470,6 +470,26 @@ canvas,
   background: var(--gold);
   color: var(--ink);
 }
+#sim .practiceRows {
+  width: min(280px, 76vw);
+  display: grid;
+  gap: 4px;
+}
+#sim .practiceRows strong {
+  font-size: 13px;
+  padding: 4px 10px;
+}
+.practiceRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  gap: 4px;
+}
+.practiceRow button:not(.lit) {
+  background: #efffe818;
+}
+.practiceRow [data-actor] {
+  justify-content: space-between;
+}
 #sim .slide {
   display: flex;
   align-items: center;
@@ -487,7 +507,8 @@ canvas,
   min-width: 34px;
   font-weight: 700;
 }
-#sim input[type='text'] {
+#sim input[type='text'],
+#sim input[type='number'] {
   width: min(40vw, 220px);
   margin: 0 8px;
   border-bottom: 2px solid var(--gold);
@@ -1064,6 +1085,10 @@ canvas,
 #handles {
   display: flex;
   gap: 7px;
+}
+#dial:not([hidden]) + #handles {
+  left: auto;
+  right: 20px;
 }
 #handles span {
   width: 52px;

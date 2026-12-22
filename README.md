@@ -1,12 +1,12 @@
 # TableVeil
 
-**v2026.12.22.5** · 45 world templates · 2,794 catalogue entries · 22 building plans · 120 guided demonstrations
+**v2026.12.22.6** · 45 world templates · 2,794 catalogue entries · 22 building plans · 128 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice, turns and rules.
 
 Start from **Home**. Use **Continue** for the last local world, **View all** to open or import a world, **Join a table** to connect, or **Create a hero** to save a miniature on this device. **Menu → Home** returns to the start screen. If you are hosting, this ends the live session after confirmation. A device locked in handover mode continues to show only the public table.
 
-**Update every participating device before joining.** The session format changed in this build to support independent atlas locations, connected covers, fractional bases and underwater markers. Older clients must update before connecting. Existing worlds keep their data. Older tiles without explicit lower heights use their previous underside.
+**Update every participating device before joining.** The new atlas lists use small actor summaries from the host. A co-DM connected to an older host can be missing distant characters and monsters. Existing worlds keep their data.
 
 Open **Walkthrough** on Home or **Menu → Live walkthrough** to rehearse the controls. [Walkthroughs](learn/) has a separate practice map, search, role filters and step-by-step playback. Use **Try it** to perform the highlighted action or **Show step** to watch it again. The play icon on a tool panel jumps to its lesson. Practice actions use sample data and simulated connections, invitations and file operations. They cannot edit your world or send a message to a player.
 
@@ -23,7 +23,7 @@ Already have a site link? Start with [device setup](#prepare-each-device), then 
 
 ### Upgrading alongside Queuevid
 
-The separate installation identities introduced in v2026.12.22.3 are preserved. Keep Queuevid installed. Dismiss any Chrome prompt offering to replace it. Publish this entire release in the existing TableVeil repository. On a device that has opened the older version, visit TableVeil in a regular Chrome tab, then choose **Menu → Install & updates → Check for updates**. Save any work, close other TableVeil and Studio tabs and use **Restart & update**. Confirm the version is **v2026.12.22.5** or newer before installing. The Chrome prompt should name TableVeil. Leave site data intact so browsers retain saved worlds and libraries.
+The separate installation identities introduced in v2026.12.22.3 are preserved. Keep Queuevid installed. Dismiss any Chrome prompt offering to replace it. Publish this entire release in the existing TableVeil repository. On a device that has opened the older version, visit TableVeil in a regular Chrome tab, then choose **Menu → Install & updates → Check for updates**. Save any work, close other TableVeil and Studio tabs and use **Restart & update**. Confirm the version is **v2026.12.22.6** or newer before installing. The Chrome prompt should name TableVeil. Leave site data intact so browsers retain saved worlds and libraries.
 
 The two manifests inherit their install IDs from their directory-specific launch URLs. Under the standard Pages path these are `/TableVeil/` and `/TableVeil/studio/`. An explicit manifest `"id": "./"` would assign both to the domain root, including when other repositories have their own scopes. Keep the project path, spelling and case stable when updating.
 
@@ -78,17 +78,27 @@ Drag empty space with one finger or the left mouse button to pan. Move two finge
 
 **Worlds** opens from the world name or menu. Choose **New world**, pick a grid size and select an arena or **Blank grid**. Set **Feet per grid** here. A blank grid needs a publicly placed hero before players can see it. Try the Sunken library, Lantern reef, Sky harbour or Goldrush tunnels. All their components remain editable. On slower phones, choose **Low** detail, turn on **Still effects** and start with a smaller grid.
 
+### Select, inspect and focus
+
+- In **Move**, tap a piece and lift your finger. Press it again and drag to move it. With a mouse, click once and then drag. Starting a drag on an unselected piece controls the camera. To move on the first drag, enable **Menu → Display → Instant drag**. [Practise both gestures](learn/#drag-mode).
+- With one editable piece selected, use **Height** and **Turn °** for precise values, or drag the height handle and turn dial. The piece determines which **Pose**, **Open / Close** or **On / Off** controls appear. Use the eye icon to hide or restore a piece. **Details** holds sight, equipment and other settings. [Practise quick controls](learn/#quick).
+- Open **Pieces** in Move or Play, or choose **Menu → Pieces** while building. Tap a name to make it active without moving the camera. Tap the focus icon beside it to select it and centre the camera. Search by name or role.
+- In **Play**, **Characters** lists visible heroes and NPCs. **Visible monsters** follows the current point of view. Players can inspect another character or monster, and selecting their own hero starts aiming. [Try the doorway example](learn/#visible-roster).
+- In **Build** or **Move**, DMs can set **In sight of** to one hero or **Whole party**, which includes only monsters everyone sees. **All monsters** includes creatures outside party sight. Co-DMs only see what the host shares. [Compare the lists](learn/#roster).
+- On an atlas, **All pieces** includes actors across the board and props in the loaded area. Select a **Distant** actor and use **Focus** to load the surrounding region. Apply or discard a draft before travelling. [Practise travelling to a character](learn/#distant).
+- **Menu → Display → Cutaway area** adjusts the opening around the active surface from **1×** to **16×**. The **4×** default doubles the original radius. On the shared screen, use **Cutaway settings**. Each device keeps its own setting. Clearing an obstruction never grants extra character sight. [Try different sizes](learn/#cut-area).
+
 ### Try a larger map
 
 On **Home**, tap the **Copperleaf Valley** demo to create an editable copy. It has 100 × 100 squares, 13 terrain heights, a separate water level and 5,200 pieces anchored on distinct squares. The initial view frames the village. Use **Top-down view** for the whole valley, then zoom in to explore the orchard, crossings and outposts. The renderer batches repeated scenery and varies the detail with distance. Frame rate and memory use depend on the device.
 
 **New world → 1,000 squares** makes a 40 × 25 blank grid. Choose **10 × 10 → Blank grid** for 100 squares or **100 × 100 → Blank grid** for an empty map the size of the valley. The valley demo always uses its own dimensions.
 
-### World building in v2026.12.22.5
+### World building
 
 **Home → The Flooded Mill** opens a playable example with connected floors, roofs and submerged spaces. Try **Menu → Cover layers** to lift the roof. Choose **View settings → Water view → Through surface** to target the bed. Enter **Play** and select a hero to check the encounter from that character's position.
 
-A short encounter starts with Bryn by the front door. Find Pip the cat upstairs. The cellar is near east 0, north 7 at height −3. The flooded passage heads east from there. In the DM view, use **Pieces** to find Nacre the ancient reef dragon, at east 16, north 9. Give a swimmer a depth anchor and take the character into the cavern. Switch the TV to that hero and compare it with the party view. A cutaway can expose occupied rooms to the DM while the party is still outside.
+A short encounter starts with Bryn by the front door. Find Pip the cat upstairs. The cellar is near east 0, north 7 at height −3. The flooded passage heads east from there. In the DM view, use **Pieces → All monsters** to find Nacre the ancient reef dragon, at east 16, north 9. Give a swimmer a depth anchor and take the character into the cavern. Switch the TV to that hero and compare it with the party view. A cutaway can expose occupied rooms to the DM while the party is still outside.
 
 **Home → The Verdant Reach** creates 1,000 × 1,000 squares with 520,000 pieces. **New world** offers 250, 500 and 1,000 squares per side, either stocked or bare. Each choice creates a new local world. The host stores a generation seed and the changes to 32 × 32 regions. A 3D scene includes the current region and nearby player locations. You can work at the mill while the party remains on the other side of the world.
 
@@ -134,7 +144,7 @@ A short encounter starts with Bryn by the front door. Find Pip the cat upstairs.
 - **Details → Grid base** shows width and depth at normal size. Set either dimension from ⅛ to 32 squares or **Reset** to follow the design. Scale, body width and the nearest quarter turn change the occupied squares. Bases measure support, so branches, sails and equipment can overhang. **Studio** can define solid and shared bases or infer them from supporting parts. Built-in base rules live in `footprints.js` to keep previously registered revisions valid.
 - The footprint overlay flags occupied squares, blocking terrain and uneven support at the selected height. A solid multi-square placement asks before accepting a conflict. Shared decorations can overlap. Vertical clearance is approximate. The DM can intentionally stage pieces together.
 
-- **Move** lets you drag a piece directly to a surface. A tap selects it and shows its turn dial. **Details** opens its state, pose, equipment, size, sight and deletion controls. Use **Pieces** to find hidden objects. Moving walls and roofs requires **Build**.
+- Select a door in **Move** to open or close it. Use **Build** to reposition a door, wall or roof. **Details** also includes equipment, sight, visibility and deletion. Find a hidden prop in **Pieces → All pieces** and tap the eye icon to restore it. The host reviews co-DM requests to hide pieces. Hiding an assigned hero returns its player to the waiting screen. Unhide the hero and assign them again to resume.
 - With **Multi** active, tap pieces in order. Tap one again to remove it. **Group** offers batch tools. **Move in order** shows numbered selections and prompts for each destination. **Undo step** reverses the most recent placement. **Skip** leaves one piece where it is. **Cancel** ends the sequence and retains completed placements. Use a draft to discard a whole sequence. Co-DM sequences start in a draft for local undo.
 - **Play** offers party and character views. Choose **View as** or tap an eligible character. Marker previews and requests use the chosen character's sight. Use **Move → Table** to direct the shared screen.
 
@@ -199,7 +209,7 @@ Many entries share a base model. The props include 100 shapes with ten variants 
 Before committing runtime changes, run the Python 3 script from the app folder. This example prepares the fifth release on 22 December 2026.
 
 ```sh
-python3 make_release.py v2026.12.22.5
+python3 make_release.py v2026.12.22.6
 ```
 
 Use `vYYYY.MM.DD.N`. Running `python3 make_release.py --next` increments the build for the current Sydney date and restarts at `1` on a new day. This option requires Python 3.9 or later with time zone data. Omitting the argument keeps the current version. Publish `pwa.js`, `sw.js`, `release.json` and all changed files together. The offline installer checks exact file bytes. Avoid post-build rewriting.
@@ -225,10 +235,15 @@ python3 tests/placement.py
 python3 tests/district.py
 python3 tests/builder.py
 python3 tests/gestures.py
+python3 tests/controls.py
+python3 tests/cut_area.py
 python3 tests/turns.py
+python3 tests/session.py
 python3 tests/session.py --full
 python3 tests/status.py
 python3 tests/atlas.py
+python3 tests/atlas_roster.py
+python3 tests/atlas_focus.py
 python3 tests/atlas_session.py
 python3 tests/atlas_worker.py
 python3 tests/landscape.py

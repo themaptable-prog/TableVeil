@@ -1,4 +1,4 @@
-import { atlasWindow, atlasPatch } from './atlas.js'
+import { atlasWindow, atlasPatch, atlasRoster } from './atlas.js'
 // TableVeil session. The transport authenticates seats; the host alone evaluates edits,
 // illumination, focus, protected layers, placement and what each device needs to draw.
 import { Link } from './link.js'
@@ -324,6 +324,29 @@ function cleanCover(s, scene) {
   const ids = (k) => (Array.isArray(s[k]) ? s[k].filter((v) => allowed.has(v)).slice(0, 32768) : [])
   return { hidden: ids('hidden'), shown: ids('shown'), solo: ids('solo'), auto: !!s.auto }
 }
+// A co-DM can locate a distant actor without first loading its district. Share
+// only directory fields. Definitions, equipment, private notes and the terrain
+// recipe never travel as part of the directory.
+const directoryFields = ['id', 'role', 'asset', 'pin', 'x', 'y', 'z', 'invisible']
+function publicRoster(scene, loaded, reg) {
+  const rows = []
+  for (const i of atlasRoster(scene)) {
+    if (i.private || i.hidden || loaded.has(i.id)) continue
+    const entry = pick(i, directoryFields)
+    entry.name = text(i.name || reg.get(i.asset, i.pin)?.name, 120)
+    rows.push(entry)
+  }
+  return rows
+}
+function rosterChanges(prior, next) {
+  const old = new Map(prior.map((i) => [i.id, i]))
+  const rows = []
+  for (const i of next) {
+    if (!same(i, old.get(i.id))) rows.push(i)
+    old.delete(i.id)
+  }
+  if (rows.length || old.size) return { rows, remove: [...old.keys()] }
+}
 function serialWorld(world, reg, member, focus, blackout) {
   if (!world) return null
   if (member.role === 'player' && !member.pc) return null
@@ -355,7 +378,12 @@ function serialWorld(world, reg, member, focus, blackout) {
   return {
     ...pick(scene, ['id', 'rev', ...settings]),
     name: dm ? text(scene.name, 100) : 'TableVeil',
-    ...(dm && scene.atlas ? { zone: { size: scene.atlas.size, x: scene.atlas.x, z: scene.atlas.z } } : {}),
+    ...(dm && scene.atlas
+      ? {
+          zone: { size: scene.atlas.size, x: scene.atlas.x, z: scene.atlas.z },
+          roster: publicRoster(scene, has, reg),
+        }
+      : {}),
     items: publicItems,
     cells: scene.cells.filter((c) => !c.private && !c.hidden).map((c) => publicRow(c, cells)),
   }
@@ -847,8 +875,13 @@ export class Session {
     if (snapshot) msg.world = next
     else {
       msg.ops = difference(prior, next)
+      if (m.role === 'dm' && next.roster) {
+        const delta = rosterChanges(prior.roster || [], next.roster)
+        if (delta) msg.roster = delta
+      }
       if (
         !msg.ops.length &&
+        !msg.roster &&
         !defs.length &&
         same(state, old.state) &&
         prior.rev === next.rev &&
@@ -891,6 +924,12 @@ export class Session {
       const next = full ? msg.world : patch(this.remote, msg.ops, true)
       if (next) next.rev = msg.rev
       if (!next && !full) throw Error('Missing snapshot')
+      if (!full && next.zone && msg.seat.role === 'dm' && msg.roster) {
+        const rows = new Map((next.roster || []).map((i) => [i.id, i]))
+        for (const id of msg.roster.remove) rows.delete(id)
+        for (const i of msg.roster.rows) rows.set(i.id, i)
+        next.roster = [...rows.values()]
+      }
       const sets = new Map(full ? [] : this.received)
       for (const [k, d] of msg.defs) sets.set(k, d)
       const live = new Map(),

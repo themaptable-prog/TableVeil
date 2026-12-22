@@ -3,6 +3,7 @@
 import * as T from '../vendor/three.js'
 import { catalogue, model } from '../models.js'
 import { buildTerrain } from '../terrain.js'
+import { cutRadius } from '../cutaway.js'
 import { createWorld, largeWorldIndex, sightWorld } from '../world.js'
 import { district } from '../district.js'
 import { fitFootprint } from '../footprints.js'
@@ -58,7 +59,7 @@ function build(kind, v) {
   const put = (id, asset, x, z, scale = 1, rot = 12, extras = {}) =>
     world.items.push({ id, asset, role: 'object', x, y: 0, z, scale, rot, ...extras })
   const hero = (x, z, scale) =>
-    put('hero', v.actor || 'knight', x, z, scale, 18, {
+    put('hero', v.actor || 'knight', x, z, scale, v.initialFacing ?? 18, {
       role: 'pc',
       name: 'Bryn',
       sight: v.sight || 'normal',
@@ -170,7 +171,7 @@ function build(kind, v) {
     world.items.at(-1).y = 0.29
   } else if (gate && !v.empty) {
     hero(0, 1, 1)
-    put('friend', 'ranger', -2, 0, 0.96, 30, { role: 'pc' })
+    put('friend', 'ranger', -2, 0, 0.96, 30, { role: 'pc', name: 'Ash' })
     put('wolf', 'wolf', 0, -2, 1.1, 155, { role: 'monster', invisible: !!v.invisible })
     if (!v.noDoor) {
       put('door', 'door', 0, -1, 1, 0, { open: v.open, angle: v.open ? 90 : 0 })
@@ -185,9 +186,9 @@ function build(kind, v) {
     put('crate', 'crate', -2, 0, 0.94, 32)
   } else if (!terrain) {
     if (!v.empty) hero(-1, 1, 1.14)
-    if (!v.empty && !v.solo) put('friend', 'ranger', -2, -1, 0.96, 23, { role: 'pc' })
+    if (!v.empty && !v.solo) put('friend', 'ranger', -2, -1, 0.96, 23, { role: 'pc', name: 'Ash' })
     if (!v.empty && !v.noWolf)
-      put('wolf', 'wolf', 1, -1, 1.05, -28, { role: 'monster', invisible: !!v.invisible, private: v.hidden })
+      put('wolf', 'wolf', 1, -1, 1.05, -28, { role: 'monster', invisible: !!v.invisible, hidden: v.hidden })
     if (!forest && !v.empty && !v.noBox) put('crate', 'crate', 2, 1, v.boxScale || 1, -15, { ...v.box })
     if (forest && !v.blank) put('bridge', 'bridge', 2, 0, 0.75, 0)
     if (v.trap) put('trap', 'trap', 1, 1, 0.74, 0, { private: true })
@@ -207,6 +208,11 @@ function build(kind, v) {
       put('sign', 'sign', -2, 0.47, 0.8, -27)
     }
   }
+  if (kind === 'chamber')
+    for (let x = -radius; x <= radius; x++)
+      for (let z = -radius; z <= radius; z++)
+        if (x || z) world.cells.push({ x, z, id: 'cap' + x + '_' + z, base: 1.95, y: 2.25, mat: 'stone' })
+  if (v.spider) put('spider', 'spider', 1, 1, 1.15, 30, { role: 'monster', invisible: true })
   if (v.wall)
     for (const x of [-1, 0, 1]) put('wall' + x, !x && v.wall === 'door' ? 'door' : 'stone-wall', x, -0.5, 1, 0)
   if (v.roof) for (const x of [-1, 0, 1]) put('roof' + x, 'straw-roof', x, -0.3, 1, 0, { y: 1.5 })
@@ -254,6 +260,30 @@ function build(kind, v) {
   if (v.filtered) world = sightWorld(world, get, v.filtered)
   if (v.privateArea) world.cells = world.cells.filter((c) => c.x < 0 || c.x > 1 || c.z !== 0)
   return world
+}
+// Generate the practice list from the local scene, including its line of sight.
+export function practiceRoster(scene, state, tab, query = '') {
+  const w = build(scene, state)
+  const source =
+    tab === 'Visible monsters' && !state.filtered ? sightWorld(w, get, state.eye || 'party', null, 'monsters') : w
+  const rank = (i) => (i.role === 'pc' ? 0 : i.role === 'npc' ? 1 : i.role === 'monster' ? 2 : 3)
+  return source.items
+    .filter((i) =>
+      tab === 'Characters' ? ['pc', 'npc'].includes(i.role) : tab === 'All pieces' || i.role === 'monster',
+    )
+    .sort((a, b) => rank(a) - rank(b) || (a.name || a.asset).localeCompare(b.name || b.asset))
+    .map((i) => ({
+      id: i.id,
+      name: i.name || get(i.asset)?.name || i.asset,
+      detail: i.hidden
+        ? 'Hidden'
+        : i.invisible
+          ? 'Invisible'
+          : i.distant
+            ? 'Distant'
+            : { pc: 'PC', npc: 'NPC', monster: 'Monster' }[i.role] || 'Prop',
+    }))
+    .filter((i) => i.name.toLowerCase().includes(query.toLowerCase()))
 }
 export function createStage(canvas) {
   const field = practiceField(canvas, defs)
@@ -406,13 +436,14 @@ export function createStage(canvas) {
         tag([pt[0], pt[1], pt[2] + 0.73], text)
       }
     if (state.aim || state.pin) {
-      if (state.aim) tag([-1, 1, 1.44], 'Pick target')
+      const [hx, hz] = resolve('hero')
+      if (state.aim) tag([hx, hz, 1.44], 'Pick target')
       ring('hero', '#81edc1', 0.61)
       const y = state.lift || 0
       const p = state.attack ? [1, -1, y + 0.4] : [1, 0, y + 0.12]
       const colour = state.attack ? '#ff9d8a' : state.attention ? '#ffd577' : '#81edc1'
-      line([[-1, 1, 0.12], [-1, 0, 0.12], [1, 0, 0.12], ...(state.attack ? [[1, -1, 0.12]] : [])], colour)
-      line([[-1, 1, 0.23], p], '#fff4d7', true)
+      line([[hx, hz, 0.12], [hx, 0, 0.12], [1, 0, 0.12], ...(state.attack ? [[1, -1, 0.12]] : [])], colour)
+      line([[hx, hz, 0.23], p], '#fff4d7', true)
       if (y) line([[1, 0, 0], p], colour, true)
       if (state.pin) {
         ring(p, colour, 0.37)
@@ -586,7 +617,7 @@ export function createStage(canvas) {
     if (state.valley) scenery.frame(camera, height, { quality: 'low' })
     if (state.focusFloor && state.localPick) {
       const [x, z, y = 0] = resolve(state.localPick)
-      ground.userData.setFocus({ x, z, y, cellId: 'g' + x + '_' + z }, 0.9, camera.position)
+      ground.userData.setFocus({ x, z, y, cellId: 'g' + x + '_' + z }, cutRadius(state.cutArea), camera.position)
     } else ground.userData.setFocus(null)
     for (const { node, point } of tags) {
       const [x, y] = project(point)
@@ -596,5 +627,10 @@ export function createStage(canvas) {
     ground.userData.tick?.(state.still ? 0 : ms * 0.001)
     renderer.render(scene, camera)
   }
-  return { set, draw, project }
+  function cutArea(value) {
+    if (state.cutArea === value) return
+    state = { ...state, cutArea: value }
+    dirty = true
+  }
+  return { set, draw, project, cutArea }
 }

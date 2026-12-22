@@ -1,6 +1,6 @@
 import { icon } from '../icons.js'
 import { lessons, roles, starts } from './lessons.js'
-import { createStage } from './stage.js'
+import { createStage, practiceRoster } from './stage.js'
 
 const $ = (id) => document.getElementById(id)
 const el = (tag, text, cls) => {
@@ -41,6 +41,7 @@ let prevState,
   visible = [],
   ready = false
 const result = (step) => step.effect?.status || step.label
+const sliderValue = (s, value) => String(value) + (s.effect.cutArea ? '×' : '')
 function card(state) {
   $('badge').lastChild.textContent = state.sessionState ? 'Practice · ' + state.sessionState : 'Practice map'
   $('badge').classList.toggle('held', !!state.sessionState)
@@ -174,13 +175,39 @@ function renderSim() {
   tray.replaceChildren()
   input = null
   tracked = null
-  if (step.type === 'button') {
+  if (step.type === 'roster') {
+    const list = el('div', null, 'practiceRows')
+    list.append(el('strong', step.tab))
+    for (const row of practiceRoster(topic.scene, prevState, step.tab, step.query)) {
+      const entry = el('div', null, 'practiceRow')
+      const select = el('button'),
+        focus = el('button')
+      select.append(el('span', row.name), el('small', row.detail))
+      select.dataset.actor = row.id
+      focus.dataset.focus = row.id
+      focus.innerHTML = icon('focus', 18)
+      focus.setAttribute('aria-label', 'Focus on ' + row.name)
+      for (const b of [select, focus]) {
+        if (row.id === step.actor && (b === focus) === step.focus) {
+          tracked = b
+          b.classList.add('lit')
+          b.onclick = commit
+        } else b.onclick = () => hint('Try “' + step.label + '”')
+      }
+      entry.append(select, focus)
+      list.append(entry)
+    }
+    tray.append(list)
+  } else if (step.type === 'button') {
     const choices = step.alts || []
     const labels = [...choices]
     labels.splice(Math.round(choices.length / 2), 0, step.label)
     for (const name of labels) {
       const b = el('button', name, name === step.label ? 'lit' : '')
-      if (name === step.label) tracked = b
+      if (name === step.label) {
+        tracked = b
+        if (step.icon) iconButton(b, name, step.icon)
+      }
       b.onclick = () => {
         if (name === step.label) commit()
         else hint('Try “' + step.label + '”')
@@ -195,7 +222,7 @@ function renderSim() {
     input.step = step.inc
     input.value = step.from
     input.setAttribute('aria-label', step.label)
-    const out = el('output', String(step.from))
+    const out = el('output', sliderValue(step, step.from))
     const label = el('label', null, 'slide')
     label.append(el('span', step.label), input, out)
     tray.append(label)
@@ -211,17 +238,19 @@ function renderSim() {
         update()
         visual(norm(elapsed / duration))
       }
-      out.textContent = input.value
+      out.textContent = sliderValue(step, input.value)
+      if (step.effect.cutArea) stage?.cutArea(+input.value)
       if (inRange()) hint('Release to apply')
-      else hint('Set ' + step.to)
+      else hint(promptFor(step))
     }
     input.onchange = () => {
       if (inRange()) commit()
-      else hint('Set ' + step.to)
+      else hint(promptFor(step))
     }
   } else if (step.type === 'text') {
     input = el('input')
-    input.setAttribute('type', 'text')
+    input.type = step.numeric ? 'number' : 'text'
+    if (step.numeric) input.inputMode = 'decimal'
     input.autocomplete = 'off'
     input.setAttribute('aria-label', step.label)
     input.placeholder = step.value
@@ -290,9 +319,9 @@ function seek(index) {
   visual(0)
 }
 function promptFor(s) {
-  if (s.type === 'slide') return 'Set ' + s.to
+  if (s.type === 'slide') return 'Set ' + sliderValue(s, s.to)
   if (s.type === 'text') return 'Type “' + s.value + '”'
-  if (s.type === 'button') return 'Press the highlighted control'
+  if (s.type === 'button' || s.type === 'roster') return 'Press the highlighted control'
   if (s.type === 'tap') return 'Tap inside the ring'
   if (s.type === 'pinch') return 'Spread two fingers or scroll'
   if (s.type === 'orbit') return 'Two fingers or right-drag'
@@ -306,7 +335,7 @@ function apply() {
   $('status').textContent = result(step)
   if (step.type === 'slide') {
     input.value = step.to
-    input.nextElementSibling.textContent = step.to
+    input.nextElementSibling.textContent = sliderValue(step, step.to)
   }
   if (step.type === 'text') input.value = step.value
   hint(practice ? 'Done · ' + result(step) : '')
@@ -374,7 +403,7 @@ function paths() {
   }
   let a = get(step.from),
     b = step.to ? get(step.to) : a
-  if (preview?.[step.from + 'At']) {
+  if (preview?.[step.from + 'At'] || preview?.panX !== undefined) {
     if (!motionStart || motionStart.w !== w || motionStart.h !== h) motionStart = { w, h, point: a }
     a = motionStart.point
   }
@@ -428,7 +457,8 @@ function visual(t) {
       if (step.type === 'slide') {
         const n = lerp(step.from, step.to, stepProgress)
         input.value = n
-        input.nextElementSibling.textContent = input.value
+        input.nextElementSibling.textContent = sliderValue(step, input.value)
+        if (step.effect.cutArea) stage?.cutArea(+input.value)
         x = 9 + ((r.width - 18) * (+input.value - step.min)) / (step.max - step.min)
       }
       if (step.type === 'text') {

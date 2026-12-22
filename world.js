@@ -169,13 +169,14 @@ export function canSeePoint(w, get, focus, p) {
   if (!p || ![p.x, p.y, p.z].every(Number.isFinite)) return false
   return sightWorld(w, get, focus, p) === true
 }
-export function sightWorld(w, get, focus = 'party', target = null) {
+export function sightWorld(w, get, focus = 'party', target = null, scope = 'world') {
   let party = w.items.filter(
       (i) => i.role === 'pc' && !i.private && !i.hidden && (focus === 'party' || focus === i.id),
     ),
     shown = w.items.filter((i) => !i.private && !i.hidden)
   const empty = { ...w, cells: [], items: [] }
   delete empty.atlas
+  delete empty.roster
   if (!party.length) return empty
   const clear = rayTest(w.cells, shown, get, baseSize)
   let sources = lights({ ...w, items: shown }, get)
@@ -252,9 +253,11 @@ export function sightWorld(w, get, focus = 'party', target = null) {
       return can({ x: c.x + dx * t, z: c.z + dz * t, y: e.y }, null)
     })
   }
-  const cells = w.cells.filter(visibleCell),
+  // Directory queries still test every blocker and light but need no terrain projection.
+  const cells = scope === 'monsters' ? [] : w.cells.filter(visibleCell),
     items = shown.filter(
       (i) =>
+        (scope !== 'monsters' || i.role === 'monster') &&
         (!i.invisible || eyes.every((e) => e.sight === 'true')) &&
         can({ x: i.x, z: i.z, y: i.y + (i.pose === 'prone' ? 0.22 : 0.68) * (i.scale || 1) }, i.id),
     )

@@ -71,6 +71,19 @@ def observe(request):
         return [Math.round(point.x),Math.round(point.y)]
       },
       count(){ return session.markers.length },
+      seedMonsters(){
+        edit('Set up sight test',w=>{
+          for(const [id,name,extra] of [
+            ['open-wolf','Cinder',{}],['hidden-wolf','Tarn',{hidden:true}],
+            ['private-wolf','Quartz',{private:true}],['invisible-wolf','Storm',{invisible:true}]
+          ]){
+            w.items.push({id,name,asset:'wolf',x:1,y:0,z:0,scale:.5,role:'monster',rot:0,...extra})
+          }
+        })
+      },
+      get pick(){return activePick?.itemId},
+      get seat(){return session.assigned},
+      get roster(){return shown.roster},
       status(){ return session.status },
       pauseRequests(){ return session.pauseRequests.length },
       weather(){ return shown.weather },
@@ -295,6 +308,44 @@ with sync_playwright() as pw:
             close(h)
             p.wait_for_function("x=>sceneProbe.hero().x===x", arg=original["x"] + dx)
         log("host live undo and redo reached the player")
+        if "--full" not in sys.argv:
+            h.evaluate("sceneProbe.seedMonsters()")
+            p.wait_for_function("!!sceneProbe.hero('open-wolf')")
+            seat = p.evaluate("sceneProbe.seat")
+            press(p, "roster")
+            expect(p.locator("#roster")).to_contain_text("Ash")
+            expect(p.locator('#panel [data-a="rosterTab:monsters"]')).to_have_count(0)
+            sheet(p, "rosterTab:visible")
+            expect(p.locator("#roster .directory-row")).to_have_count(1)
+            expect(p.locator("#roster")).to_contain_text("Cinder")
+            assert p.evaluate("!sceneProbe.roster")
+            sheet(p, "focusPiece:open-wolf")
+            assert p.evaluate("sceneProbe.pick") == "open-wolf"
+            expect(button(p, "markLast")).to_be_visible()
+            expect(p.locator(".piece-quick")).to_have_count(0)
+            expect(p.locator("#facing")).not_to_be_visible()
+            assert p.evaluate("sceneProbe.seat") == seat
+            press(p, "roster")
+            sheet(p, "rosterTab:visible")
+            p.fill("#rosterSearch", "Cinder")
+            press(h, "roster")
+            sheet(h, "rosterTab:monsters")
+            sheet(h, "activatePiece:open-wolf")
+            press(h, "quick:hidden")
+            expect(p.locator("#roster")).not_to_contain_text("Cinder")
+            assert not p.evaluate("sceneProbe.pick")
+            press(h, "quick:hidden")
+            expect(p.locator("#roster")).to_contain_text("Cinder")
+            expect(p.locator("#rosterSearch")).to_have_value("Cinder")
+            close(p)
+            # Re-centre the player for the paused tap in the next test.
+            press(p, "roster")
+            sheet(p, "focusPiece:" + seat)
+            press(p, "stop")
+            press(h, "stop")
+            log(
+                "player projection, inspection, assignment and live filtered list passed"
+            )
         dm = join("dm")
         expect(button(dm, "mode:Build")).to_be_visible()
         press(p, "menu")
@@ -370,6 +421,13 @@ with sync_playwright() as pw:
         tv = join("table", True, p)
         expect(tv.locator(".tabletitle")).to_be_visible()
         snap(tv, "table")
+        press(tv, "cutSettings")
+        area = tv.locator('[data-f="cutArea"]')
+        expect(area).to_have_value("4")
+        area.press("ArrowRight")
+        expect(area).to_have_value("5")
+        close(tv)
+        log("table area control passed")
         press(dm, "menu")
         sheet(dm, "cast")
         sheet(dm, "blackout")

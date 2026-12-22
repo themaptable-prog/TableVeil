@@ -1,0 +1,265 @@
+/* Compact selected-piece controls share the existing tool dock. */
+#app .piece-quick {
+  width: min(418px, calc(100vw - 30px));
+  display: grid;
+  gap: 3px;
+}
+#app .piece-line {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+#app .piece-line button,
+#app .piece-line button.icon {
+  padding: 0 9px;
+  min-height: 40px;
+  height: 40px;
+  gap: 5px;
+  font-size: 13px;
+}
+#app .piece-line button.icon {
+  padding: 0;
+  width: 40px;
+}
+#app .piece-line .context-title {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  color: var(--cream);
+  padding: 0 0 0 9px;
+  text-align: left;
+}
+#app .piece-line .context-title :is(b, small) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
+}
+#app .piece-line .context-title small {
+  font-size: 11px;
+  color: var(--mint);
+  opacity: 1;
+}
+#app .piece-field {
+  background: #ffffff0e;
+  border: 1px solid #c6ffe020;
+  border-radius: 11px;
+  height: 42px;
+  padding: 3px 7px;
+  flex: 1 1 62px;
+  min-width: 48px;
+  color: var(--dim);
+  font-size: 10px;
+  letter-spacing: 0.015em;
+  line-height: 1.2;
+  font-weight: 700;
+  cursor: text;
+}
+#app .piece-field.pose {
+  flex: 2 1 105px;
+  cursor: pointer;
+}
+#app .piece-field:focus-within {
+  border-color: var(--mint);
+  background: #244b44;
+}
+#app .piece-field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  display: block;
+  border: 0;
+  padding: 0;
+  outline: none;
+  height: 22px;
+  background: transparent;
+  color: var(--cream);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color-scheme: dark;
+  user-select: text;
+}
+#app .piece-field input {
+  appearance: textfield;
+}
+#app .piece-field input::-webkit-inner-spin-button {
+  appearance: none;
+}
+#app .piece-field select {
+  cursor: pointer;
+  font-size: 14px;
+}
+#app .piece-field select option {
+  background: #102b2b;
+}
+#app #directoryBody {
+  display: grid;
+  gap: 10px;
+}
+#app .directory-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+#app .directory-tabs button {
+  background: #ffffff0b;
+  border-color: var(--line);
+  font-size: 13px;
+  gap: 6px;
+  padding: 5px;
+}
+#app .directory-tabs button.sel {
+  background: var(--g);
+}
+#app #roster {
+  display: grid;
+  gap: 5px;
+}
+#app .directory-row {
+  display: flex;
+  align-items: center;
+  padding: 0 5px 0 0;
+  min-width: 0;
+  background: #ffffff09;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+#app .directory-row.active {
+  border-color: var(--mint);
+  background: #1d4c40;
+}
+#app #sheet .directory-row button:first-child {
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+  justify-content: flex-start;
+  min-width: 0;
+  flex: 1;
+  padding: 11px;
+  gap: 12px;
+}
+#app .directory-row button span {
+  overflow-wrap: anywhere;
+}
+#app .directory-row button small {
+  display: block;
+  color: var(--dim);
+  font-weight: 400;
+  opacity: 1;
+  margin-top: 4px;
+}
+#app .directory-row svg {
+  color: var(--mint);
+}
+#app #sheet .directory-row button:first-child:hover {
+  background: #ffffff0b;
+}
+#app #sheet .directory-row button.icon {
+  background: #ffffff08;
+  border-color: transparent;
+}
+#app #sheet .directory-row.active button:first-child {
+  color: var(--mint);
+}
+#app #sheet .directory-tabs button {
+  font-size: 13px;
+}
+#app .directory-pages {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: center;
+  font-size: 13px;
+}
+#app.sheet-open .viewer-tools {
+  display: none;
+}
+@media (max-width: 460px) {
+  #hud .viewer-tools + .tabletitle {
+    bottom: auto;
+    top: var(--top);
+  }
+  #app .viewer-tools {
+    right: 50%;
+    transform: translateX(50%);
+    width: max-content;
+  }
+  #app .viewer-tools :is(button.icon, a.icon) {
+    width: 40px;
+  }
+  #app .piece-line button {
+    padding: 0 6px;
+  }
+}
+@media (max-width: 360px) {
+  #app .piece-line button:not(.icon) svg,
+  #app .directory-tabs svg {
+    display: none;
+  }
+  #app .piece-field {
+    padding-inline: 4px;
+  }
+}
+@media (min-width: 721px) and (max-width: 900px) and (min-height: 551px) {
+  #app .piece-quick {
+    width: 345px;
+  }
+}
+@media (max-height: 550px) {
+  #app .piece-quick {
+    width: min(365px, calc(100vw - 226px));
+  }
+  #hud .context:has(.piece-quick) {
+    left: calc(50% + 49px);
+  }
+  #app .piece-line button:not(.icon) svg {
+    display: none;
+  }
+}
+@media (max-height: 550px) and (max-width: 539px) {
+  #app .piece-quick {
+    width: calc(100vw - 36px);
+  }
+  #hud .context:has(.piece-quick) {
+    left: 50%;
+  }
+  #app:has(.piece-quick) #facing {
+    bottom: calc(var(--bottom) + 151px);
+  }
+}
+
+@media (max-height: 650px) and (min-height: 551px) and (max-width: 540px) {
+  #app:has(.piece-quick) .rightbar {
+    top: auto;
+    bottom: calc(var(--bottom) + 176px);
+    transform: none;
+  }
+}
+@media (max-height: 365px) and (max-width: 590px) and (min-width: 540px) {
+  #app:has(.piece-quick) .selection-rail {
+    flex-direction: row;
+    top: calc(var(--top) + 61px);
+  }
+}
+
+#app .piece-line.structural {
+  justify-content: space-between;
+  padding: 0 7px;
+  color: var(--dim);
+}
+#app .piece-line.structural button {
+  background: #28524c;
+  color: var(--cream);
+}
+#app .piece-line.structural small {
+  font-size: 12px;
+  opacity: 1;
+}

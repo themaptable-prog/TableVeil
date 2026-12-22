@@ -56,7 +56,8 @@ const settlement = [
   [7, -3, 'fern', 8, 0.65],
 ]
 const presets = new Map(settlement.map((row) => [row[0] * 65536 + row[1], row]))
-const townHeroes = settlement.filter((row) => row[5]?.role === 'pc')
+const isActor = (i) => i?.role === 'pc' || i?.role === 'npc' || i?.role === 'monster'
+const townActors = settlement.filter((row) => isActor(row[5]))
 const generatedMaterials = [
   'grass',
   'rough-cobbles',
@@ -325,32 +326,53 @@ export function atlasRect(w, x0, z0, x1, z1) {
     return { ...w, cells: [], items: [] }
   return collect(w, [box(a, x0, z0, x1, z1)])
 }
-const playerCache = new WeakMap()
-const regionPlayers = new WeakMap()
-function playerList(a) {
-  if (playerCache.has(a.regions)) return playerCache.get(a.regions)
-  const players = []
+// Only the settlement recipe can supply default actors. Recreate those few
+// rows directly, respecting the same removals and moves as appendRegion.
+// Edited regions are immutable, so subsequent edits only scan the changed
+// item overlays. This index stays off both the saved world and the wire.
+const actorCache = new WeakMap()
+const regionActors = new WeakMap()
+function actorIndex(a) {
+  const prior = actorCache.get(a.regions)
+  if (prior && prior.aliases === a.aliases) return prior
+  const actors = []
   if (!a.blank)
-    for (const [x, z] of townHeroes) {
+    for (const [x, z, ...args] of townActors) {
       const id = homeID(a, 'items', x, z)
-      if (!Object.hasOwn(a.regions[chunk(a, x, z)]?.items || {}, id)) players.push({ x, z })
+      if (!Object.hasOwn(a.regions[chunk(a, x, z)]?.items || {}, id)) actors.push(placed(a, cell(a, x, z), ...args))
     }
   for (const r of Object.values(a.regions)) {
-    let local = regionPlayers.get(r)
+    let local = regionActors.get(r.items)
     if (!local) {
-      local = Object.values(r.items).filter((i) => i?.role === 'pc' && !i.private && !i.hidden)
-      regionPlayers.set(r, local)
+      local = Object.values(r.items).filter(isActor)
+      regionActors.set(r.items, local)
     }
-    for (const i of local) players.push(i)
+    for (const i of local) actors.push(i)
   }
-  playerCache.set(a.regions, players)
-  return players
+  const players = actors.filter((i) => i.role === 'pc' && !i.private && !i.hidden)
+  const index = { actors, players, aliases: a.aliases }
+  actorCache.set(a.regions, index)
+  return index
+}
+
+// Read-only rows for a DM's directory. A local draft replaces the original
+// loaded items, including deletions. A co-DM has only the host's public
+// summaries outside that device's current window.
+export function atlasRoster(world, baseline = world) {
+  const indexed = world.atlas ? actorIndex(world.atlas).actors : world.zone && world.roster
+  if (!indexed?.length) return world.items.filter(isActor)
+  if (world.atlas && world.items === baseline.items) return indexed.slice()
+  const rows = world.items.filter(isActor)
+  const ids = new Set(rows.map((i) => i.id))
+  if (world.atlas) for (const i of baseline.items) if (isActor(i)) ids.add(i.id)
+  for (const i of indexed) if (!ids.has(i.id)) rows.push(i)
+  return rows
 }
 function activeBoxes(a) {
   const boxes = [box(a, a.x - 48, a.z - 48, a.x + 47, a.z + 47)]
   // Keep a contiguous sight neighbourhood around remote party members. A DM
   // travelling to a distant location does not displace a player's current view.
-  for (const p of playerList(a)) {
+  for (const p of actorIndex(a).players) {
     const d = clamp(Math.ceil(p.sightRange || 40) + 1, 2, 48)
     const b = box(a, p.x - d, p.z - d, p.x + d, p.z + d)
     if (!boxes.some((q) => b.x >= q.x && b.z >= q.z && b.right <= q.right && b.bottom <= q.bottom)) boxes.push(b)

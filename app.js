@@ -1,6 +1,6 @@
 import { ages as dragonAges } from './fauna.js'
 import { openWorldEditor } from './world-editor.js'
-import { createAtlas, atlasPatch, atlasEditCopy, atlasWindow, sampleAtlas } from './atlas.js'
+import { createAtlas, atlasRoster, atlasPatch, atlasEditCopy, atlasWindow, sampleAtlas } from './atlas.js'
 import { loadWorld, worldSummary, assetImpact } from './storage.js'
 import { CoverLayers, paintCover, coverLabel } from './covers.js'
 import {
@@ -212,6 +212,8 @@ let opts = {
     work: false,
     cursor: false,
     cut: true,
+    cutArea: 4,
+    instantDrag: false,
     names: true,
     highlights: [],
     quality: 'auto',
@@ -599,10 +601,12 @@ function pickDescription() {
   if (r.asset) {
     const d = get(r.asset, r.pin)
     const states = [nameOf(r)]
-    if (r.open != null || d?.open != null || d?.shape === 'door') states.push((r.open ?? d?.open) ? 'Open' : 'Closed')
+    if (r.open != null || opens(d)) states.push((r.open ?? d?.open) ? 'Open' : 'Closed')
     if (r.on != null || ['effect', 'light'].includes(d?.kind)) states.push(r.on === false ? 'Off' : 'On')
-    if (r.pose) states.push(title(r.pose))
+    if (r.pose || ['hero', 'monster'].includes(d?.kind)) states.push(title(r.pose || d?.pose || 'stand'))
     if (r.anchorMode || verticalSpan(r, shown).liquid) states.push(heightSummary(r, shown))
+    else states.push('Height ' + num(r.y))
+    states.push(num(r.rot || 0) + '°')
     const size = footprint(r, get)
     states.push(size.width + ' × ' + size.depth)
     return states.join(' · ')
@@ -1235,6 +1239,7 @@ const dial = facingDial($('facing'), {
   },
 })
 function resetTools() {
+  distantId = pendingFocus = null
   activePick = null
   clearFit()
   view.cancel()
@@ -1831,6 +1836,7 @@ function traceTarget(t) {
   view.trace(pos(a), movePoint(t), markerType)
 }
 function pickPiece(i) {
+  distantId = pendingFocus = null
   if (!i || !mayEdit()) return
   rememberPick({ item: i })
   closeSheet()
@@ -2169,7 +2175,14 @@ const pointerActions = {
       traceTarget(t)
       return { kind: 'aim' }
     }
-    if (mode === 'Move' && t.item && !isStructure(t.item) && !multi && can('move')) {
+    if (
+      mode === 'Move' &&
+      t.item &&
+      (opts.instantDrag || selected === t.item.id) &&
+      !isStructure(t.item) &&
+      !multi &&
+      can('move')
+    ) {
       return { kind: 'drag', i: t.item, origin: pos(t.item), last: 0 }
     }
   },
@@ -2239,6 +2252,138 @@ const pointerActions = {
     if (v.kind === 'brush' || v.kind === 'drag') markAndShow()
   },
 }
+const areaFactor = (v) => Math.max(1, Math.min(16, Math.round(Number(v)) || 4))
+function cutAreaControl() {
+  return (
+    range('cutArea', 'Cutaway area', areaFactor(opts.cutArea), 1, 16).replace('</output>', '×</output>') +
+    hint(
+      (opts.cut ? '' : 'Cutaway is off. ') +
+        '1× is the original opening. 4× is the default. This changes only your camera, never character sight.',
+    )
+  )
+}
+const opens = (d) =>
+  d?.open != null || ['door', 'iron-gate', 'chest', 'cupboard', 'wardrobe', 'bridge', 'gate'].includes(d?.shape)
+const powered = (i, d) =>
+  ['light', 'effect'].includes(d?.kind) || ['torch', 'lantern'].includes(get(i.weapon || d?.weapon)?.shape)
+function canQuick(i) {
+  return (
+    i &&
+    i.id === selected &&
+    mayEdit() &&
+    dm() &&
+    mode !== 'Play' &&
+    tool === 'select' &&
+    !multi &&
+    !queue &&
+    (can('move') || (isStructure(i) && mode === 'Build' && can('build')))
+  )
+}
+const canTransform = (i) => !isStructure(i) || (mode === 'Build' && can('build'))
+function pieceControls(i, d, description) {
+  const edit = canQuick(i),
+    transform = edit && canTransform(i),
+    actor = ['hero', 'monster'].includes(d?.kind),
+    articulated = !actor && d?.parts?.length,
+    open = i.open ?? d?.open,
+    hasPose = actor || articulated,
+    visibility = i.private ? 'Host only' : i.hidden ? 'Hidden' : i.invisible ? 'Invisible' : '',
+    text = (visibility ? visibility + ' · ' : '') + description
+  const number = (key, label, v) =>
+    '<label class="piece-field">' +
+    label +
+    '<input aria-label="' +
+    label +
+    '" data-quick="' +
+    key +
+    '" type="number" step="any" value="' +
+    esc(Math.round(v * 1000) / 1000) +
+    '"></label>'
+  const pose = hasPose
+    ? select('pose', 'Pose', choices.pose, i.pose || d?.pose || 'stand')
+        .replace('class="field"', 'class="piece-field pose"')
+        .replace('data-f="pose"', 'data-quick="pose" aria-label="Pose"')
+    : ''
+  const state =
+    (opens(d) || articulated
+      ? i.locked
+        ? ib('quick:lock', 'lock', 'Unlock', 'sel')
+        : btn(
+            'quick:toggleopen',
+            open ? 'door-closed' : 'door-open',
+            hasPose ? '' : open ? 'Close' : 'Open',
+            '',
+            open ? 'Close piece' : 'Open piece',
+          )
+      : '') +
+    (powered(i, d) || articulated
+      ? btn(
+          'quick:power',
+          'zap',
+          hasPose ? '' : i.on === false ? 'On' : 'Off',
+          tag(i.on !== false),
+          i.on === false ? 'Turn on' : 'Turn off',
+        )
+      : '')
+  return (
+    '<div class="piece-quick" data-piece="' +
+    esc(i.id) +
+    '">' +
+    '<div class="piece-line"><div class="context-title" title="' +
+    esc(text) +
+    '"><b>' +
+    esc(nameOf(i)) +
+    '</b><small>' +
+    esc(visibility || description.split(' · ').slice(1).join(' · ')) +
+    '</small></div>' +
+    ib('focusActive', 'focus', 'Focus camera') +
+    (edit
+      ? ib('quick:hidden', i.hidden ? 'eye-off' : 'eye', i.hidden ? 'Unhide piece' : 'Hide piece', tag(i.hidden))
+      : '') +
+    btn('inspect', 'settings-2', 'Details') +
+    ib('stop', 'x', 'Cancel selection') +
+    '</div>' +
+    (transform
+      ? '<div class="piece-line fields">' +
+        btn('move', 'move', hasPose && state ? '' : 'Move', 'gold', 'Move') +
+        pose +
+        state +
+        number('height', 'Height', i.y) +
+        number('rotation', 'Turn °', i.rot || 0) +
+        '</div>'
+      : edit && state
+        ? '<div class="piece-line structural">' +
+          state +
+          '<small>Height ' +
+          num(i.y) +
+          ' · ' +
+          num(i.rot || 0) +
+          '° · Move in Build</small></div>'
+        : '') +
+    '</div>'
+  )
+}
+function changeQuick(el) {
+  const i = item()
+  if (
+    !el.isConnected ||
+    sheet ||
+    !canQuick(i) ||
+    !canTransform(i) ||
+    el.closest('[data-piece]')?.dataset.piece !== i.id
+  )
+    return
+  const key = el.dataset.quick,
+    v = el.value
+  if (key === 'pose' && choices.pose.includes(v)) return updateItem({ pose: v }, 'Change pose')
+  const prior = key === 'height' ? i.y : i.rot || 0
+  if (v.trim() !== '' && Number.isFinite(+v)) {
+    if (key === 'height' && updateItem(altitudeEdit(i, +v, shown), 'Change elevation')) return
+    if (key === 'rotation' && updateItem({ rot: heading(+v) }, 'Turn ' + nameOf(i))) return
+  }
+  el.value = prior
+}
+
 function quickBar() {
   let build = mode === 'Build',
     play = mode === 'Play',
@@ -2313,7 +2458,7 @@ function quickBar() {
       actions = btn('brushstart', 'paintbrush', 'Paint', 'gold') + ib('brushsettings', 'settings-2', 'Brush settings')
     actions += stopBtn
   } else if (tool === 'marker') {
-    msg = 'Tap a target or drag to aim'
+    msg = (picked ? short(nameOf(picked), 16) + ' · ' : '') + 'Tap a target or drag to aim'
     actions =
       btn(
         'markercycle',
@@ -2322,11 +2467,14 @@ function quickBar() {
         'gold',
       ) +
       btn('pc', 'user-round', 'Hero') +
+      (picked ? ib('focusActive', 'focus', 'Focus camera') : '') +
       stopBtn
   } else if (play && activePick) {
     msg = pickText()
     actions =
-      (ownHero() ? btn('markLast', 'map-pin', 'Mark here', 'gold') : '') + ib('clearPick', 'x', 'Clear selection')
+      (activePick.itemId ? ib('focusActive', 'focus', 'Focus camera') : '') +
+      (ownHero() ? btn('markLast', 'map-pin', 'Mark here', 'gold') : '') +
+      ib('clearPick', 'x', 'Clear selection')
   } else if (play) msg = dm() ? 'Tap a hero to aim · Choose a view below' : 'Tap your hero to aim and turn'
   else if (['attach', 'move', 'paste'].includes(tool)) {
     msg =
@@ -2361,15 +2509,19 @@ function quickBar() {
       else actions = btn('capture', 'copy', 'Copy') + (clip ? btn('paste', 'layers', 'Stamp') : '')
     } else if (tool === 'paint') actions = btn('brushstart', 'paintbrush', 'Paint', 'gold')
     actions += ib(tool, 'settings-2', 'Edit selection') + stopBtn
+  } else if (distantId && fullDirectory() && tool === 'select' && !picked && !multi) {
+    const far = atlasRoster(rendered, base).find((i) => i.id === distantId)
+    if (far) {
+      msg = short(nameOf(far)) + ' · Outside this region'
+      actions = btn('focusActive', 'focus', 'Focus', 'gold') + stopBtn
+    } else distantId = pendingFocus = null
   } else if (picked) {
     const d = get(picked.asset, picked.pin)
     msg = short(nameOf(picked), 22) + ' · ' + fitInfo(picked)
     if (isFigure(d) && naturalSpan(d) * (picked.scale || 1) < 0.875 && nearbyFigures(picked).length > 1)
       msg = short(nameOf(picked), 17) + ' · Nearby in Details'
-    actions =
-      (!isStructure(picked) || build ? btn('move', 'move', 'Move', 'gold') : '') +
-      btn('inspect', 'settings-2', 'Details') +
-      stopBtn
+    actions = pieceControls(picked, d, msg)
+    msg = ''
   } else if (activePick) {
     msg = pickText()
     actions = ib('clearPick', 'x', 'Clear selection')
@@ -2493,10 +2645,10 @@ function sessionChanged() {
     if (hero && Math.hypot(hero.x, hero.z) > 12) view.look(hero, 11)
     else frameLocal()
   }
-  if (
-    ['session', 'marks', 'cast', 'inspect', 'roster'].includes(sheet) &&
-    !panel.querySelector('input:focus,select:focus')
-  )
+  if (pendingFocus && base.zone && oldZone && (oldZone.x !== base.zone.x || oldZone.z !== base.zone.z))
+    resolveTravel()
+  if (sheet === 'roster') refreshDirectory()
+  if (['session', 'marks', 'cast', 'inspect'].includes(sheet) && !panel.querySelector('input:focus,select:focus'))
     openSheet(sheet, true)
 }
 let conflict = null
@@ -2704,7 +2856,7 @@ function markOpts() {
     aimHeight: ghostMark && !display ? lift : null,
     aimFace: mode === 'Build' && !display && tools.includes(tool) ? (tool === 'wall' ? edge : face) : null,
     sculpt: dragSculpt && tool === 'terrain' && !display && mode === 'Build',
-    selected: display ? null : selected,
+    selected: display ? null : selected || (mode === 'Play' ? activePick?.itemId : null),
     cells: display ? [] : paintStroke || (mode === 'Build' ? selectedCells() : []),
     markers: [
       ...(opts.showMarkers ? (inactiveView?.markers || session.markers).filter(markerVisible) : []),
@@ -2717,6 +2869,7 @@ function markOpts() {
   }
 }
 function refresh() {
+  directoryCache = null
   if (onStage) return
   if (session.me && !session.remote) {
     curtainView()
@@ -2750,6 +2903,7 @@ function refresh() {
     ghostMark = null
     closeSheet()
   }
+  if (sheet === 'cutSettings' && session.blackout) closeSheet()
   if (display && session.blackout) shown = { ...shown, cells: [], items: [] }
   if (editor) {
     if (worldSource !== rendered || !worldReady()) {
@@ -2816,6 +2970,7 @@ function updateHud() {
             ib('pan', 'hand', 'Swap camera controls', tag(!pan)) +
             ib('cut', 'layers', 'Cutaway', tag(opts.cut)) +
             waterAction() +
+            ib('cutSettings', 'settings-2', 'Cutaway settings') +
             '<a href="./learn/?role=table" target="_blank" rel="noopener" class="icon" aria-label="Table walkthrough">' +
             I('circle-play') +
             '</a></div>'
@@ -2861,6 +3016,7 @@ function updateHud() {
           ['attack', 'swords', 'Attack'],
           ['moveask', 'footprints', 'Move'],
           ['marks', 'flag', 'Marks'],
+          ['roster', 'rows-3', 'Pieces'],
         ]
       : [
           ['place', 'box', 'Place'],
@@ -2980,6 +3136,7 @@ function updateHud() {
 }
 let lastPanel = ''
 function closeSheet() {
+  directoryCache = null
   clearCoverPreview()
   lastPanel = ''
   sheet = ''
@@ -2999,7 +3156,8 @@ function lessonButton(name) {
     settings: 'camera',
     cast: 'display',
     inspect: 'details',
-    roster: 'roster',
+    roster: mode === 'Play' ? 'visible-roster' : 'roster',
+    cutSettings: 'cut-area',
     place: 'catalogue',
     pc: dm() ? 'focus' : 'aim',
     aim: 'targets',
@@ -3024,6 +3182,7 @@ function lessonButton(name) {
   )
 }
 function openSheet(s, keep = false) {
+  if (s === 'roster' && !keep) directory = { tab: 'characters', search: '', page: 0, eye: 'party' }
   let prev = panel.querySelector('#sheet')?.scrollTop || 0
   sheet = s
   let [titleText, body] = contents(s)
@@ -3155,7 +3314,10 @@ function tap(t) {
     return markAndShow()
   }
   if (role() === 'table') return
-  if (tool === 'select') rememberPick(t)
+  if (tool === 'select') {
+    distantId = pendingFocus = null
+    rememberPick(t)
+  }
   let p = movePoint(t)
   if (mode === 'Play' || tool === 'marker') {
     const hero =
@@ -3347,6 +3509,12 @@ function contents(s) {
               : 'Leave this session and return home',
         ) +
           guideLink() +
+          full(
+            'roster',
+            'rows-3',
+            'Pieces',
+            fullDirectory() ? 'Characters, visible monsters and the full board' : 'Characters and monsters in sight',
+          ) +
           (can('build') ? full('worldEdit', 'map', 'World builder', 'Terrain, rivers, districts and travel') : '') +
           worldPick +
           full(
@@ -3410,7 +3578,7 @@ function contents(s) {
           ) +
           sub('Move') +
           hint(
-            'Drag a piece, or tap it to turn it or open Details. With Multi on, tap pieces in placement order, then Move in order. Undo step reverses the last placement. Cancel ends the remaining moves. Heroes opens the miniature workshop. Use Pieces to recover a hidden prop.',
+            'Tap a piece first, then drag it to move. Dragging any other piece pans the map. Switch on Instant drag in View settings to skip selection. Use the quick controls to turn, raise, pose or hide your selection. With Multi on, tap pieces in placement order, then Move in order. Undo step reverses the last placement. Cancel ends the remaining moves. Heroes opens the miniature workshop. Use Pieces to recover a hidden prop.',
           ) +
           sub('Play') +
           hint(
@@ -3489,11 +3657,22 @@ function contents(s) {
           hint('Choose an arena for a new world. Copperleaf Valley always uses 100 × 100 squares.') +
           arenas.map(([n, m, t], idx) => full('arena:' + idx, 'mountain', n, t)).join(''),
       ]
+    case 'cutSettings':
+      return ['Cutaway settings', cutAreaControl()]
     case 'settings':
       return [
         'View settings',
         select('quality', 'Detail', ['low', 'auto', 'high'], opts.quality) +
           range('grid', 'Grid opacity', opts.grid, 0, 1, 0.05) +
+          cutAreaControl() +
+          (can('move')
+            ? row(btn('instantDrag', 'hand', 'Instant drag', tag(opts.instantDrag))) +
+              hint(
+                opts.instantDrag
+                  ? 'Drag any movable piece straight away in Move.'
+                  : 'In Move, tap a piece to select it before dragging. Drag elsewhere to control the camera.',
+              )
+            : '') +
           select('waterView', 'Water view', waterChoices, opts.waterView) +
           range('waterClarity', 'Water clarity', opts.waterClarity, 0.1, 1, 0.05) +
           hint('Through surface picks the bed. Underwater adds depth haze. This only changes your camera.') +
@@ -3578,29 +3757,7 @@ function contents(s) {
     case 'place':
       return [equipId ? 'Choose ' + slot : 'Place a piece', library()]
     case 'roster':
-      return [
-        'Scene pieces',
-        '<input id="rosterSearch" placeholder="Find a piece…" aria-label="Search pieces">' +
-          sub(scene.items.length + ' pieces') +
-          '<div id="roster">' +
-          [...scene.items]
-            .sort((a, b) => Number(b.role === 'pc') - Number(a.role === 'pc'))
-            .map((a) =>
-              full(
-                'pick:' + a.id,
-                a.private || a.hidden ? 'eye-off' : kindIcon(get(a.asset)?.kind),
-                nameOf(a),
-                title(a.role) +
-                  ' · ' +
-                  a.x.toFixed(1) +
-                  ', ' +
-                  a.z.toFixed(1) +
-                  (a.private ? ' · Private' : a.hidden ? ' · Hidden' : ''),
-              ),
-            )
-            .join('') +
-          '</div>',
-      ]
+      return ['Pieces', directorySheet()]
     case 'inspect':
       return [i ? nameOf(i) : 'Piece', i ? inspector(i, d) : hint('Select a miniature or object.')]
     case 'pc':
@@ -3847,12 +4004,260 @@ function loadTiles() {
     if (e.isConnected) m.thumbnails(e, get, epoch + (session.assetEpoch || 0))
   })
 }
+// Only a DM outside Play may enumerate the underlying board. Everyone else
+// uses the same projected pieces that the renderer received.
+let directoryCache = null
+let directory = { tab: 'characters', search: '', page: 0, eye: 'party' },
+  distantId = null,
+  pendingFocus = null
+const fullDirectory = () => mayEdit() && dm() && mode !== 'Play'
+const directoryTabs = () => [
+  ['characters', 'users-round', 'Characters'],
+  ['visible', 'eye', 'Visible monsters'],
+  ...(fullDirectory()
+    ? [
+        ['monsters', 'skull', 'All monsters'],
+        ['all', 'rows-3', 'All pieces'],
+      ]
+    : []),
+]
+const roles = { pc: 'Player character', npc: 'NPC', monster: 'Monster' }
+function directoryRows() {
+  const full = fullDirectory(),
+    tab = directory.tab
+  if (!full)
+    return shown.items.filter((i) =>
+      tab === 'characters' ? ['pc', 'npc'].includes(i.role) : tab === 'visible' && i.role === 'monster',
+    )
+  if (tab === 'visible') {
+    if (!pcs().some((i) => i.id === directory.eye)) directory.eye = 'party'
+    return sightWorld(rendered, get, directory.eye, null, 'monsters').items
+  }
+  const actors = atlasRoster(rendered, base)
+  if (tab === 'all') {
+    const ids = new Set(rendered.items.map((i) => i.id))
+    return [...rendered.items, ...actors.filter((i) => !ids.has(i.id))]
+  }
+  return actors.filter((i) =>
+    tab === 'characters' ? i.role !== 'monster' : tab === 'monsters' && i.role === 'monster',
+  )
+}
+function directoryBody() {
+  const full = fullDirectory(),
+    tabs = directoryTabs()
+  if (!tabs.some(([id]) => id === directory.tab)) directory.tab = 'characters'
+  const q = directory.search.trim().toLowerCase()
+  // Reuse the sight projection and sort order across keystrokes and pages.
+  // Every scene refresh clears this cache. Actions validate against live data.
+  if (
+    !directoryCache ||
+    directoryCache.full !== full ||
+    directoryCache.tab !== directory.tab ||
+    directoryCache.eye !== directory.eye
+  ) {
+    const rank = (i) => (i.role === 'pc' ? 0 : i.role === 'npc' ? 1 : i.role === 'monster' ? 2 : 3)
+    const rows = directoryRows().sort((a, b) => rank(a) - rank(b) || nameOf(a).localeCompare(nameOf(b)))
+    directoryCache = {
+      full,
+      tab: directory.tab,
+      eye: directory.eye,
+      rows,
+      nearby: full && (base.atlas || base.zone) ? new Set(rendered.items.map((i) => i.id)) : null,
+    }
+  }
+  const { rows, nearby } = directoryCache
+  const filtered = q
+    ? rows.filter((i) => (nameOf(i) + ' ' + (roles[i.role] || i.role)).toLowerCase().includes(q))
+    : rows
+  const per = 40,
+    pages = Math.ceil(filtered.length / per)
+  directory.page = Math.max(0, Math.min(directory.page, pages - 1))
+  const page = directory.page,
+    start = page * per
+  const current = distantId || (mode === 'Play' ? activePick?.itemId : selected) || selected
+  const cards = filtered
+    .slice(start, start + per)
+    .map((i) => {
+      const active = current === i.id || order.includes(i.id)
+      const info = [
+        roles[i.role] || title(i.role || 'object'),
+        full && i.private ? 'Host only' : '',
+        full && i.hidden ? 'Hidden' : '',
+        full && i.invisible ? 'Invisible' : '',
+        nearby && !nearby.has(i.id) ? 'Distant' : '',
+        'Height ' + num(i.y),
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      const icon =
+        i.role === 'monster'
+          ? 'skull'
+          : i.role === 'pc'
+            ? 'shield'
+            : i.role === 'npc'
+              ? 'user-round'
+              : kindIcon(get(i.asset)?.kind)
+      return (
+        '<div class="directory-row ' +
+        (active ? 'active' : '') +
+        '"><button type="button" data-a="activatePiece:' +
+        esc(i.id) +
+        '" aria-pressed="' +
+        active +
+        '">' +
+        I(active ? 'check' : icon, 19) +
+        '<span>' +
+        esc(nameOf(i)) +
+        '<small>' +
+        esc(info) +
+        '</small></span></button>' +
+        ib('focusPiece:' + i.id, 'focus', 'Focus camera on ' + nameOf(i)) +
+        '</div>'
+      )
+    })
+    .join('')
+  const controls =
+    pages > 1
+      ? '<div class="directory-pages">' +
+        (page ? ib('rosterPage:prev', 'chevron-left', 'Previous page') : '') +
+        (start + 1) +
+        '–' +
+        Math.min(start + per, filtered.length) +
+        ' of ' +
+        filtered.length +
+        (page < pages - 1 ? ib('rosterPage:next', 'chevron-right', 'Next page') : '') +
+        '</div>'
+      : ''
+  const description =
+    directory.tab === 'visible'
+      ? 'No monsters in sight.'
+      : directory.tab === 'characters'
+        ? 'No characters in this view.'
+        : 'No pieces in this list.'
+  return (
+    '<div class="directory-tabs">' +
+    tabs.map(([id, icon, label]) => btn('rosterTab:' + id, icon, label, tag(directory.tab === id))).join('') +
+    '</div>' +
+    (full && directory.tab === 'visible'
+      ? select(
+          'rosterEye',
+          'In sight of',
+          [['party', 'Whole party · everyone sees it'], ...pcs().map((i) => [i.id, nameOf(i)])],
+          directory.eye,
+        )
+      : '') +
+    hint(filtered.length + ' · Tap a name to select, or the focus icon to centre the camera.') +
+    (directory.tab === 'all' && nearby ? hint('Actors across the board and objects in the loaded area.') : '') +
+    '<div id="roster">' +
+    (cards || hint(q ? 'No matching pieces.' : description)) +
+    '</div>' +
+    controls
+  )
+}
+function directorySheet() {
+  return (
+    '<input type="search" id="rosterSearch" placeholder="Search pieces…" aria-label="Search pieces" value="' +
+    esc(directory.search) +
+    '">' +
+    '<div id="directoryBody">' +
+    directoryBody() +
+    '</div>'
+  )
+}
+function refreshDirectory() {
+  if (sheet !== 'roster') return
+  if (!mayEdit() || !curtain.hidden || role() === 'table') return closeSheet()
+  const body = $('directoryBody')
+  if (!body) return
+  const markup = directoryBody()
+  if (body._previous !== markup) {
+    body.innerHTML = markup
+    body._previous = markup
+  }
+}
+function directoryAction(a, id) {
+  if (a === 'rosterPage' || a === 'rosterTab') {
+    if (a === 'rosterTab') {
+      if (!directoryTabs().some(([key]) => key === id)) return
+      directory.tab = id
+      directory.page = 0
+      directory.search = $('rosterSearch').value = ''
+    } else directory.page += id === 'prev' ? -1 : 1
+    $('sheet').scrollTop = 0
+    return refreshDirectory()
+  }
+  if (queue) return note('Finish the move sequence or cancel it first.')
+  const row = directoryRows().find((i) => i.id === id)
+  if (!row) return refreshDirectory()
+  const focus = a === 'focusPiece'
+  if (!fullDirectory()) {
+    const hero = row.role === 'pc' && (dm() || session.assigned === row.id)
+    resetTools()
+    ghostMark = null
+    selected = null
+    tool = 'select'
+    closeSheet()
+    if (hero) toggleAim(row)
+    else {
+      rememberPick({ item: row })
+      markAndShow()
+    }
+    if (focus) lookAtPiece(shown.items.find((i) => i.id === row.id))
+    return
+  }
+  const i = rendered.items.find((i) => i.id === id)
+  if (multi && !i) return note('Finish this group before changing regions.')
+  if (!multi) stop()
+  if (i) {
+    activateLocal(i, focus)
+  } else {
+    distantId = id
+    updateHud()
+    if (focus) focusActive()
+  }
+}
+function activateLocal(i, focus) {
+  if (viewFloor !== null && i.y > viewFloor + 0.1) {
+    viewFloor = null
+    refresh()
+  }
+  pickPiece(i)
+  if (focus) lookAtPiece(i)
+}
+function lookAtPiece(i) {
+  if (!i) return
+  clearTimeout(panTimer)
+  const span = footprint(i, get)
+  view.look(i, Math.max(8, Math.max(span.width, span.depth) * 3))
+}
+function focusActive() {
+  if (!fullDirectory()) return lookAtPiece(shown.items.find((i) => i.id === selected) || pickRow())
+  if (!distantId) return lookAtPiece(item())
+  const localItem = rendered.items.find((i) => i.id === distantId)
+  if (localItem) return activateLocal(localItem, true)
+  const i = atlasRoster(rendered, base).find((i) => i.id === distantId)
+  if (!i) return stop()
+  if (!live) return note('Apply or discard the draft before changing regions.')
+  if (!travelTo(i.x, i.z)) return note('This region is unavailable.')
+  pendingFocus = i.id
+  if (host()) {
+    refresh()
+    resolveTravel()
+  } else note('Loading the selected region…')
+}
+function resolveTravel() {
+  const target = pendingFocus
+  pendingFocus = null
+  if (!fullDirectory() || !target || distantId !== target) return
+  const i = rendered.items.find((i) => i.id === target)
+  if (i) activateLocal(i, true)
+  else note('This piece has moved or left the board.')
+}
+
 function inspector(i, d) {
   let hero = d?.kind === 'hero',
     actor = hero || d?.kind === 'monster',
-    shape = d?.shape,
-    canOpen =
-      d?.open != null || ['door', 'iron-gate', 'chest', 'cupboard', 'wardrobe', 'bridge', 'gate'].includes(shape)
+    canOpen = opens(d)
   return (
     sub((d?.name || 'Piece') + ' · ' + title(i.role)) +
     row(
@@ -3863,11 +4268,15 @@ function inspector(i, d) {
     fitPanel(i) +
     (canOpen
       ? row(
-          btn('toggleopen', i.open ? 'door-closed' : 'door-open', i.open ? 'Close' : 'Open'),
+          btn(
+            'toggleopen',
+            (i.open ?? d?.open) ? 'door-closed' : 'door-open',
+            (i.open ?? d?.open) ? 'Close' : 'Open',
+          ),
           btn('lock', 'lock', i.locked ? 'Unlock' : 'Lock', tag(i.locked)),
         ) + range('i.angle', 'Opening angle', i.angle ?? (i.open ? 90 : 0), 0, 115)
       : '') +
-    (d?.kind === 'light' || d?.kind === 'effect' || ['torch', 'lantern'].includes(get(i.weapon || d?.weapon)?.shape)
+    (powered(i, d)
       ? row(btn('power', 'zap', i.on === false ? 'Turn on' : 'Turn off'), btn('cue', 'sparkles', 'Scene cues')) +
         (d?.kind !== 'effect'
           ? range('i.range', 'Light reach', i.range ?? d.range ?? 4, 0.5, 25, 0.5) +
@@ -4654,6 +5063,11 @@ async function act(code) {
     i = item(),
     d = i && get(i.asset, i.pin),
     m = session.markers.find((m) => m.id === id)
+  if (role() === 'table' && mayEdit() && session.remote && !session.blackout) {
+    if (a === 'cutSettings') return openSheet('cutSettings')
+    if (sheet === 'cutSettings' && a === 'close') return closeSheet()
+    if (sheet === 'cutSettings' && a === 'expand') return panel.classList.toggle('big')
+  }
   if (
     !frozen() &&
     role() === 'table' &&
@@ -4752,6 +5166,12 @@ async function act(code) {
     !['leave', 'portrait'].includes(a)
   )
     return
+  if (mayEdit() && role() !== 'table' && curtain.hidden) {
+    if (a === 'roster') return openSheet('roster')
+    if (a === 'focusActive') return focusActive()
+    if (sheet === 'roster' && ['rosterTab', 'rosterPage', 'activatePiece', 'focusPiece'].includes(a))
+      return directoryAction(a, id)
+  }
   if (
     !dm() &&
     ![
@@ -4808,12 +5228,15 @@ async function act(code) {
       'pc',
       'marks',
       'inspect',
-      'roster',
       'help',
       'cue',
     ].includes(a)
   )
     return openSheet(a)
+  if (a === 'quick' && !sheet && canQuick(i)) {
+    if (['hidden', 'toggleopen', 'power', 'lock'].includes(id)) return act(id)
+    return
+  }
   if (['group', 'brushsettings'].includes(a)) return openSheet(a)
   if (tools.includes(a)) {
     if (!can('build') || mode !== 'Build') return
@@ -5052,6 +5475,7 @@ async function act(code) {
       view.mark(markOpts())
       prefs()
       return reopen()
+    case 'instantDrag':
     case 'reducedMotion':
     case 'cut':
     case 'names':
@@ -5276,7 +5700,7 @@ async function act(code) {
       return reopen()
     case 'toggleopen':
       if (i.locked) return note('Unlock it first.')
-      updateItem({ open: !i.open, angle: i.open ? 0 : 90 })
+      updateItem({ open: !(i.open ?? d?.open), angle: (i.open ?? d?.open) ? 0 : 90 })
       return reopen()
     case 'lock':
       updateItem({ locked: !i.locked })
@@ -5287,6 +5711,18 @@ async function act(code) {
     case 'private':
     case 'hidden':
     case 'invisible':
+      if (
+        a === 'hidden' &&
+        host() &&
+        !i.hidden &&
+        Array.from(session.members.values()).some((m) => m.pc === i.id) &&
+        !confirm(
+          'Hiding ' +
+            nameOf(i) +
+            ' returns its player to the waiting screen. You will need to assign the hero again. Hide it?',
+        )
+      )
+        return
       updateItem({ [a]: !i[a], ...(a === 'private' ? { sealedBy: undefined } : {}) })
       return reopen()
     case 'turnL':
@@ -5469,6 +5905,18 @@ function adjustLift(v) {
 function change(el) {
   let f = el.dataset.f,
     v = el.value
+  if (f === 'cutArea' && mayEdit()) {
+    opts.cutArea = areaFactor(v)
+    view.cutArea(opts.cutArea)
+    prefs()
+    return
+  }
+  if (el.dataset.quick) return changeQuick(el)
+  if (f === 'rosterEye' && sheet === 'roster' && fullDirectory()) {
+    directory.eye = v
+    directory.page = 0
+    return refreshDirectory()
+  }
   if (!f || frozen() || locked || display || (onStage && f !== 'size') || role() === 'table') return
   if (['number', 'range'].includes(el.type)) {
     if (v === '' || !Number.isFinite(+v)) return
@@ -5621,11 +6069,17 @@ $('app').addEventListener('input', (e) => {
     page = 0
     loadTiles()
   }
-  if (el.id === 'rosterSearch')
-    for (let b of $('roster').children)
-      b.hidden = !b.textContent.toLowerCase().includes(el.value.trim().toLowerCase())
+  if (el.id === 'rosterSearch' && sheet === 'roster') {
+    directory.search = el.value
+    directory.page = 0
+    refreshDirectory()
+  }
   if (el.type !== 'range') return
   el.previousElementSibling.value = num(+el.value)
+  if (el.dataset.f === 'cutArea' && mayEdit()) {
+    el.previousElementSibling.value = el.value + '×'
+    view.cutArea(areaFactor(el.value))
+  }
   if (el.dataset.f === 'lift' && ghostMark) adjustLift(+el.value)
   if (el.dataset.f === 'grid') view.grid(+el.value)
 })

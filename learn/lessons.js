@@ -19,11 +19,16 @@ function step(type, label, help, effect, extras = {}) {
   return { type, label, help, effect: typeof effect === 'string' ? { status: effect } : effect || {}, ...extras }
 }
 const press = (label, help, effect, ...alts) => step('button', label, help, effect, { alts })
+const pressIcon = (icon, ...args) => ({ ...press(...args), icon })
 const tap = (label, from, help, effect) => step('tap', label, help, effect, { from })
 const drag = (label, from, to, help, effect, type = 'drag') => step(type, label, help, effect, { from, to })
 const slide = (label, from, to, max, help, effect, inc = 1, min = 0) =>
   step('slide', label, help, effect, { from, to, max, min, inc })
 const type = (label, value, help, effect) => step('text', label, help, effect, { value })
+const enterNumber = (label, value, help, effect) =>
+  step('text', label, help, effect, { value: String(value), numeric: true })
+const rosterRow = (tab, actor, label, help, effect, focus = false, query = '') =>
+  step('roster', label, help, effect, { tab, actor, focus, query })
 const menu = () => press('Menu', 'Open the menu at the top of the map.', 'TableVeil', 'Session')
 const display = () => press('Display', 'Open View settings for this screen.', 'View settings', 'Lighting')
 const session = () => press('Session', 'Open Session with the group icon at the top of the map.', 'Session', 'Menu')
@@ -33,6 +38,13 @@ const chooseHero = () =>
     pick: ['hero'],
     dial: 'hero',
     labels: { hero: 'Bryn' },
+  })
+const chooseCrate = () =>
+  tap('Select the crate', 'crate', 'Tap the crate and lift your finger before moving it.', {
+    pick: ['crate'],
+    labels: null,
+    dial: null,
+    status: 'Crate selected',
   })
 const chooseTile = () =>
   tap('Select one tile', 'two', 'Tap a grid face once. The gold outline marks exactly one square.', {
@@ -332,7 +344,11 @@ topic(
   { pin: true, multiMark: true },
 )
 topic('focus', 'player', 'Find or edit your character', 'focus', 'party', [
-  press('Hero', 'Open Hero from the Play toolbar. You can only select your assigned character.', 'Character view'),
+  press(
+    'Hero',
+    'Open Hero from the Play toolbar. Only your assigned character can turn or send requests.',
+    'Character view',
+  ),
   press(
     'Bryn',
     'Tap your name to focus on your miniature.',
@@ -346,6 +362,87 @@ topic('focus', 'player', 'Find or edit your character', 'focus', 'party', [
     { status: 'Waiting for DM', look: { head: 'hood', color: '#648b76' } },
   ),
 ])
+topic(
+  'visible-roster',
+  play,
+  'Find characters and visible monsters',
+  'users-round',
+  'gate',
+  [
+    press('Pieces', 'In Play, open Pieces. For this exercise you are the player assigned to Bryn.', 'Bryn’s view'),
+    press('Characters', 'Look for player characters and NPCs in this view. Pick a name to inspect it.', 'Characters'),
+    rosterRow(
+      'Characters',
+      'friend',
+      'Select Ash',
+      'Tap Ash’s name. Your camera stays put. Inspecting another hero leaves you in control of Bryn.',
+      {
+        localPick: 'friend',
+        labels: { friend: 'Ash' },
+        status: 'Ash selected',
+      },
+    ),
+    press('Pieces', 'Return to the list to check for threats.', 'Pieces'),
+    press('Visible monsters', 'Bryn cannot see through the closed door. No monster is listed.', {
+      localPick: null,
+      labels: null,
+      ...panel('Visible monsters', 'None in sight', 'Door closed', 'eye'),
+    }),
+    press(
+      'Watch the door',
+      'Watch the DM open the door in this rehearsal. The list updates when Bryn can see through the doorway.',
+      {
+        card: null,
+        open: true,
+        status: 'Door opened',
+      },
+    ),
+    rosterRow(
+      'Visible monsters',
+      'wolf',
+      'Select the wolf',
+      'Tap the wolf’s name to inspect it. This selects the wolf without moving the camera.',
+      {
+        localPick: 'wolf',
+        labels: { wolf: 'Wolf' },
+        status: 'Wolf selected',
+      },
+    ),
+    press('Pieces', 'Reopen the list to try a different way to select a creature.', 'Pieces'),
+    press('Visible monsters', 'Find the wolf again. Look for the focus icon beside its name.', 'Visible monsters'),
+    rosterRow(
+      'Visible monsters',
+      'wolf',
+      'Focus on the wolf',
+      'Use the focus icon beside the name to move just your camera. The wolf stays where it is.',
+      {
+        panZ: -2,
+        pitch: 1.04,
+        zoom: 0.52,
+        status: 'Wolf in view',
+      },
+      true,
+    ),
+    press('Frame map', 'Bring the whole doorway back into view.', { panZ: 0, zoom: 1, status: 'Map in view' }),
+    press('Pieces', 'Return to Pieces to find your own hero.', 'Pieces'),
+    press('Characters', 'Choose Characters and look for Bryn.', 'Characters'),
+    rosterRow(
+      'Characters',
+      'hero',
+      'Select Bryn',
+      'Choose your own hero to start aiming. Tap Bryn on the map again to cancel.',
+      {
+        localPick: null,
+        labels: null,
+        aim: true,
+        attention: true,
+        dial: 'hero',
+        status: 'Aiming',
+      },
+    ),
+  ],
+  { filtered: 'hero', pitch: 0.96, angleCam: -0.3 },
+)
 topic(
   'view',
   dm,
@@ -368,7 +465,7 @@ topic(
       'Whole party',
     ),
     press('Move', 'Return to the DM view to operate the door.', { filtered: null, labels: { trap: 'Host only' } }),
-    tap('Select the door', 'door', 'Choose the door, then open Details.', { pick: ['door'] }),
+    tap('Select the door', 'door', 'Tap the door to show its state control on the map.', { pick: ['door'] }),
     press('Open', 'Rotate the door out of the sight line.', { open: true, pick: [] }, 'Lock'),
     press('Play', 'Preview Bryn again. An open door now permits sight of the wolf.', {
       filtered: 'hero',
@@ -384,7 +481,7 @@ topic('camera', play, 'Pan, orbit and zoom', 'hand', 'brook', [
     'Pan the map',
     'screen',
     'screenRight',
-    'Drag empty ground with one finger or the left mouse button. The world moves with you.',
+    'Drag with one finger or the left mouse button. With the default controls, a drag starting on an unselected miniature also pans.',
     { panX: -1.3 },
   ),
   drag(
@@ -540,6 +637,80 @@ topic(
 )
 
 topic(
+  'cut-area',
+  'host dm player table',
+  'Adjust the cutaway area',
+  'layers',
+  'chamber',
+  [
+    tap(
+      'Pick a floor',
+      'two',
+      'Tap through the opening to mark the floor. On a table display, centre the camera over the room.',
+      {
+        localPick: 'two',
+        focusFloor: true,
+        status: '4× area · Default',
+      },
+    ),
+    press(
+      'View settings',
+      'Choose Menu → Display. On the table screen, use Cutaway settings. Leave Cutaway on.',
+      'View settings',
+    ),
+    slide(
+      'Cutaway area',
+      4,
+      1,
+      16,
+      'Slide to 1× to inspect a smaller opening. The ceiling stays in the world.',
+      {
+        cutArea: 1,
+        status: '1× area',
+      },
+      1,
+      1,
+    ),
+    slide(
+      'Cutaway area',
+      1,
+      9,
+      16,
+      'Move up to 9× to expose a wider part of the room. This setting never expands what your character can see.',
+      {
+        cutArea: 9,
+        status: '9× area',
+      },
+      1,
+      1,
+    ),
+    slide(
+      'Cutaway area',
+      9,
+      4,
+      16,
+      'Return to the 4× default. This device remembers its setting. Other players choose their own.',
+      {
+        cutArea: 4,
+        status: '4× area · Default',
+      },
+      1,
+      1,
+    ),
+    press('Cutaway', 'Turn off the automatic opening to see the ceiling again.', {
+      focusFloor: false,
+      localPick: null,
+      status: 'Cutaway off',
+    }),
+    press('Cutaway', 'Turn it back on. The selected area clears again at the size you chose.', {
+      focusFloor: true,
+      localPick: 'two',
+      status: '4× area · On',
+    }),
+  ],
+  { radius: 7, pitch: 1.47, angleCam: 0.07, panY: 0.85, zoom: 1.85, cutArea: 4 },
+)
+topic(
   'active-surface',
   play,
   'See a chosen surface under cover',
@@ -578,6 +749,69 @@ topic(
 )
 
 group = 'Moving pieces'
+topic('drag-mode', dm, 'Pan first or move immediately', 'hand', 'party', [
+  drag(
+    'Pan across Bryn',
+    'hero',
+    'screenRight',
+    'In Move, drag from the unselected knight. The camera pans and Bryn stays on the same square.',
+    {
+      panX: -1.65,
+      panZ: 0.64,
+      status: 'Only the camera moved',
+    },
+  ),
+  tap(
+    'Select Bryn',
+    'hero',
+    'Tap and release on Bryn first. The selection stays active until you choose something else or cancel.',
+    {
+      pick: ['hero'],
+      labels: { hero: 'Bryn' },
+      status: 'Bryn selected',
+    },
+  ),
+  drag(
+    'Move Bryn',
+    'hero',
+    'three',
+    'Press the selected knight again and drag onto the road. On desktop, click once and then drag.',
+    {
+      heroAt: [1, 0],
+      pick: [],
+      labels: {},
+      status: 'Bryn moved',
+    },
+  ),
+  menu(),
+  display(),
+  press(
+    'Instant drag',
+    'Turn on Instant drag for this device, then close settings. An unselected piece can now move on the first drag.',
+    {
+      panX: 0,
+      panZ: 0,
+      status: 'Instant drag on',
+    },
+  ),
+  drag(
+    'Move the crate',
+    'crate',
+    'one',
+    'Drag the crate straight onto the road. Start a drag on empty ground to pan with this option enabled.',
+    {
+      crateAt: [-1, 0],
+      status: 'Crate moved',
+    },
+  ),
+  menu(),
+  display(),
+  press(
+    'Instant drag',
+    'Turn off Instant drag to restore tap first, then drag. This leaves your camera control swap unchanged.',
+    'Tap to select first',
+  ),
+])
 topic('move', dm, 'Move and turn a miniature', 'move', 'party', [
   press('Move', 'Use Move for pieces. Structural changes belong in Build.', 'Move mode', 'Build', 'Play'),
   chooseHero(),
@@ -586,7 +820,7 @@ topic('move', dm, 'Move and turn a miniature', 'move', 'party', [
     'Drag Bryn',
     'hero',
     'three',
-    'Press the miniature, drag to the target tile and release. Start on clear ground to pan instead.',
+    'Press the selected miniature again, drag to the target tile and release. A drag from an unselected piece normally pans.',
     { heroAt: [1, 0], dial: null, status: 'Moved · 1 piece' },
   ),
   press(
@@ -596,15 +830,167 @@ topic('move', dm, 'Move and turn a miniature', 'move', 'party', [
     'Move',
   ),
   slide(
-    'Elevation',
+    'Altitude',
     0,
     1,
     4,
-    'Raise the miniature by one grid. Use X and Z for horizontal adjustments.',
+    'Raise the miniature by one grid. In the live map, type the altitude or drag Height directly. X and Z adjust its position on the map.',
     { heroAt: [1, 0, 1] },
-    0.25,
+    0.125,
   ),
   press('Undo', 'Undo the most recent edit. This returns Bryn to ground level.', { heroAt: [1, 0] }, 'Redo'),
+])
+topic(
+  'quick',
+  dm,
+  'Pose, lift and turn from the map',
+  'person-standing',
+  'party',
+  [
+    press('Move', 'Use Move and leave Multi off. A single selection displays controls for that piece.', 'Move'),
+    tap('Select Bryn', 'hero', 'Tap Bryn once. Look for the pose control, turn dial and Height handle.', {
+      pick: ['hero'],
+      dial: 'hero',
+      handles: 'Height',
+      status: 'Bryn selected',
+    }),
+    press(
+      'Pose',
+      'Open Pose on the map. The available controls depend on the selected design.',
+      'Choose a pose',
+      'Move',
+    ),
+    press(
+      'Kneel',
+      'Choose Kneel. Bryn changes pose on the same square.',
+      {
+        look: { pose: 'kneel' },
+        status: 'Bryn · Kneel',
+      },
+      'Stand',
+    ),
+    drag('Lift Bryn', 'lift', 'liftUp', 'Drag the Height handle upward. Watch the miniature rise by one grid.', {
+      heroAt: [-1, 1, 1],
+      status: 'Altitude · 1',
+    }),
+    enterNumber('Height', 2, 'Enter 2 directly in Height to put Bryn two grids above the road.', {
+      heroAt: [-1, 1, 2],
+      status: 'Altitude · 2',
+    }),
+    spin(false),
+    enterNumber('Turn °', 90, 'Enter 90 in the turn field to set an exact facing. The dial follows your change.', {
+      turn: 90,
+      status: 'Facing · 90°',
+    }),
+    pressIcon(
+      'focus',
+      'Focus',
+      'Centre the camera on Bryn. The miniature stays two grids above the surface.',
+      {
+        panX: -1,
+        panZ: 1,
+        panY: 2.28,
+        zoom: 0.59,
+        status: 'Bryn in view',
+      },
+      'Move',
+    ),
+    press('Details', 'Open Details for equipment, sight and other settings. Use Undo to reverse an edit.', {
+      handles: null,
+      dial: null,
+      status: 'Bryn · Details',
+    }),
+  ],
+  { initialFacing: 0 },
+)
+topic(
+  'quick-state',
+  dm,
+  'Open a chest or switch a light',
+  'lightbulb',
+  'light',
+  [
+    tap('Select the chest', 'chest', 'Tap the chest. Its open and closed states are available directly on the map.', {
+      pick: ['chest'],
+      status: 'Chest selected',
+    }),
+    press(
+      'Open',
+      'Open the lid. If you see a lock, unlock the chest first.',
+      {
+        open: true,
+        angle: 90,
+        status: 'Chest open',
+      },
+      'Details',
+    ),
+    press('Close', 'Close the lid. A door uses the same control and can change lines of sight.', {
+      open: false,
+      angle: 0,
+      status: 'Chest closed',
+    }),
+    tap('Select the lantern', 'lamp', 'Choose a light to swap the open control for a power switch.', {
+      pick: ['lamp'],
+      status: 'Lantern selected',
+    }),
+    pressIcon('zap', 'Off', 'Switch off the lantern without opening its details.', {
+      lit: false,
+      status: 'Lantern off',
+    }),
+    pressIcon('zap', 'On', 'Turn the light back on. Open Details to adjust its range or brightness.', {
+      lit: true,
+      status: 'Lantern on',
+    }),
+  ],
+  { night: true, lit: true, brightness: 4 },
+)
+topic('quick-hide', host, 'Hide and restore a monster', 'eye-off', 'party', [
+  tap(
+    'Select the wolf',
+    'wolf',
+    'Select a monster from the map. Keep the wolf in place while changing who can see it.',
+    {
+      pick: ['wolf'],
+      status: 'Wolf selected',
+    },
+  ),
+  pressIcon(
+    'eye',
+    'Hide piece',
+    'Use the visibility control to withhold the wolf from guests, including co-DMs. Players may remember anything already seen.',
+    {
+      hidden: true,
+      labels: { wolf: 'Hidden' },
+      status: 'Hidden',
+    },
+    'Details',
+  ),
+  press('Pieces', 'Open the roster from Move to find a hidden monster.', { pick: [], labels: {}, status: 'Pieces' }),
+  press(
+    'All monsters',
+    'The host can find hidden pieces in All monsters. Visible monsters follows character sight.',
+    'All monsters',
+  ),
+  rosterRow('All monsters', 'wolf', 'Select the hidden wolf', 'Tap its row. The camera stays where it is.', {
+    pick: ['wolf'],
+    labels: { wolf: 'Hidden' },
+    status: 'Wolf selected',
+  }),
+  pressIcon(
+    'eye-off',
+    'Unhide piece',
+    'Switch off Hidden. Each player can see the wolf only if their character has sight and other restrictions permit it.',
+    {
+      hidden: false,
+      labels: { wolf: 'Wolf' },
+      status: 'Hidden off',
+    },
+  ),
+  press(
+    'Details',
+    'Invisible is a sight setting. Host only keeps a piece private to the host. Choose Place privately before adding a secret.',
+    'Visibility controls',
+  ),
 ])
 topic(
   'bases',
@@ -661,12 +1047,18 @@ topic('live-history', dm, 'Undo and redo live moves', 'history', 'party', [
     'Build',
     'Play',
   ),
+  chooseHero(),
   drag('Move Bryn', 'hero', 'one', 'Drag the knight one square onto the road. Releasing publishes the move.', {
     heroAt: [-1, 0],
+    dial: null,
+    pick: [],
+    labels: null,
     status: 'Live · Bryn moved',
   }),
+  chooseCrate(),
   drag('Move the crate', 'crate', 'three', 'Move a second piece. Now undo just the crate move.', {
     crateAt: [1, 0],
+    pick: [],
     status: 'Live · Crate moved',
   }),
   menu(),
@@ -872,30 +1264,182 @@ topic('details', dm, 'Edit, copy and delete', 'copy', 'party', [
   press('Delete piece', 'Remove the duplicate. Undo and Redo are available from Menu.', { copy: null, pick: [] }),
   press('Undo', 'Restore the deleted copy.', { copy: 'crate' }, 'Redo'),
 ])
-topic('roster', dm, 'Find and highlight pieces', 'list-filter', 'party', [
-  press('Pieces', 'When a piece is hard to see, open the roster in Move.', 'Scene pieces', 'Place'),
-  type('Find', 'wolf', 'Search by name. The list also shows the piece’s group and position.', 'Wolf · Monster'),
-  press('Wolf', 'Open the wolf from the roster to frame it and inspect its properties.', {
-    pick: ['wolf'],
-    zoom: 0.58,
-    panX: 1,
-  }),
-  press('Group', 'Assign a group such as NPC, Monster, Trap or Important.', {
-    labels: { wolf: 'Important' },
-    zoom: 1,
-    panX: 0,
-  }),
-  press(
-    'Favourite',
-    'Pin the design to Favourites in the catalogue. This is separate from freezing a revision.',
-    'Saved to Favourites',
+topic(
+  'roster',
+  dm,
+  'Find and highlight pieces',
+  'list-filter',
+  'party',
+  [
+    press('Pieces', 'In Move, open Pieces. You can also use Menu → Pieces while building.', 'Pieces', 'Place'),
+    press(
+      'Characters',
+      'Choose Characters for PCs and NPCs on the board. Co-DMs see the pieces shared with them.',
+      'Characters',
+    ),
+    rosterRow(
+      'Characters',
+      'friend',
+      'Select Ash',
+      'Tap a name to activate the character while keeping the current framing.',
+      {
+        pick: ['friend'],
+        labels: { friend: 'Ash' },
+        status: 'Ash selected',
+      },
+    ),
+    press('Pieces', 'Return to Pieces to compare a hero’s sight with the full list.', 'Pieces'),
+    press(
+      'Visible monsters',
+      'Under In sight of, Whole party lists only the monsters every hero can see.',
+      'Visible monsters',
+    ),
+    press(
+      'Bryn',
+      'Set In sight of to Bryn. The wolf is in clear sight. The invisible spider stays off this list.',
+      { eye: 'hero', status: 'Bryn’s view' },
+      'Whole party',
+    ),
+    rosterRow(
+      'Visible monsters',
+      'wolf',
+      'Focus on the wolf',
+      'Tap the focus icon beside the wolf. The camera centres on the monster.',
+      {
+        pick: ['wolf'],
+        labels: { wolf: 'Wolf' },
+        panX: 1,
+        panZ: -1,
+        zoom: 0.62,
+        status: 'Wolf in view',
+      },
+      true,
+    ),
+    press('Frame map', 'Frame the whole board to see the invisible spider again in Move.', {
+      pick: [],
+      labels: null,
+      zoom: 1,
+      panX: 0,
+      panZ: 0,
+      status: 'Map in view',
+    }),
+    press('Pieces', 'Open Pieces again to find a monster beyond the party’s sight.', 'Pieces'),
+    press(
+      'All monsters',
+      'In Move or Build, this list includes every monster available to you as a DM. Host secrets stay off co-DM devices.',
+      'All monsters',
+    ),
+    rosterRow(
+      'All monsters',
+      'spider',
+      'Select the spider',
+      'Tap the spider’s name to activate it. The camera stays put and the creature remains invisible to Bryn.',
+      {
+        pick: ['spider'],
+        labels: { spider: 'Invisible' },
+        status: 'Spider selected',
+      },
+    ),
+    details(),
+    press('Group', 'Assign a group such as NPC, Monster, Trap or Important.', {
+      labels: { spider: 'Important' },
+      zoom: 1,
+      panX: 0,
+    }),
+    press(
+      'Favourite',
+      'Pin the design to Favourites in the catalogue. This is separate from freezing a revision.',
+      'Saved to Favourites',
+    ),
+    display(),
+    press('Important', 'Under Highlight choose one or more groups. Toggle a group again to remove the emphasis.', {
+      pick: ['spider'],
+      labels: { spider: 'Important' },
+    }),
+  ],
+  { spider: true, noBox: true },
+)
+topic('all-pieces', dm, 'Find a prop in All pieces', 'rows-3', 'party', [
+  press('Pieces', 'In Move, open Pieces to find props as well as characters.', 'Pieces'),
+  press('All pieces', 'Switch to All pieces. This view includes available scenery and lights.', 'All pieces'),
+  type('Search pieces', 'crate', 'Type the name of the piece. This filters the list on your screen.', 'Crate'),
+  rosterRow(
+    'All pieces',
+    'crate',
+    'Focus on the crate',
+    'Tap the focus icon beside the crate to find it on the map.',
+    {
+      pick: ['crate'],
+      labels: { crate: 'Crate' },
+      panX: 2,
+      panZ: 1,
+      zoom: 0.63,
+      status: 'Crate selected',
+    },
+    true,
+    'crate',
   ),
-  display(),
-  press('Important', 'Under Highlight choose one or more groups. Toggle a group again to remove the emphasis.', {
-    pick: ['wolf'],
-    labels: { wolf: 'Important' },
+  drag('Move the crate', 'crate', 'three', 'The crate is already selected, so you can drag it onto the road.', {
+    crateAt: [1, 0],
+    pick: [],
+    labels: null,
+    status: 'Crate moved',
   }),
 ])
+topic(
+  'distant',
+  dm,
+  'Focus on a distant character',
+  'focus',
+  'party',
+  [
+    press(
+      'Pieces',
+      'In Move on an atlas, open Pieces. Here Bryn is in the loaded area and Ash is a hundred grids away.',
+      'Pieces',
+    ),
+    press('Characters', 'Find Ash. Distant marks a character outside this part of the map.', 'Characters'),
+    rosterRow(
+      'Characters',
+      'sample',
+      'Select Ash',
+      'Tap the name. The selection changes, but the map still shows Bryn.',
+      {
+        card: ['Ash · Distant', 'Focus to load this region', 'focus'],
+        status: 'Ash selected',
+      },
+    ),
+    pressIcon(
+      'focus',
+      'Focus',
+      'Use Focus to load the region around Ash. In a draft, apply or discard your changes before travelling.',
+      {
+        empty: true,
+        snow: true,
+        brushWide: true,
+        card: null,
+        sampleAt: [0, 0],
+        sampleAttrs: { role: 'npc', name: 'Ash' },
+        pick: ['sample'],
+        labels: { sample: 'Ash' },
+        zoom: 0.72,
+        status: 'Ash in view',
+      },
+    ),
+    press(
+      'Details',
+      'Open Details for the selected character. Focusing brought your camera here without moving either miniature.',
+      'Ash · Details',
+    ),
+  ],
+  {
+    solo: true,
+    noWolf: true,
+    sample: 'ranger',
+    sampleAt: [100, 0],
+    sampleAttrs: { role: 'npc', name: 'Ash', distant: true },
+  },
+)
 topic('doors', dm, 'Doors, locks and chests', 'door-open', 'light', [
   tap('Select the chest', 'chest', 'Select a chest or door with an opening state.', { pick: ['chest'] }),
   details(),
@@ -922,6 +1466,10 @@ topic('carrier', dm, 'Link a rider to a boat', 'link', 'boat', [
     pick: ['boat'],
     pending: null,
     status: 'Rider linked',
+  }),
+  tap('Select the boat', [0.53, 0, 0.22], 'Tap the carrier directly before dragging it.', {
+    pick: ['boat'],
+    status: 'Boat selected',
   }),
   drag(
     'Sail together',
@@ -2034,12 +2582,17 @@ topic('draft', dm, 'Stage, apply or undo edits', 'undo-2', 'party', [
     'Undo',
     'Redo',
   ),
+  chooseHero(),
   drag('Move Bryn', 'hero', 'three', 'Move a miniature. The public table keeps the old location while you edit.', {
     heroAt: [1, 0],
+    dial: null,
+    pick: [],
+    labels: null,
     status: 'Draft · 1',
   }),
   drag('Move the crate', 'crate', 'one', 'Stage another edit. These changes can go out together.', {
     crateAt: [-1, 0],
+    pick: [],
     status: 'Draft · 2',
   }),
   press(
@@ -2070,6 +2623,10 @@ topic('collaboration', dm, 'Build while another DM moves', 'users-round', 'party
   press('Build', 'As the builder, choose a shared area. A second DM can work elsewhere in Move.', {
     pick: ['two'],
     labels: { two: 'Building', hero: 'Moving' },
+  }),
+  tap('Select Bryn', 'hero', 'On the second DM’s screen, tap Bryn to select the knight in Move.', {
+    pick: ['two', 'hero'],
+    status: 'Bryn selected',
   }),
   drag(
     'Move Bryn',
@@ -2198,8 +2755,12 @@ topic('pause', dm, 'Pause and resume a session', 'circle-stop', 'party', [
     sessionState: null,
     status: 'Active',
   }),
+  chooseHero(),
   drag('Move Bryn', 'hero', 'one', 'Now drag Bryn to the road. Only this practice map changes.', {
     heroAt: [-1, 0],
+    pick: [],
+    labels: null,
+    dial: null,
     status: 'Active · Bryn moved',
   }),
 ])

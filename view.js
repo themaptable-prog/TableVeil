@@ -2,6 +2,7 @@ import * as T from './vendor/three.js'
 import { OrbitControls } from './vendor/orbit.js'
 import { model } from './models.js'
 import { district } from './district.js'
+import { cutRadius, sceneryWindow } from './cutaway.js'
 import { buildTerrain, heightAt, terrainHit } from './terrain.js'
 import { elevationDial, verticalSpan, heightSummary } from './depth.js'
 import { lights, surfacePath } from './world.js'
@@ -612,6 +613,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
           continue
         }
         m.userData.itemId = i.id
+        m.userData.localBounds = new T.Box3().setFromObject(m)
         m.position.set(i.x, i.y, i.z)
         m.rotation.y = ((i.rot || 0) * Math.PI) / 180
         m.scale.setScalar(i.scale || 1)
@@ -861,6 +863,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     rings.clear()
     drawGuide(liftPreview || (!opt.aiming && itemsByID.get(opt.selected)), !!liftPreview)
     const ranks = new Map((opt.ordered || []).map((id, n) => [id, n]))
+    opt.orderedSet = ranks
     const extras = []
     for (let i of w.items) {
       let order = ranks.get(i.id) ?? -1,
@@ -1051,8 +1054,10 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         ? new T.Raycaster(cam.position, target.clone().sub(cam.position).normalize(), 0, distance - 0.04)
         : null
     const ids = new Set(r ? r.intersectObjects(pieces.children, true).map((h) => h.object.userData.itemId) : [])
-    terrain.userData.setFocus?.(opt.cut ? f : null, 2.1, cam.position, opt.shownSet)
-    dense.frame(cam, canvas.clientHeight, opt, r)
+    const radius = cutRadius(opt.cutArea)
+    const inWindow = r && sceneryWindow(f, cam.position, radius)
+    terrain.userData.setFocus?.(opt.cut ? f : null, radius, cam.position, opt.shownSet)
+    dense.frame(cam, canvas.clientHeight, opt, r, inWindow)
     const distanceToMap = cam.position.distanceTo(orbit.target)
     scene.fog.density =
       opt.waterView === 'under'
@@ -1068,12 +1073,14 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     }
     refreshHighlights?.(distanceToMap > 74)
     for (let [id, { m }] of cache) {
+      const item = itemsByID.get(id)
       const active =
-        ids.has(id) &&
         !opt.shownSet?.has(id) &&
         id !== opt.selected &&
+        !opt.orderedSet?.has(id) &&
         id !== f.itemId &&
-        itemsByID.get(id)?.role !== 'pc'
+        item.role !== 'pc' &&
+        (ids.has(id) || !!inWindow?.(item, m.position, m.scale.y, m.userData.localBounds))
       if (active === !!m.userData.faded) continue
       m.userData.faded = active
       m.traverse((n) => {
@@ -1172,6 +1179,11 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       if (o.shownCovers && o.shownCovers !== opt.shownCovers) opt.shownSet = new Set(o.shownCovers)
       Object.assign(opt, o)
       highlight()
+    },
+    cutArea(value) {
+      opt.cutArea = value
+      arranged = false
+      dirty = true
     },
     grid(v) {
       terrain?.userData.setGrid?.(v)
