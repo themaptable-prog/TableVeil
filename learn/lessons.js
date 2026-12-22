@@ -464,7 +464,10 @@ topic(
       { filtered: 'hero', labels: { hero: 'Bryn' } },
       'Whole party',
     ),
-    press('Move', 'Return to the DM view to operate the door.', { filtered: null, labels: { trap: 'Host only' } }),
+    press('Move', 'Return to the DM view to operate the door.', {
+      filtered: null,
+      labels: { trap: 'Host only' },
+    }),
     tap('Select the door', 'door', 'Tap the door to show its state control on the map.', { pick: ['door'] }),
     press('Open', 'Rotate the door out of the sight line.', { open: true, pick: [] }, 'Lock'),
     press('Play', 'Preview Bryn again. An open door now permits sight of the wolf.', {
@@ -476,56 +479,139 @@ topic(
 )
 
 group = 'Camera and display'
-topic('camera', play, 'Pan, orbit and zoom', 'hand', 'brook', [
+const flyIn = (effect) =>
   drag(
-    'Pan the map',
+    'Fly closer',
     'screen',
     'screenRight',
-    'Drag with one finger or the left mouse button. With the default controls, a drag starting on an unselected miniature also pans.',
-    { panX: -1.3 },
+    'Spread two fingers to fly along your line of sight. Pinch together to fly back. The free lens stays fixed. On a mouse, the wheel rolls the view.',
+    effect,
+    'flight',
+  )
+topic('camera', play, 'Free movement, pin and orbit', 'hand', 'brook', [
+  drag(
+    'Move sideways',
+    'screen',
+    'screenRight',
+    'Start in free mode. Drag across the map with one finger or the left button to move sideways. Drag vertically to walk at the same height.',
+    { panX: 0.65, panZ: -0.25, status: 'Free · Truck' },
   ),
   drag(
-    'Orbit the view',
+    'Look around',
     'screen',
     'screenRight',
-    'Drag with two fingers or the right mouse button to rotate around the scene.',
-    { angleCam: 1.17, panX: 0 },
+    'Slide two fingers together or right-drag. Move sideways to pan and up or down to tilt. A two-finger scroll does this on a trackpad.',
+    { angleCam: 0.25, panX: 1.3, panZ: -0.45, status: 'Free · Pan' },
     'orbit',
   ),
+  flyIn({ range: 0.81, status: 'Free · Flight' }),
+  tap(
+    'Pin the wolf',
+    'wolf',
+    'In Move or Play, tap a visible piece or surface to select it and pin the camera. Finish any placement, edit or marker first.',
+    { localPick: 'wolf', labels: { wolf: 'Wolf' }, panX: 1, panZ: -1, panY: 0.46, status: 'Pinned · Wolf' },
+  ),
   drag(
-    'Pinch to zoom',
+    'Orbit the wolf',
     'screen',
     'screenRight',
-    'Spread two fingers or scroll the mouse wheel to zoom in. Pinch together to zoom out.',
-    { zoom: 0.65 },
-    'pinch',
+    'Drag on empty space with one finger or the left button. Move sideways to circle the wolf or vertically to arc above and below it.',
+    { angleCam: -0.6, status: 'Pinned · Orbit' },
   ),
-  press('Overhead', 'Tap the compass to look straight down.', { pitch: 1.566, angleCam: 0, zoom: 1 }, 'Frame map'),
+  drag(
+    'Roll the view',
+    'screen',
+    'screenRight',
+    'While pinned, slide two fingers sideways to roll. On a mouse, turn the wheel to roll in either mode.',
+    { cameraRoll: 0.27, status: 'Pinned · Roll' },
+    'roll',
+  ),
+  drag(
+    'Zoom in',
+    'screen',
+    'screenUp',
+    'Slide two fingers up to zoom in or down to zoom out. Pinch is off while pinned. With a mouse, right-drag left to zoom in or right to zoom out.',
+    { zoom: 0.64, status: 'Pinned · Zoom' },
+    'lens',
+  ),
+  step(
+    'hold',
+    'Inspect selection',
+    'Hold still on the map for just over half a second to see details for the selection.',
+    { card: ['Wolf', 'Monster · Visible', 'eye'], status: 'Wolf details' },
+    { from: 'wolf' },
+  ),
+  press('Close', 'Close the details to return to the pinned view.', { card: null, status: 'Pinned · Wolf' }),
+  step(
+    'double',
+    'Release the pin',
+    'Double-tap or double-click empty ground. The camera returns to free movement and resets its lens.',
+    { zoom: 1, status: 'Free · Lens reset' },
+    { from: 'screen' },
+  ),
+  press(
+    'Overhead',
+    'Tap the compass to look straight down.',
+    {
+      pitch: 1.566,
+      angleCam: 0,
+      cameraRoll: 0,
+      range: 1,
+      zoom: 1,
+      panX: 0,
+      panZ: 0,
+    },
+    'Frame map',
+  ),
   press(
     'Frame map',
     'Re-centre the camera whenever you lose your place.',
-    { pitch: 0.7, angleCam: 0.37, zoom: 1 },
+    { pitch: 0.7, angleCam: 0.37, panY: 0.37, zoom: 1 },
     'Overhead',
   ),
-])
-topic('swap', play, 'Swap camera controls', 'rotate-cw', 'brook', [
+], { perspective: true })
+topic('swap', play, 'Trackpad and camera settings', 'rotate-cw', 'brook', [
   menu(),
   display(),
+  press('Camera controls', 'Find Desktop input in Camera controls. You can also adjust the base speeds here.', 'Camera controls'),
+  press(
+    'Trackpad',
+    'Start with Auto. If a two-finger scroll rolls the view, choose Trackpad. Choose Mouse for a wheel that always rolls.',
+    'Trackpad',
+    'Auto',
+    'Mouse',
+  ),
+  drag(
+    'Click and drag',
+    'screen',
+    'screenRight',
+    'Press and drag with one finger for the phone’s single-finger action. Just moving the pointer leaves the camera alone.',
+    { panX: 0.75, panZ: -0.3, status: 'Free · Truck' },
+  ),
+  drag(
+    'Scroll with two fingers',
+    'screen',
+    'screenRight',
+    'Scroll to look around. While pinned, the same gesture rolls and zooms. Use Reverse scroll if needed.',
+    { angleCam: 0.21, panX: 1.45, panZ: -0.53, status: 'Free · Pan' },
+    'orbit',
+  ),
+  flyIn({ range: 0.72, status: 'Free · Flight' }),
   press(
     'Swap controls',
-    'Swap both touch and mouse gestures. Pinch and wheel zoom stay the same.',
-    'One finger · Orbit',
+    'Swap the one- and two-finger drags and the left and right mouse buttons. Pinch and wheel actions stay the same.',
+    'One finger · Look',
     'Cutaway',
   ),
   drag(
-    'Orbit with one finger',
+    'Look with one finger',
     'screen',
     'screenRight',
-    'Drag with one finger or the left button to turn the view. Two fingers or the right button now pan.',
-    { angleCam: 1.28 },
+    'In free mode, drag with one finger or the left button to look around. Two fingers or the right button now move along the ground.',
+    { angleCam: 0.06, panX: 2.1 },
   ),
-  press('Swap controls', 'Switch back to one-finger and left-button panning.', 'One finger · Pan'),
-])
+  press('Swap controls', 'Switch back to one-finger and left-button movement.', 'One finger · Move'),
+], { perspective: true })
 topic(
   'screen',
   play,
@@ -726,10 +812,9 @@ topic(
     drag(
       'Orbit above the floor',
       'screen',
-      'screenRight',
-      'Use two fingers or right-drag. The covering block clears when it comes between you and the active floor.',
-      { angleCam: 1.12, pitch: 1.28, status: 'Floor in view' },
-      'orbit',
+      'screenUp',
+      'With the floor pinned, drag vertically on empty space with one finger or the left button. The covering block clears as you look down.',
+      { pitch: 1.28, status: 'Floor in view' },
     ),
     press('Cutaway', 'Turn cutaway off to see the entire upper block. Only your local view changes.', {
       focusFloor: false,
@@ -749,15 +834,15 @@ topic(
 )
 
 group = 'Moving pieces'
-topic('drag-mode', dm, 'Pan first or move immediately', 'hand', 'party', [
+topic('drag-mode', dm, 'Move the camera or a piece first', 'hand', 'party', [
   drag(
-    'Pan across Bryn',
+    'Drag across Bryn',
     'hero',
     'screenRight',
-    'In Move, drag from the unselected knight. The camera pans and Bryn stays on the same square.',
+    'In Move, drag from the unselected knight. The camera moves and Bryn stays on the same square.',
     {
-      panX: -1.65,
-      panZ: 0.64,
+      panX: 0.75,
+      panZ: -0.29,
       status: 'Only the camera moved',
     },
   ),
@@ -798,7 +883,7 @@ topic('drag-mode', dm, 'Pan first or move immediately', 'hand', 'party', [
     'Move the crate',
     'crate',
     'one',
-    'Drag the crate straight onto the road. Start a drag on empty ground to pan with this option enabled.',
+    'Drag the crate straight onto the road. Drag on empty ground to move the camera.',
     {
       crateAt: [-1, 0],
       status: 'Crate moved',
@@ -820,7 +905,7 @@ topic('move', dm, 'Move and turn a miniature', 'move', 'party', [
     'Drag Bryn',
     'hero',
     'three',
-    'Press the selected miniature again, drag to the target tile and release. A drag from an unselected piece normally pans.',
+    'Press the selected miniature again, drag to the target tile and release. Dragging an unselected piece normally moves the camera.',
     { heroAt: [1, 0], dial: null, status: 'Moved · 1 piece' },
   ),
   press(
@@ -1719,11 +1804,18 @@ topic(
     press(
       'Add layer',
       'Add another solid above the same square. Apply bounds would change the original block.',
-      { layer: true, pick: [], layerBase: 2, layerTop: 2.5, layerSelected: true, status: 'Two separate blocks' },
+      {
+        layer: true,
+        pick: [],
+        layerBase: 2,
+        layerTop: 2.5,
+        layerSelected: true,
+        status: 'Two separate blocks',
+      },
       'Apply bounds',
     ),
     drag(
-      'Orbit the gap',
+      'Look into the gap',
       'screen',
       'screenRight',
       'Use two fingers or right-drag. Look between the slab and the original floor.',
@@ -2484,26 +2576,21 @@ topic(
       'The compass fits the full valley in view. Follow the river past the bridges and find the orchard in the north-west.',
       { zoom: 1, pitch: 1.57, angleCam: 0, status: '100 × 100 · 10,000 squares' },
     ),
+    flyIn({ zoom: 0.49, status: 'River crossing' }),
     drag(
-      'Zoom towards the river',
+      'Travel east',
       'screen',
       'screenRight',
-      'Spread two fingers or scroll to zoom in around the village and the eastern river crossing.',
-      { zoom: 0.49, status: 'River crossing' },
-      'pinch',
-    ),
-    drag(
-      'Pan east',
-      'screenRight',
-      'screen',
-      'Drag left to bring the river to the centre. The valley uses ordinary editable pieces and blocks.',
+      'Drag right to move east towards the river. The valley uses ordinary editable pieces and blocks.',
       { panX: 14, zoom: 0.28, status: 'Eastern bridge' },
     ),
-    press(
-      'Frame map',
-      'Return to the central village. On slower phones you can use Menu → Display to reduce detail.',
-      { zoom: 0.14, angleCam: 0.37, pitch: 0.7, panX: 0, status: 'Village centre' },
-    ),
+    press('Frame map', 'Return to the central village. On slower phones you can use Menu → Display to reduce detail.', {
+      zoom: 0.14,
+      angleCam: 0.37,
+      pitch: 0.7,
+      panX: 0,
+      status: 'Village centre',
+    }),
   ],
   { card: ['Copperleaf Valley', '100 × 100 · Varying heights', 'mountain-snow'], status: 'Home' },
 )
@@ -2718,8 +2805,8 @@ topic(
       'Look around',
       'screen',
       'screenRight',
-      'Pan without changing the world. When a DM resumes, the regular controls return.',
-      { panX: -0.62, status: 'Still paused' },
+      'Move the camera without changing the world. When a DM resumes, the regular controls return.',
+      { panX: 0.62, status: 'Still paused' },
     ),
   ],
   { filtered: 'hero' },
@@ -2744,7 +2831,7 @@ topic('pause', dm, 'Pause and resume a session', 'circle-stop', 'party', [
     'screen',
     'screenRight',
     'The map still responds to camera gestures. A paused game keeps its current positions.',
-    { panX: -0.78, status: 'Read only' },
+    { panX: 0.78, status: 'Read only' },
   ),
   press('Clear selection', 'Use the cross beside the description to clear your private pick.', {
     localPick: null,
@@ -2778,11 +2865,11 @@ topic(
       { card: null, empty: false, filtered: 'hero', sessionState: 'Inactive', status: 'Last shared view' },
     ),
     drag(
-      'Pan the last view',
+      'Explore the last view',
       'screen',
       'screenRight',
-      'Explore the last scene you received. If the connection is interrupted during play, you can also pan while the app reconnects.',
-      { panX: -0.6, status: 'Read only' },
+      'Explore the last scene you received. If the connection is interrupted during play, you can still look around while the app reconnects.',
+      { panX: 0.6, status: 'Read only' },
     ),
     tap(
       'Inspect the door',
@@ -2791,12 +2878,11 @@ topic(
       { localPick: 'door', labels: { door: 'Door · Closed' }, status: 'Door · Closed' },
     ),
     drag(
-      'Orbit the door',
+      'Inspect the doorway',
       'screen',
       'screenRight',
-      'Orbit with two fingers or right-drag. The camera cannot uncover anything beyond the view you received.',
-      { angleCam: 1.32, panX: 0, status: 'Last visible scene' },
-      'orbit',
+      'Drag with one finger or the left button. The camera cannot uncover anything beyond the view you received.',
+      { angleCam: -0.42, panX: 0, panZ: -1, status: 'Last visible scene' },
     ),
     tap(
       'Inspect the floor',
@@ -3074,32 +3160,25 @@ topic(
   'party',
   [
     drag(
-      'Pan the view',
+      'Move sideways',
       'screen',
       'screenRight',
-      'On the shared display, drag with one finger or the left button to pan.',
-      { panX: -0.8 },
+      'On the shared display, drag with one finger or the left button to move sideways.',
+      { panX: 0.8 },
     ),
     drag(
-      'Orbit the view',
+      'Look around',
       'screen',
       'screenRight',
-      'Use two fingers or right-drag to orbit. A directing DM can also reframe this camera.',
-      { angleCam: 1.35, panX: 0 },
+      'Slide two fingers or right-drag to pan and tilt in free mode. A directing DM can also reframe this camera.',
+      { angleCam: 0.21, panX: 1.45 },
       'orbit',
     ),
-    drag(
-      'Zoom in',
-      'screen',
-      'screenRight',
-      'Spread two fingers or use the mouse wheel to zoom in.',
-      { zoom: 0.78 },
-      'pinch',
-    ),
+    flyIn({ zoom: 0.78, status: 'Free · Flight' }),
     press(
       'Swap camera controls',
       'Use the hand icon to switch one-finger and two-finger controls. Mouse buttons switch too.',
-      'One finger · Orbit',
+      'One finger · Look',
     ),
     press('Toggle markers', 'Use the flag icon to hide markers on this display. The group’s requests stay active.', {
       pin: false,
@@ -3146,11 +3225,11 @@ topic(
       status: 'Following you',
     }),
     drag(
-      'Pan the TV',
+      'Reframe the TV',
       'screen',
       'screenRight',
-      'Pan on the DM device to reframe the TV. Tap Following you to stop directing.',
-      { panX: -0.9, zoom: 0.9 },
+      'Move the camera on the DM device to reframe the TV. Tap Following you to stop directing.',
+      { panX: 0.9, zoom: 0.9 },
     ),
     press(
       'Blackout',

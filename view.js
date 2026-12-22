@@ -1,5 +1,6 @@
 import * as T from './vendor/three.js'
-import { OrbitControls } from './vendor/orbit.js'
+import { Navigation, defaults } from './navigation.js'
+import { attachInput } from './camera-input.js'
 import { model } from './models.js'
 import { district } from './district.js'
 import { cutRadius, sceneryWindow } from './cutaway.js'
@@ -31,14 +32,9 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   gl.shadowMap.enabled = true
   gl.shadowMap.type = T.PCFSoftShadowMap
   const scene = new T.Scene(),
-    cam = new T.PerspectiveCamera(32, 1, 0.1, 210),
-    orbit = new OrbitControls(cam, canvas)
-  orbit.enableDamping = true
-  orbit.dampingFactor = 0.13
-  orbit.maxPolarAngle = Math.PI * 0.489
-  orbit.minDistance = 2
-  orbit.maxDistance = 100
-  orbit.zoomToCursor = true
+    cam = new T.PerspectiveCamera(defaults.freeLens, 1, 0.04, 210),
+    navPrefs = { ...defaults, device: 'auto', reversePad: false },
+    nav = new Navigation(cam, navPrefs)
   const sun = new T.DirectionalLight(),
     sky = new T.HemisphereLight(0xfffaef, 0xb4b6ac, 1.7),
     fill = new T.DirectionalLight(0xa5ceff, 0.4)
@@ -73,7 +69,12 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     gesture = false,
     drag,
     cache = new Map(),
-    interactions = 0
+    interactions = 0,
+    prevTick = 0,
+    pinTimer = 0,
+    browse = false,
+    primaryEdit = false
+  const keys = new Set()
   const labels = document.getElementById('labels')
   const guide = new T.Group(),
     falling = new Map(),
@@ -240,25 +241,45 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   }
   size()
   new ResizeObserver(size).observe(canvas)
-  // Clear residual velocity when switching controls or jumping to another
-  // camera. Retain the current view instead of finishing the old gesture.
   function settle() {
-    const pos = cam.position.clone(),
-      at = orbit.target.clone()
-    orbit.enableDamping = false
-    orbit.update()
-    orbit.target.copy(at)
-    cam.position.copy(pos)
-    orbit.update()
-    orbit.enableDamping = true
+    nav.clear()
+    clearTimeout(pinTimer)
+    keys.clear()
+  }
+  function changed(notify = true) {
+    arranged = false
+    dirty = true
+    canvas.dataset.mode = nav.mode
+    if (notify) {
+      interactions = 0
+      sendCam(snap())
+    }
+  }
+  function navigation(values = {}) {
+    if (values === null) values = { ...defaults, device: 'auto', reversePad: false }
+    if (['mouse', 'trackpad', 'auto'].includes(values.device)) {
+      stopInput.resetDevice()
+      navPrefs.device = values.device
+    }
+    if (typeof values.reversePad === 'boolean') navPrefs.reversePad = values.reversePad
+    for (const key of Object.keys(defaults)) {
+      const v = values[key]
+      if (Number.isFinite(v) && (v > 0 || (key === 'damping' && v === 0))) navPrefs[key] = v
+    }
+    if (nav.mode === 'free' && values.freeLens != null && nav.lens !== navPrefs.freeLens) {
+      nav.release()
+      changed(!!w)
+    }
+    return { ...navPrefs }
   }
   function cameraRange(fit = 0) {
-    orbit.maxDistance = Math.max(100, fit * 1.4)
-    cam.far = Math.max(210, orbit.maxDistance * 2)
+    nav.maxDistance = Math.max(200, fit * 1.4)
+    cam.far = Math.max(210, nav.maxDistance * 2)
     cam.updateProjectionMatrix()
   }
   function home(top = false, small = false) {
     settle()
+    nav.reset()
     cameraRange()
     framed = top && !small
     let cx = 0,
@@ -294,42 +315,64 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         d = top ? overview : Math.max(14, Math.min(aspect < 0.83 ? 34 : 44, Math.max(x1 - x0, z1 - z0) * 1.35))
       }
     }
-    orbit.target.set(cx, cy, cz)
+    nav.target.set(cx, cy, cz)
     cam.position
-      .copy(orbit.target)
+      .copy(nav.target)
       .addScaledVector(new T.Vector3(...(top ? [0, 1, 0.001] : [0.42, 0.82, 1])).normalize(), d)
-    orbit.update()
-    dirty = true
+    nav.project()
+    changed(false)
   }
   home()
-  const snap = () => ({ pos: cam.position.toArray(), at: orbit.target.toArray() })
+  const snap = () => ({
+    pos: cam.position.toArray(),
+    at: nav.target.toArray(),
+    mode: nav.mode,
+    roll: nav.roll,
+    lens: nav.lens,
+  })
   function setCam(v) {
-    if (!v?.pos || !v?.at) return
+    if (![v?.pos, v?.at].every((a) => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite))) return
+    if (v.pos.every((n, i) => n === v.at[i])) return
     framed = false
     settle()
+    interactions = 0
     cam.position.fromArray(v.pos)
-    orbit.target.fromArray(v.at)
-    // A shared camera can come from a map larger than the visible subset.
-    const distance = cam.position.distanceTo(orbit.target)
-    if (distance > orbit.maxDistance) cameraRange(distance)
-    orbit.update()
-    dirty = true
+    nav.target.fromArray(v.at)
+    nav.mode = v.mode === 'pin' ? 'pin' : 'free'
+    nav.roll = Number.isFinite(v.roll) ? v.roll : 0
+    nav.lens = Number.isFinite(v.lens) && v.lens >= 8 && v.lens <= 110 ? v.lens : navPrefs.freeLens
+    const distance = cam.position.distanceTo(nav.target)
+    if (distance > nav.maxDistance) cameraRange(distance)
+    nav.project()
+    changed(false)
   }
-  function look(p, size) {
+  function look(p, size, pinned = false) {
     if (!p) return
     framed = false
     settle()
-    let offset = cam.position.clone().sub(orbit.target)
+    const offset = cam.position.clone().sub(nav.target)
     if (size) offset.setLength(size)
-    orbit.target.copy(vec(p, 0.3))
-    cam.position.copy(orbit.target).add(offset)
-    orbit.update()
+    nav.target.copy(vec(p, 0.3))
+    cam.position.copy(nav.target).add(offset)
+    if (pinned) nav.pin(nav.target)
+    else nav.release()
+    changed()
+  }
+  function release() {
+    settle()
+    nav.release()
+    changed()
+  }
+  function level() {
+    settle()
+    nav.roll = 0
+    nav.project()
+    changed()
   }
   function zoom(k) {
     framed = false
-    cam.position.sub(orbit.target).multiplyScalar(k).add(orbit.target)
-    orbit.update()
-    sendCam(snap())
+    settle()
+    if (nav.zoom(k)) changed()
   }
   const aim = (e, groundOnly = false) => {
     if (!w) return null
@@ -371,7 +414,6 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     let p = ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -Number(opt.floor ?? 0)), new T.Vector3())
     return p ? { x: Math.round(p.x), z: Math.round(p.z), y: p.y, point: p, face: 'top' } : null
   }
-  // Keep OrbitControls' pointer capture and two-finger controls in sculpt mode.
   let panning = true,
     capturing = null,
     hoverEvent = null,
@@ -383,13 +425,6 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     selectionKey,
     terrainKey
   const canSculpt = () => sculpt && opt.sculpt && opt.cells?.length
-  function controls() {
-    const active = canSculpt() || opt.aimHeight != null || !!capturing
-    orbit.mouseButtons.LEFT = active ? -1 : panning ? T.MOUSE.PAN : T.MOUSE.ROTATE
-    orbit.mouseButtons.RIGHT = panning ? T.MOUSE.ROTATE : T.MOUSE.PAN
-    orbit.touches.ONE = active ? -1 : panning ? T.TOUCH.PAN : T.TOUCH.ROTATE
-    orbit.touches.TWO = panning ? T.TOUCH.DOLLY_ROTATE : T.TOUCH.DOLLY_PAN
-  }
   function offset(y) {
     const d = drag[1] - y
     return Math.sign(d) * Math.round(Math.abs(d) / 24) * stroke.step
@@ -414,23 +449,32 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     const last = capturing
     stroke = drag = capturing = hoverEvent = null
     gesture = true
-    controls()
     if (last) input.cancel?.(last)
   }
-  // Register in capture so OrbitControls chooses the appropriate left-button /
-  // one-finger action for this hit. A second finger always returns camera control.
+  // Reserve the primary drag for an active editor before measuring motion.
+  // Adding another contact cancels that preview and starts a fresh chord.
   canvas.addEventListener(
     'pointerdown',
     (e) => {
       hoverEvent = null
-      if (e.isPrimary) settle()
-      if (!e.isPrimary || e.button !== 0) return cancel()
+      if (e.isPrimary) {
+        nav.clear()
+        clearTimeout(pinTimer)
+        browse = !!w && input.browse?.() !== false && !canSculpt() && opt.aimHeight == null
+        primaryEdit = false
+      }
+      if (
+        !e.isPrimary ||
+        e.button !== 0 ||
+        (e.pointerType === 'mouse' && (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey))
+      )
+        return cancel()
       drag = [e.clientX, e.clientY]
       gesture = false
       aimStart = opt.aimHeight
       if (canSculpt()) stroke = { id: e.pointerId, step: Number(opt.step) || 0.25, delta: 0 }
       else if (aimStart == null && input.wants?.()) capturing = input.begin?.(aim(e, !!opt.painting), e)
-      controls()
+      primaryEdit = !!(stroke || aimStart != null || capturing)
     },
     true,
   )
@@ -490,30 +534,89 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     }
     const held = capturing
     drag = capturing = null
-    controls()
+    if (browse && (!held || (held.kind === 'drag' && !gesture))) return
     if (held) {
       input.end?.(held, aim(e, held.kind !== 'aim' && (gesture || held.kind === 'brush')), gesture, e)
       return
     }
     if (!gesture && e.button === 0) tap(aim(e))
   })
-  orbit.addEventListener('start', () => {
-    framed = false
-    interactions = 1
+  const stopInput = attachInput(canvas, {
+    getConfig: () => ({
+      enabled: !!w && input.enabled?.() !== false,
+      browse,
+      device: navPrefs.device,
+      reversePad: navPrefs.reversePad,
+    }),
+    onRepeat: () => clearTimeout(pinTimer),
+    onCancel: () => {
+      settle()
+      cancel()
+    },
+    onInput: (message) => {
+      let { source } = message
+      if (primaryEdit && ['left', 'one', 'ctrl', 'shift', 'alt'].includes(source)) return
+      if (!panning) source = { one: 'two', two: 'one', left: 'right', right: 'left' }[source] || source
+      if (nav.input({ ...message, source })) {
+        clearTimeout(pinTimer)
+        framed = false
+      }
+    },
+    onTap: ({ fingers, x, y, hold, count, family }) => {
+      if (!browse || !w || input.browse?.() === false) return
+      clearTimeout(pinTimer)
+      if (fingers === 1 && count === 2) return release()
+      if (count === 2) return
+      const hit = aim({ clientX: x, clientY: y, pointerType: family })
+      if (hold || fingers > 1) {
+        cancel()
+        return input.menu?.(hit, fingers, hold)
+      }
+      if (!hit) return
+      // Keep a second contact available for a double-tap without turning
+      // the camera or inadvertently arming a marker on the first tap.
+      const world = w.id
+      const object = hit.item
+      const picked = object && input.immediate?.()
+      if (picked) tap(hit)
+      pinTimer = setTimeout(() => {
+        if (w?.id !== world || input.browse?.() === false || input.enabled?.() === false) return
+        if (object && !itemsByID.has(object.id)) return
+        if (hit.cell?.id && !cellsByID.has(hit.cell.id)) return
+        const target = object
+          ? vec(
+              itemsByID.get(object.id),
+              Math.max(0.04, Math.min(0.6 * (object.scale || 1), Math.abs(hit.point.y - object.y))),
+            )
+          : hit.point
+        const distance = cam.position.distanceTo(target)
+        if (distance > nav.maxDistance) cameraRange(distance)
+        if (nav.pin(target)) {
+          framed = false
+          changed()
+        }
+        if (!picked) tap(hit)
+      }, 290)
+    },
   })
-  orbit.addEventListener('end', () => {
-    if (interactions) sendCam(snap())
-    interactions = 0
+  const canKey = () => !!w && input.enabled?.() !== false && input.canKey?.() !== false
+  const movement = /^(Key[WASDQEJL]|Arrow(Up|Down|Left|Right)|Equal|Minus|Numpad(Add|Subtract))$/
+  document.addEventListener('keydown', (e) => {
+    if (
+      !canKey() ||
+      e.defaultPrevented ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.target.closest?.('input,textarea,select,[contenteditable]')
+    )
+      return
+    if (movement.test(e.code)) {
+      e.preventDefault()
+      clearTimeout(pinTimer)
+      keys.add(e.code)
+    } else if (/^(Alt|Shift)(Left|Right)$/.test(e.code)) keys.add(e.code)
   })
-  orbit.addEventListener('change', () => {
-    arranged = false
-    dirty = true
-    let n = performance.now()
-    if (interactions && n - prevMove > 110) {
-      prevMove = n
-      sendCam(snap())
-    }
-  })
+  document.addEventListener('keyup', (e) => keys.delete(e.code))
   // Leaving a session must discard its geometry and labels, including any
   // cached private items. Keep the WebGL context for the next world.
   function clear() {
@@ -522,8 +625,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     tiny = []
     for (const map of [falling, followers, effectAnchors, rings]) map.clear()
     interactions = 0
-    cancel()
-    orbit.enabled = false
+    stopInput()
     trace()
     readDistance.hidden = true
     readDistance.textContent = ''
@@ -545,7 +647,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     gl.clear()
   }
   function show(world, resolve, settings) {
-    orbit.enabled = true
+    if (w?.id !== world.id) settle()
     if (w?.id !== world.id || w?.rev !== world.rev || (!settings.aiming && !capturing)) trace()
     get = resolve
     opt = settings
@@ -853,7 +955,6 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     arranged = false
     if (!opt.aiming && !capturing) trace()
 
-    controls()
     const key = canSculpt() ? JSON.stringify([w.id, opt.cells, opt.step]) : null
     if (stroke && key !== selectionKey) cancel()
     selectionKey = key
@@ -1046,7 +1147,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       liftPreview ||
       opt.activePick ||
       itemsByID.get(opt.selected) ||
-      (opt.cut && opt.waterView === 'under' ? terrain.userData.diveTarget(orbit.target) : orbit.target)
+      (opt.cut && opt.waterView === 'under' ? terrain.userData.diveTarget(nav.target) : nav.target)
     const target = vec(f, f.cellId ? 0.02 : 0.35)
     const distance = cam.position.distanceTo(target)
     const r =
@@ -1058,7 +1159,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     const inWindow = r && sceneryWindow(f, cam.position, radius)
     terrain.userData.setFocus?.(opt.cut ? f : null, radius, cam.position, opt.shownSet)
     dense.frame(cam, canvas.clientHeight, opt, r, inWindow)
-    const distanceToMap = cam.position.distanceTo(orbit.target)
+    const distanceToMap = cam.position.distanceTo(nav.target)
     scene.fog.density =
       opt.waterView === 'under'
         ? Math.min(fogStrength, (0.42 + 0.35 * (1 - (opt.waterClarity ?? 0.65))) / Math.max(1, distanceToMap))
@@ -1095,7 +1196,22 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   function frame(ms) {
     requestAnimationFrame(frame)
     if (!terrain || document.hidden) return
-    orbit.update()
+    const dt = Math.min(100, ms - prevTick) || 16
+    prevTick = ms
+    if (keys.size && !canKey()) keys.clear()
+    const keyed = keys.size && nav.key(keys, dt)
+    if (nav.tick(dt) || keyed) {
+      framed = arranged = false
+      dirty = true
+      interactions = 1
+      if (ms - prevMove > 110) {
+        prevMove = ms
+        sendCam(snap())
+      }
+    } else if (interactions) {
+      interactions = 0
+      sendCam(snap())
+    }
     if (ms - prevFrame < (opt.quality === 'low' ? 32 : 16) - 1) return
     if (falling.size) animateFalls(ms)
     if (
@@ -1106,7 +1222,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     prevFrame = ms
     if (dirty) {
       arrange()
-      const overview = cam.position.distanceTo(orbit.target) > 74 && w.items.length > 320
+      const overview = cam.position.distanceTo(nav.target) > 74 && w.items.length > 320
       if (!readDistance.hidden) {
         const v = project(readDistance.pos)
         readDistance.style.left = v.x + 'px'
@@ -1130,7 +1246,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         } else a.style.left = pct + '%'
         a.style.top = (1 - p.y) * 50 + '%'
       }
-      document.documentElement.style.setProperty('--bearing', orbit.getAzimuthalAngle() + 'rad')
+      document.documentElement.style.setProperty('--bearing', nav.yaw - nav.roll + 'rad')
     }
     terrain.userData.tick?.(opt.reducedMotion ? 0 : ms / 1000)
     gl.render(scene, cam)
@@ -1156,7 +1272,10 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     trace,
     transform,
     project,
-    cancel,
+    cancel: stopInput,
+    navigation,
+    release,
+    level,
     ghostSide(dx, dz) {
       if (selection) {
         selection.position.x = dx
@@ -1192,15 +1311,14 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     pan(v) {
       canvas.setAttribute(
         'aria-label',
-        '3D battle map. Drag to ' +
-          (v ? 'pan' : 'orbit') +
-          ', two fingers or right-drag to ' +
-          (v ? 'orbit' : 'pan') +
-          ', pinch to zoom and tap to select.',
+        '3D battle map. ' +
+          (v
+            ? 'Drag to move. Two fingers or right-drag to look.'
+            : 'Drag to look. Two fingers or right-drag to move.') +
+          ' Tap to pin, double-tap to release. Wheel rolls.',
       )
       if (panning !== v) settle()
       panning = v
-      controls()
     },
     shot() {
       arrange()

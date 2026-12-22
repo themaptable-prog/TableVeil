@@ -33,6 +33,7 @@ window.session=new Session(reg,{
    session.publish()
    return true
  },
+ camera:cam=>{window.screenCamera=cam},
  closed:result=>{window.closedView=result},
  note:s=>notes.push(s)
 })
@@ -110,6 +111,20 @@ with sync_playwright() as pw:
         player.wait_for_function("session.assigned==='hero'")
         table.wait_for_function("session.remote?.items.some(i=>i.id==='hero')")
         dm.wait_for_function("session.me.caps.publish")
+        # A co-DM's roll and optical zoom must reach the public table intact.
+        view = dict(pos=[4, 6, 5], at=[2, 0, 3], mode="pin", lens=20, roll=-0.32)
+        assert dm.evaluate("v=>session.camera(v)", view)
+        table.wait_for_function("window.screenCamera?.mode==='pin'")
+        assert table.evaluate("screenCamera") == view
+        assert not player.evaluate("v=>session.camera(v)", view)
+        assert not player.evaluate("!!window.screenCamera")
+        for invalid in [dict(lens=0), dict(roll="NaN"), dict(mode="debug")]:
+            assert not host.evaluate("v=>session.camera(v)", {**view, **invalid})
+        legacy = dict(pos=[1, 2, 3], at=[0, 0, 0])
+        assert host.evaluate("v=>session.camera(v)", legacy)
+        table.wait_for_function("window.screenCamera?.pos[0]===1")
+        assert table.evaluate("screenCamera") == legacy
+        print("Shared camera permissions, lens, roll and legacy views passed")
         assert player.evaluate("mark()")
         dm.wait_for_function("session.markers.length===1")
         assert not table.evaluate("session.setPaused(true)||session.requestPause()")

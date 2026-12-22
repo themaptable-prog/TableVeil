@@ -1431,3 +1431,28 @@ input[type='range'] {
     min-height: 64px;
   }
 }
+
+/* The pin replaces the compass in the same slot on narrow screens. */
+#app #map:not([data-mode='pin']) ~ :is(#hud, #panel) .release-pin,
+#app #map[data-mode='pin'] ~ :is(#hud, #panel) .pin-alt {
+  display: none;
+}
+#app .camera-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+#app .camera-status b {
+  color: var(--g);
+  margin-right: auto;
+  font-size: 14px;
+}
+
+@media (max-width: 360px) {
+  #app #panel:has(.camera-status) .panelhead h2 {
+    font-size: 18px;
+    white-space: normal;
+  }
+}

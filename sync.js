@@ -62,7 +62,10 @@ const axes = ['x', 'y', 'z']
 const pos = (p) => (plain(p) && axes.every((k) => numeric(p[k])) ? { x: p.x, y: p.y, z: p.z } : null)
 const cameraOK = (p) =>
   plain(p) &&
-  ['pos', 'at'].every((k) => Array.isArray(p[k]) && p[k].length === 3 && p[k].every((v) => numeric(v, 50000)))
+  ['pos', 'at'].every((k) => Array.isArray(p[k]) && p[k].length === 3 && p[k].every((v) => numeric(v, 50000))) &&
+  (p.mode === undefined || p.mode === 'free' || p.mode === 'pin') &&
+  (p.roll === undefined || numeric(p.roll, Math.PI)) &&
+  (p.lens === undefined || (numeric(p.lens, 110) && p.lens >= 8))
 const blank = () => ({
   id: 'lobby',
   name: 'Waiting for DM',
@@ -1521,6 +1524,7 @@ export class Session {
     if (!cameraOK(v)) return false
     if (this.me) return this.me.role === 'dm' && this.me.caps.tv && this.sendAction({ t: 'camera', cam: v })
     this.cam = { at: [...v.at], pos: [...v.pos] }
+    for (const k of ['mode', 'roll', 'lens']) if (v[k] !== undefined) this.cam[k] = v[k]
     if (!this.blackout)
       for (const m of this.members.values())
         if (m.role === 'table') this.link.send(m.id, { t: 'camera', cam: this.cam })

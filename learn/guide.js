@@ -32,6 +32,7 @@ let prevState,
   tracked,
   input,
   dragStart,
+  lastTap,
   points = [],
   preview,
   motionStart,
@@ -41,6 +42,9 @@ let prevState,
   visible = [],
   ready = false
 const result = (step) => step.effect?.status || step.label
+const isSpread = (s) => s.type === 'pinch' || s.type === 'flight'
+const pairedDrag = (s) => ['orbit', 'roll', 'lens'].includes(s.type)
+const isPress = (s) => ['tap', 'hold', 'double'].includes(s.type)
 const sliderValue = (s, value) => String(value) + (s.effect.cutArea ? '×' : '')
 function card(state) {
   $('badge').lastChild.textContent = state.sessionState ? 'Practice · ' + state.sessionState : 'Practice map'
@@ -274,7 +278,7 @@ function renderSim() {
     }
   } else {
     const label = el('span', null, 'gesture')
-    iconButton(label, step.label, step.type === 'tap' ? 'pointer' : step.type === 'turn' ? 'rotate-cw' : 'hand')
+    iconButton(label, step.label, isPress(step) ? 'pointer' : step.type === 'turn' ? 'rotate-cw' : 'hand')
     tray.append(label)
   }
   $('surface').classList.toggle('active', !tracked)
@@ -287,6 +291,7 @@ function seek(index) {
   elapsed = 0
   touches.clear()
   dragStart = null
+  lastTap = null
   duration = Math.max(3900, Math.min(8800, step.help.length * 43 + 1400))
   prevState = Object.assign({}, topic.initial, ...topic.steps.slice(0, at).map((s) => s.effect))
   state = { ...prevState, ...step.effect }
@@ -304,9 +309,11 @@ function seek(index) {
   preview = null
   motionStart = null
   manualProgress = 0
-  if (['drag', 'turn', 'orbit', 'pinch'].includes(step.type)) {
+  if (step.type === 'drag' || step.type === 'turn' || pairedDrag(step) || isSpread(step)) {
     const keys = Object.keys(step.effect).filter(
-      (k) => k.endsWith('At') || ['panX', 'panY', 'pitch', 'angleCam', 'turn', 'groupTurn', 'zoom'].includes(k),
+      (k) =>
+        k.endsWith('At') ||
+        ['panX', 'panY', 'panZ', 'pitch', 'angleCam', 'cameraRoll', 'turn', 'groupTurn', 'zoom', 'range'].includes(k),
     )
     if (keys.length) preview = Object.fromEntries(keys.map((k) => [k, step.effect[k]]))
   }
@@ -323,6 +330,11 @@ function promptFor(s) {
   if (s.type === 'text') return 'Type “' + s.value + '”'
   if (s.type === 'button' || s.type === 'roster') return 'Press the highlighted control'
   if (s.type === 'tap') return 'Tap inside the ring'
+  if (s.type === 'double') return 'Double-tap inside the ring'
+  if (s.type === 'hold') return 'Hold inside the ring for 0.52 s'
+  if (s.type === 'flight') return 'Spread two fingers or press +'
+  if (s.type === 'roll') return 'Slide two fingers or turn the wheel'
+  if (s.type === 'lens') return 'Slide two fingers up or right-drag left'
   if (s.type === 'pinch') return 'Spread two fingers or scroll'
   if (s.type === 'orbit') return 'Two fingers or right-drag'
   return 'Drag along the trail'
@@ -416,12 +428,18 @@ function paths() {
     mid[0] = centre[0]
     mid[1] = centre[1] - radius * 2
   }
-  if (step.type === 'pinch') {
+  if (isSpread(step)) {
     a = [w * 0.5 + 14, h * 0.5]
     b = [w * 0.5 + Math.min(90, w * 0.26), h * 0.5]
   }
   const d = step.type === 'turn' ? ' Q' + mid.join(' ') + ' ' : ' L'
-  const side = step.type === 'pinch' ? [w - a[0], a[1]] : step.type === 'orbit' ? [a[0] + 8, a[1] - 37] : null
+  const side = isSpread(step)
+    ? [w - a[0], a[1]]
+    : pairedDrag(step)
+      ? step.type === 'lens'
+        ? [a[0] + 40, a[1]]
+        : [a[0] + 8, a[1] - 37]
+      : null
   if (!applied) $('path').setAttribute('d', 'M' + a.join(' ') + d + b.join(' '))
   return [a, b, mid, side]
 }
@@ -445,7 +463,7 @@ function visual(t) {
   $('other').hidden = true
   $('trail').style.display = !show || tracked ? 'none' : ''
   $('start').hidden = !show || !!tracked
-  $('destination').hidden = !show || !!tracked || step.type === 'tap'
+  $('destination').hidden = !show || !!tracked || isPress(step)
   if (!show) return
   const stepProgress = ease(norm((t - 0.12) / 0.39))
   const sr = $('stage').getBoundingClientRect(),
@@ -481,10 +499,16 @@ function visual(t) {
     locate($('pointer'), x + area.left - sr.left, y + area.top - sr.top)
     if (side && pointer) {
       $('other').hidden = false
-      locate($('other'), side[0] + (x - a[0]) * (step.type === 'pinch' ? -1 : 1), side[1] + area.top - sr.top)
+      locate(
+        $('other'),
+        side[0] + (x - a[0]) * (isSpread(step) ? -1 : 1) + area.left - sr.left,
+        side[1] + y - a[1] + area.top - sr.top,
+      )
     }
   }
-  $('pointer').style.scale = String(t > 0.4 && t < 0.55 ? 0.83 : 1)
+  const pressed =
+    (step.type === 'double' && t > 0.31 && t < 0.37) || (t > (step.type === 'hold' ? 0.22 : 0.4) && t < 0.55)
+  $('pointer').style.scale = String(pressed ? 0.83 : 1)
 }
 const lerp = (a, b, k) => a + (b - a) * k
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1])
@@ -501,7 +525,7 @@ surface.addEventListener('pointerdown', (e) => {
   touches.set(e.pointerId, p)
   if (!dragStart) {
     manualProgress = 0
-    dragStart = { id: e.pointerId, pos: p, button: e.button, peak: 1 }
+    dragStart = { id: e.pointerId, pos: p, button: e.button, peak: 1, time: e.timeStamp }
   }
   dragStart.peak = Math.max(dragStart.peak, touches.size)
   if (touches.size === 2) dragStart.span = distance(...touches.values())
@@ -517,7 +541,7 @@ surface.addEventListener('pointermove', (e) => {
       visual(0)
     }
   }
-  if (step.type === 'pinch' && touches.size === 2 && distance(...touches.values()) > dragStart.span + 25) {
+  if (isSpread(step) && touches.size === 2 && distance(...touches.values()) > dragStart.span + 25) {
     commit()
     dragStart = null
     touches.clear()
@@ -533,14 +557,21 @@ surface.addEventListener('pointerup', (e) => {
     distance(dragStart.pos, a) < 50 &&
     distance(p, b) < 50 &&
     distance(p, dragStart.pos) > Math.max(9, distance(a, b) * 0.4)
-  const ok =
-    step.type === 'tap'
-      ? tap
-      : step.type === 'pinch'
-        ? false
-        : step.type === 'orbit'
-          ? (dragStart.button === 2 || dragStart.peak >= 2) && drag
-          : drag
+  let ok = drag
+  if (step.type === 'tap') ok = tap
+  if (step.type === 'hold') ok = tap && e.timeStamp - dragStart.time >= 520
+  if (step.type === 'double') {
+    ok = tap && lastTap !== null && e.timeStamp - lastTap < 290
+    lastTap = tap ? e.timeStamp : null
+  }
+  if (isSpread(step)) ok = false
+  if (pairedDrag(step)) {
+    ok = dragStart.peak >= 2 && drag
+    if (dragStart.button === 2) {
+      if (step.type === 'orbit') ok = drag
+      if (step.type === 'lens') ok = distance(dragStart.pos, a) < 50 && dragStart.pos[0] - p[0] > 26
+    }
+  }
   dragStart = null
   if (ok) commit()
   else {
@@ -554,10 +585,16 @@ surface.addEventListener('pointercancel', () => {
   visual(norm(elapsed / duration))
 })
 surface.onwheel = (e) => {
-  if (step.type === 'pinch' && !applied) {
-    e.preventDefault()
+  if (tracked || applied || finished) return
+  if (!isSpread(step) && !pairedDrag(step)) return
+  e.preventDefault()
+  if (
+    step.type === 'pinch' ||
+    (step.type === 'flight' && e.ctrlKey && e.deltaY < 0) ||
+    (!e.ctrlKey && (step.type === 'roll' || (step.type === 'orbit' && e.deltaX) || (step.type === 'lens' && e.deltaY)))
+  )
     commit()
-  }
+  else hint(promptFor(step))
 }
 function play() {
   if (finished) {
@@ -597,6 +634,19 @@ mobile.addEventListener('change', () => menu(false))
 window.addEventListener('hashchange', route)
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') menu(false)
+  if (
+    step.type === 'flight' &&
+    !e.target.closest('input') &&
+    !applied &&
+    $('shade').hidden &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    ['+', '='].includes(e.key)
+  ) {
+    e.preventDefault()
+    commit()
+    return
+  }
   if (e.target.closest('input,button,a') || !$('shade').hidden) return
   if (
     topic.id === 'keys' &&

@@ -290,7 +290,8 @@ export function createStage(canvas) {
   const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' })
   renderer.setPixelRatio(Math.min(1.5, devicePixelRatio || 1))
   const scene = new T.Scene(),
-    camera = new T.OrthographicCamera(-4, 4, 4, -4, 0.05, 260),
+    ortho = new T.OrthographicCamera(-4, 4, 4, -4, 0.05, 260),
+    perspective = new T.PerspectiveCamera(36, 1, 0.05, 260),
     scenery = district(scene)
   const sun = new T.DirectionalLight('#ffedcf', 2),
     hemi = new T.HemisphereLight('#fffbe5', '#abc1c9', 1.72),
@@ -302,7 +303,8 @@ export function createStage(canvas) {
     tags = [],
     markers = new T.Group()
   scene.add(markers)
-  let world,
+  let camera = ortho,
+    world,
     valley,
     ground,
     terrainKey,
@@ -597,6 +599,21 @@ export function createStage(canvas) {
     const angle = value('angleCam', close ? 0.35 : 0.37),
       pitch = value('pitch', close ? 0.3 : 0.7)
     const focus = new T.Vector3(value('panX', 0), value('panY', close ? 0.63 : 0.37), value('panZ', 0))
+    const aspect = width / height
+    // In the camera lessons, flight changes distance and zoom changes the lens.
+    // Other lessons retain their orthographic framing for precise target rings.
+    camera = state.perspective ? perspective : ortho
+    let distance = state.valley ? 125 : kind === 'world' ? 48 : 18
+    if (state.perspective) {
+      camera.aspect = aspect
+      camera.zoom = 1 / value('zoom', 1)
+      distance = (Math.max(8.85 / aspect, 6.7) * value('range', 1)) / (2 * Math.tan(Math.PI / 10))
+    } else {
+      const span =
+        (state.valley ? Math.max(110, 110 * aspect) : Math.max(close ? 3.45 : 8.85, (close ? 3.15 : 6.7) * aspect)) *
+        value('zoom', 1)
+      Object.assign(camera, { left: -span / 2, right: span / 2, top: span / aspect / 2, bottom: -span / aspect / 2 })
+    }
     camera.position
       .copy(focus)
       .add(
@@ -604,14 +621,10 @@ export function createStage(canvas) {
           Math.sin(angle) * Math.cos(pitch),
           Math.sin(pitch),
           Math.cos(angle) * Math.cos(pitch),
-        ).multiplyScalar(state.valley ? 125 : kind === 'world' ? 48 : 18),
+        ).multiplyScalar(distance),
       )
     camera.lookAt(focus)
-    const aspect = width / height,
-      span =
-        (state.valley ? Math.max(110, 110 * aspect) : Math.max(close ? 3.45 : 8.85, (close ? 3.15 : 6.7) * aspect)) *
-        value('zoom', 1)
-    Object.assign(camera, { left: -span / 2, right: span / 2, top: span / aspect / 2, bottom: -span / aspect / 2 })
+    camera.rotateZ(value('cameraRoll', 0))
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld(true)
     if (state.valley) scenery.frame(camera, height, { quality: 'low' })

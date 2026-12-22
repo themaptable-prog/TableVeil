@@ -1,6 +1,6 @@
 # TableVeil
 
-**v2026.12.22.6** · 45 world templates · 2,794 catalogue entries · 22 building plans · 128 guided demonstrations
+**v2026.12.23.1** · 45 world templates · 2,794 catalogue entries · 22 building plans · 128 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice, turns and rules.
 
@@ -14,7 +14,7 @@ Already have a site link? Start with [device setup](#prepare-each-device), then 
 
 ## Publish to GitHub Pages
 
-1. Unpack the complete release into your Pages branch. Place `index.html` at the root. Preserve subfolders, `.nojekyll`, `.gitattributes`, `sw.js` and `release.json`.
+1. Unpack a complete release into your Pages branch. For a changed-files update, unpack it over the previous build and follow its deletion list. Keep unchanged files. Place `index.html` at the root. Preserve subfolders, `.nojekyll`, `.gitattributes`, `sw.js` and `release.json`.
 2. Commit and push. In the repository, open **Settings → Pages**, choose **Deploy from a branch**, select the branch and **/(root)**, then save.
 3. Open the published HTTPS address in Chrome, for example `https://YOUR-NAME.github.io/YOUR-REPO/`. The developer editor is at `./studio/` and the practice area is at `./learn/`. All three use bundled dependencies.
 4. Send everyone the same site address. GitHub Pages serves the application. Worlds, character galleries and design libraries stay in browser storage. Live changes travel through the host's session.
@@ -23,7 +23,7 @@ Already have a site link? Start with [device setup](#prepare-each-device), then 
 
 ### Upgrading alongside Queuevid
 
-The separate installation identities introduced in v2026.12.22.3 are preserved. Keep Queuevid installed. Dismiss any Chrome prompt offering to replace it. Publish this entire release in the existing TableVeil repository. On a device that has opened the older version, visit TableVeil in a regular Chrome tab, then choose **Menu → Install & updates → Check for updates**. Save any work, close other TableVeil and Studio tabs and use **Restart & update**. Confirm the version is **v2026.12.22.6** or newer before installing. The Chrome prompt should name TableVeil. Leave site data intact so browsers retain saved worlds and libraries.
+The separate installation identities introduced in v2026.12.22.3 are preserved. Keep Queuevid installed. Dismiss any Chrome prompt offering to replace it. Apply this update in the existing TableVeil repository. On a device that has opened the older version, visit TableVeil in a regular Chrome tab, then choose **Menu → Install & updates → Check for updates**. Save any work, close other TableVeil and Studio tabs and use **Restart & update**. Confirm the version is **v2026.12.23.1** or newer before installing. The Chrome prompt should name TableVeil. Leave site data intact so browsers retain saved worlds and libraries.
 
 The two manifests inherit their install IDs from their directory-specific launch URLs. Under the standard Pages path these are `/TableVeil/` and `/TableVeil/studio/`. An explicit manifest `"id": "./"` would assign both to the domain root, including when other repositories have their own scopes. Keep the project path, spelling and case stable when updating.
 
@@ -74,7 +74,28 @@ The last view lives in the current tab’s memory. A waiting player, a blanked t
 
 ## Build and run an encounter
 
-Drag empty space with one finger or the left mouse button to pan. Move two fingers together or right-drag to orbit. Pinch or scroll to zoom. **Menu → Display → Swap controls** reverses pan and orbit on this device. Use **Frame map** to recover the view. Tap the layers button on the right to toggle camera cutaway. The flag button hides or restores markers locally. These controls leave the character's actual sight unchanged.
+### Move the 3D camera
+
+Start in **Free**. In **Move** or **Play**, tap or click a visible piece or surface to select it and pin the camera. Drag on empty space to orbit your selection. Hold for just over half a second to inspect it. Double-tap or double-click to return to free movement and restore the free lens. Building, moving selected pieces and aiming markers keep their own gestures. [Practise free and pinned movement](learn/#camera).
+
+| Input | Free | Pinned |
+| --- | --- | --- |
+| One finger, left mouse drag or trackpad click-drag | Move sideways or walk at the current height | Orbit sideways or vertically |
+| Two fingers sliding together, or trackpad scrolling | Pan left or right and tilt up or down | Roll sideways. Slide up to zoom in or down to zoom out. |
+| Spread or pinch on touch or trackpad | Fly forwards or backwards along the viewing direction | Pinch is off |
+| Right mouse drag | Pan and tilt | Left zooms in, right zooms out. Drag vertically to change height. |
+| Mouse wheel | Roll | Roll |
+| Three fingers, vertical drag on touch | Raise or lower the camera | No action |
+| Middle mouse drag, vertical | Raise or lower the camera | Raise or lower the camera |
+| **+ / −** | Fly forwards or backwards | Zoom in or out |
+
+**Keyboard.** In free mode, use **WASD** to move and the arrow keys to look around. While pinned, both sets orbit. **E / Q** raise and lower the camera. **J / L** roll the view.
+
+**Trackpads.** Use **Menu → Display → Camera controls → Desktop input**. Try **Auto** first. Choose **Trackpad** if two-finger scrolling rolls the view, or **Mouse** if the wheel moves it. Use **Reverse scroll** if needed. Browsers provide pointer and scroll events, so one-finger movement needs a click-drag. Pinch depends on the browser and operating system passing that gesture to TableVeil. Use **+ / −** if pinch is unavailable. [Practise trackpad controls](learn/#swap).
+
+**Tuning.** Camera rates use input distance and speed. Opening a panel or changing the lens leaves the movement rates alone. Adjust base speeds in **Camera controls**. **Swap controls** exchanges the one- and two-finger drag actions and the left and right mouse buttons. The 2D world editor and model previews have their own controls.
+
+Use **Frame map** to recover the view. Tap the layers button on the right to toggle camera cutaway. The flag button hides or restores markers locally. These controls leave the character's actual sight unchanged.
 
 **Worlds** opens from the world name or menu. Choose **New world**, pick a grid size and select an arena or **Blank grid**. Set **Feet per grid** here. A blank grid needs a publicly placed hero before players can see it. Try the Sunken library, Lantern reef, Sky harbour or Goldrush tunnels. All their components remain editable. On slower phones, choose **Low** detail, turn on **Still effects** and start with a smaller grid.
 
@@ -90,7 +111,7 @@ Drag empty space with one finger or the left mouse button to pan. Move two finge
 
 ### Try a larger map
 
-On **Home**, tap the **Copperleaf Valley** demo to create an editable copy. It has 100 × 100 squares, 13 terrain heights, a separate water level and 5,200 pieces anchored on distinct squares. The initial view frames the village. Use **Top-down view** for the whole valley, then zoom in to explore the orchard, crossings and outposts. The renderer batches repeated scenery and varies the detail with distance. Frame rate and memory use depend on the device.
+On **Home**, tap the **Copperleaf Valley** demo to create an editable copy. It has 100 × 100 squares, 13 terrain heights, a separate water level and 5,200 pieces anchored on distinct squares. The initial view frames the village. Use **Top-down view** for the whole valley, then fly closer to explore the orchard, crossings and outposts. The renderer batches repeated scenery and varies the detail with distance. Frame rate and memory use depend on the device.
 
 **New world → 1,000 squares** makes a 40 × 25 blank grid. Choose **10 × 10 → Blank grid** for 100 squares or **100 × 100 → Blank grid** for an empty map the size of the valley. The valley demo always uses its own dimensions.
 
@@ -209,7 +230,7 @@ Many entries share a base model. The props include 100 shapes with ten variants 
 Before committing runtime changes, run the Python 3 script from the app folder. This example prepares the fifth release on 22 December 2026.
 
 ```sh
-python3 make_release.py v2026.12.22.6
+python3 make_release.py v2026.12.23.1
 ```
 
 Use `vYYYY.MM.DD.N`. Running `python3 make_release.py --next` increments the build for the current Sydney date and restarts at `1` on a new day. This option requires Python 3.9 or later with time zone data. Omitting the argument keeps the current version. Publish `pwa.js`, `sw.js`, `release.json` and all changed files together. The offline installer checks exact file bytes. Avoid post-build rewriting.
@@ -236,6 +257,7 @@ python3 tests/district.py
 python3 tests/builder.py
 python3 tests/gestures.py
 python3 tests/controls.py
+python3 tests/camera.py
 python3 tests/cut_area.py
 python3 tests/turns.py
 python3 tests/session.py

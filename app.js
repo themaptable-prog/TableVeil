@@ -259,6 +259,18 @@ const view = createView(
       openSheet('inspect')
       panel.querySelector('[data-f=anchorMode]')?.scrollIntoView({ block: 'center' })
     },
+    enabled: () => !onStage && curtain.hidden && !editor,
+    canKey: () => !sheet && !document.querySelector('dialog[open], #tv-portraits'),
+    browse: () =>
+      !onStage &&
+      curtain.hidden &&
+      (frozen() ||
+        display ||
+        hiddenHud ||
+        role() === 'table' ||
+        (mode !== 'Build' && tool === 'select' && !multi && !queue && !painting && !ghostMark)),
+    immediate: () => mode === 'Move' && canInteract(),
+    menu: cameraMenu,
     wants: () => pointerActions.wants(),
     begin: (...args) => pointerActions.begin(...args),
     move: (...args) => pointerActions.move(...args),
@@ -269,6 +281,7 @@ const view = createView(
 )
 pan = opts.panFirst !== false
 view.pan(pan)
+opts.camera = view.navigation(opts.camera)
 const session = new Session(registry, {
   world: () => local,
   commit,
@@ -679,7 +692,8 @@ function frozenHud() {
     ib('backstage', 'house', 'Home') +
     '</div>' +
     '<div class="rightbar float">' +
-    ib('top', 'compass', 'Top view') +
+    ib('cameraFree', 'pin-off', 'Release camera pin', 'release-pin sel') +
+    ib('top', 'compass', 'Top view', 'pin-alt') +
     ib('in', 'plus', 'Zoom in') +
     ib('out', 'minus', 'Zoom out') +
     ib('home', 'focus', 'Frame map') +
@@ -2971,6 +2985,7 @@ function updateHud() {
             ib('cut', 'layers', 'Cutaway', tag(opts.cut)) +
             waterAction() +
             ib('cutSettings', 'settings-2', 'Cutaway settings') +
+            ib('camera', 'camera', 'Camera controls') +
             '<a href="./learn/?role=table" target="_blank" rel="noopener" class="icon" aria-label="Table walkthrough">' +
             I('circle-play') +
             '</a></div>'
@@ -3072,7 +3087,8 @@ function updateHud() {
       ib('settings', 'settings-2', 'View settings') +
       '</div>' +
       '<div class="rightbar float">' +
-      ib('top', 'compass', 'North • top view', 'north') +
+      ib('cameraFree', 'pin-off', 'Release camera pin', 'release-pin sel') +
+      ib('top', 'compass', 'North • top view', 'north pin-alt') +
       sep +
       ib('in', 'plus', 'Zoom in') +
       ib('out', 'minus', 'Zoom out') +
@@ -3154,6 +3170,7 @@ function lessonButton(name) {
     session: host() ? 'host' : 'join',
     light: can('build') ? 'sun' : 'detail',
     settings: 'camera',
+    camera: 'camera',
     cast: 'display',
     inspect: 'details',
     roster: mode === 'Play' ? 'visible-roster' : 'roster',
@@ -3481,6 +3498,111 @@ function updateItem(values, label = 'Edit piece', id = selected) {
     }
   })
 }
+// A hold acts on the existing selection. It never opens a private editor
+// in a player projection, at the table or while a session is paused.
+function cameraMenu(hit, fingers, hold) {
+  if (onStage || locked || display || !curtain.hidden) return
+  if (canInteract()) {
+    if (fingers === 2 && hold) return openSheet('settings')
+    if (fingers === 3 && !hold) return openSheet('roster')
+    if (fingers === 1) {
+      if (!activePick && !item() && hit) {
+        if (hit.item && mode === 'Move') pickPiece(hit.item)
+        else {
+          rememberPick(hit)
+          markAndShow()
+        }
+      }
+      if (mode === 'Move' && item() && can('move')) return openSheet('inspect')
+    }
+  }
+  openSheet('camera')
+}
+function cameraPanel() {
+  const c = opts.camera
+  const speed = (key, label, min = 0.1, max = 3, step = 0.05) => range('nav.' + key, label, c[key], min, max, step)
+  const picked = activePick && !display && role() !== 'table' && !locked
+  const one = pan ? 'One finger' : 'Two fingers',
+    two = pan ? 'Two fingers' : 'One finger'
+  const left = pan ? 'Left' : 'Right',
+    right = pan ? 'Right' : 'Left'
+  return (
+    (picked
+      ? sub('Selection') +
+        hint(pickText()) +
+        (canInteract() && mode === 'Play' && ownHero() ? row(btn('markLast', 'map-pin', 'Mark here')) : '')
+      : '') +
+    '<div class="camera-status"><b class="pin-alt">Free movement</b><b class="release-pin">Pinned</b>' +
+    btn('cameraFree', 'pin-off', 'Release pin', 'release-pin sel') +
+    btn('cameraLevel', 'compass', 'Level roll') +
+    '</div>' +
+    hint(
+      'Tap a surface or piece to pin it. Double-tap to return to free movement and reset the lens. Hold for selection controls. When building, placing or aiming a marker, use the gold pin button to release the camera.',
+    ) +
+    sub('Desktop input') +
+    select(
+      'nav.device',
+      'Device',
+      [
+        ['auto', 'Auto'],
+        ['mouse', 'Mouse'],
+        ['trackpad', 'Trackpad'],
+      ],
+      c.device,
+    ) +
+    hint(
+      'Auto estimates the device from scrolling. Choose Trackpad for phone gestures from the first click-drag, or Mouse to always roll with the wheel.',
+    ) +
+    row(btn('cameraReverse', 'chevrons-up-down', 'Reverse scroll', tag(c.reversePad))) +
+    sub('Sensitivity') +
+    speed('touchGain', 'Touch ×') +
+    speed('padGain', 'Trackpad ×') +
+    speed('mouseGain', 'Mouse ×') +
+    sub('Motion') +
+    speed('unit', 'Move · grids / 100 px', 0.1, 6, 0.1) +
+    speed('rotate', 'Turn · degrees / 100 px', 2, 90, 1) +
+    speed('rollGain', 'Roll ×') +
+    speed('zoomGain', 'Pinned zoom ×') +
+    speed('refSpeed', 'Reference speed · px/s', 50, 1000, 10) +
+    hint(
+      'Lower reference speeds give a faster response to quick walks and pinches. Distance and zoom never scale your drag.',
+    ) +
+    speed('damping', 'Smoothing · ms', 0, 200, 5) +
+    speed('freeLens', 'Free field of view · °', 20, 90, 1) +
+    speed('keyMove', 'Keys · grids / s', 0.5, 20, 0.5) +
+    speed('keyTurn', 'Keys · degrees / s', 5, 180, 5) +
+    full(
+      'cameraReset',
+      'rotate-ccw',
+      'Restore camera defaults',
+      'Reset input, rates, smoothing and lens on this device',
+    ) +
+    sub('Phone and trackpad') +
+    hint(
+      one +
+        ' to move, ' +
+        two.toLowerCase() +
+        ' to look. Pinch to fly. Three fingers adjust height on a touchscreen. On a trackpad, click-drag for one finger and scroll for two.',
+    ) +
+    hint(
+      'Pinned · ' +
+        one.toLowerCase() +
+        ' to orbit. ' +
+        two +
+        ' across to roll, up to zoom in or down to zoom out. Pinch is off.',
+    ) +
+    sub('Mouse and keyboard') +
+    hint(
+      left +
+        ' drag to move or orbit. ' +
+        right +
+        ' drag to look or, when pinned, slide left to zoom in and right to zoom out. Drag vertically with that button to adjust pinned height. Wheel to roll. Middle drag to lift. Alt-drag to fly.',
+    ) +
+    hint(
+      'WASD to move or orbit. Arrows to look. Q and E adjust height. J and L roll. Use + and − to fly or zoom. Shift speeds up, Alt slows down.',
+    )
+  )
+}
 function contents(s) {
   let i = item(),
     d = i && get(i.asset, i.pin),
@@ -3570,7 +3692,7 @@ function contents(s) {
         guideLink() +
           sub('Explore') +
           hint(
-            'Drag to pan. Use two fingers or right-drag to orbit. Pinch or scroll to zoom. Choose Swap controls in Display to reverse pan and orbit. Tap the compass for overhead and the framing icon to return.',
+            'Drag to walk and truck. Use two fingers or the right button to look around. Pinch to fly. Tap a piece or surface to pin it, then drag to orbit. Double-tap to release. Scroll the mouse wheel to roll. Adjust speeds in View settings → Camera controls.',
           ) +
           sub('Build') +
           hint(
@@ -3657,12 +3779,15 @@ function contents(s) {
           hint('Choose an arena for a new world. Copperleaf Valley always uses 100 × 100 squares.') +
           arenas.map(([n, m, t], idx) => full('arena:' + idx, 'mountain', n, t)).join(''),
       ]
+    case 'camera':
+      return ['Camera controls', cameraPanel()]
     case 'cutSettings':
       return ['Cutaway settings', cutAreaControl()]
     case 'settings':
       return [
         'View settings',
-        select('quality', 'Detail', ['low', 'auto', 'high'], opts.quality) +
+        full('camera', 'camera', 'Camera controls', 'Mouse, trackpad, touch and movement speeds') +
+          select('quality', 'Detail', ['low', 'auto', 'high'], opts.quality) +
           range('grid', 'Grid opacity', opts.grid, 0, 1, 0.05) +
           cutAreaControl() +
           (can('move')
@@ -3686,8 +3811,8 @@ function contents(s) {
           ]) +
           hint(
             pan
-              ? 'Drag or left button pans. Two fingers or the right button orbit.'
-              : 'Drag or left button orbits. Two fingers or the right button pan.',
+              ? 'Drag to move. Two fingers or right-drag to look. Tap to pin, then drag to orbit.'
+              : 'Swapped. Drag to look. Two fingers or right-drag to move. Tap to pin, then use two fingers or right-drag to orbit.',
           ) +
           (dm()
             ? sub('Highlight') +
@@ -4228,7 +4353,7 @@ function lookAtPiece(i) {
   if (!i) return
   clearTimeout(panTimer)
   const span = footprint(i, get)
-  view.look(i, Math.max(8, Math.max(span.width, span.depth) * 3))
+  view.look(i, Math.max(8, Math.max(span.width, span.depth) * 3), true)
 }
 function focusActive() {
   if (!fullDirectory()) return lookAtPiece(shown.items.find((i) => i.id === selected) || pickRow())
@@ -4823,7 +4948,7 @@ function worldReady() {
 }
 function focusDetail(v, dist = 20) {
   const y = sampleAtlas(rendered, v.x, v.z)?.y ?? ground(rendered, v.x, v.z)?.y ?? 0
-  view.look({ x: v.x, z: v.z, y }, dist)
+  view.look({ x: v.x, z: v.z, y }, dist, false)
 }
 function frameLocal(top = false) {
   const a = shown.atlas || shown.zone
@@ -5063,6 +5188,26 @@ async function act(code) {
     i = item(),
     d = i && get(i.asset, i.pin),
     m = session.markers.find((m) => m.id === id)
+  if (sheet === 'camera' && a === 'close') return closeSheet()
+  if (!onStage && !locked && !display && curtain.hidden) {
+    if (a === 'camera') return openSheet('camera')
+    if (a === 'cameraFree') return view.release()
+    if (sheet === 'camera') {
+      if (a === 'expand') return panel.classList.toggle('big')
+      if (a === 'cameraLevel') return view.level()
+      if (a === 'cameraReset' || a === 'cameraReverse') {
+        if (a === 'cameraReset') {
+          opts.panFirst = pan = true
+          view.pan(pan)
+          opts.camera = view.navigation(null)
+          view.level()
+          view.release()
+        } else opts.camera = view.navigation({ reversePad: !opts.camera.reversePad })
+        prefs()
+        return reopen()
+      }
+    }
+  }
   if (role() === 'table' && mayEdit() && session.remote && !session.blackout) {
     if (a === 'cutSettings') return openSheet('cutSettings')
     if (sheet === 'cutSettings' && a === 'close') return closeSheet()
@@ -5647,7 +5792,7 @@ async function act(code) {
       tool = 'select'
       if (viewFloor !== null && item()?.y > viewFloor + 0.1) viewFloor = null
       refresh()
-      view.look(item(), 8)
+      view.look(item(), 8, true)
       view.mark(markOpts())
       return openSheet('inspect')
     case 'move':
@@ -5751,6 +5896,7 @@ async function act(code) {
         view.look(
           shown.items.find((p) => p.id === party),
           11,
+          true,
         )
       return
     case 'ping':
@@ -5779,7 +5925,7 @@ async function act(code) {
       return
     case 'lookmark':
       if (m) {
-        view.look(m.target, 7)
+        view.look(m.target, 7, true)
         closeSheet()
       }
       return
@@ -5905,6 +6051,12 @@ function adjustLift(v) {
 function change(el) {
   let f = el.dataset.f,
     v = el.value
+  if (sheet === 'camera' && f?.startsWith('nav.') && !onStage && !locked && !display) {
+    const key = f.slice(4)
+    opts.camera = view.navigation({ [key]: key === 'device' ? v : +v })
+    prefs()
+    return
+  }
   if (f === 'cutArea' && mayEdit()) {
     opts.cutArea = areaFactor(v)
     view.cutArea(opts.cutArea)
@@ -6082,6 +6234,7 @@ $('app').addEventListener('input', (e) => {
   }
   if (el.dataset.f === 'lift' && ghostMark) adjustLift(+el.value)
   if (el.dataset.f === 'grid') view.grid(+el.value)
+  if (el.dataset.f?.startsWith('nav.')) change(el)
 })
 $('app').addEventListener('change', (e) => change(e.target))
 const run = (a) =>

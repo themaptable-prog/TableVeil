@@ -187,10 +187,11 @@ with sync_playwright() as pw:
             act("home")
             before = js("debug.view.snap()")
             drag((125, 315), (176, 328), button)
-            after = js("debug.view.snap()")
-            assert before["pos"] != after["pos"]
-            assert pan == (before["at"] != after["at"]), (button, pan, before, after)
             p.wait_for_timeout(350)
+            after = js("debug.view.snap()")
+            # Looking turns about the eye in free mode. Truck/walk moves both.
+            assert before["at"] != after["at"]
+            assert pan == (before["pos"] != after["pos"]), (button, pan, before, after)
 
         test_drag("right", False)
         test_drag("left", True)
@@ -218,8 +219,10 @@ with sync_playwright() as pw:
             for i in range(1, 6):
                 touch("touchMove", i * 9)
             touch("touchEnd", 0)
+            p.wait_for_timeout(350)
             after = js("debug.view.snap()")
-            assert before["pos"] != after["pos"]
+            assert before["at"] != after["at"]
+            assert pan == (before["pos"] != after["pos"])
 
             # Multi-touch events can include a small pinch about the pointer between touches.
             # Test orientation independently of the resulting translation.

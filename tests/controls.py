@@ -130,8 +130,14 @@ with sync_playwright() as pw:
         frame()
         assert js("check.item('scout').x===-1 && check.selected==null")
         assert js("check.view.snap().at") != before
+        # A quick walk can take the original target outside the viewport.
+        js("check.view.look({x:0,y:0,z:0},11)")
+        frame()
         p.touchscreen.tap(*point("scout"))
         assert js("check.selected==='scout'")
+        # The first tap selects immediately. Pinning waits for a double-tap.
+        p.wait_for_function("check.view.snap().mode==='pin'")
+        frame()
         shot("quick")
         move(point("scout"), pos(0, 1))
         assert js("check.item('scout').x===0 && check.item('scout').z===1")
@@ -141,6 +147,9 @@ with sync_playwright() as pw:
         frame()
         p.touchscreen.tap(*point("scout"))
         assert js("check.selected==='scout'")
+        # The first tap selects immediately. Pinning waits for a double-tap.
+        p.wait_for_function("check.view.snap().mode==='pin'")
+        frame()
         move(point("second"), pos(3, 1), False)
         assert js("check.item('second').x===2 && check.selected==='scout'")
         print(
