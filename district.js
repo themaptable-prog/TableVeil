@@ -4,7 +4,18 @@ import * as T from './vendor/three.js'
 import { model } from './models.js'
 
 const degrees = Math.PI / 180
-const trees = new Set(['tree', 'oak', 'birch', 'willow', 'pine', 'spruce', 'cedar', 'fruit-tree', 'sapling', 'palm'])
+const trees = new Set([
+  'tree',
+  'oak',
+  'birch',
+  'willow',
+  'pine',
+  'spruce',
+  'cedar',
+  'fruit-tree',
+  'sapling',
+  'palm',
+])
 const evergreens = new Set(['pine', 'spruce', 'cedar'])
 const clumps = new Set([
   'flower',
@@ -72,7 +83,17 @@ function grove(d, bounds, colour) {
     bud(0, 0, 0.49, 0, 0.24, 0.68, green)
     const flowers = new T.Color(['#d66f44', '#d8aa3e', '#5a72a9', '#c7abcb'][d.variant % 4 || 0])
     for (let j = 0; j < 3; j++)
-      bud(Math.sin(2.1 * j) * 0.32, Math.cos(2.1 * j) * 0.32, 0.2, 0.25, 0.71 - j * 0.1, 1 - j * 0.1, flowers, 3, j)
+      bud(
+        Math.sin(2.1 * j) * 0.32,
+        Math.cos(2.1 * j) * 0.32,
+        0.2,
+        0.25,
+        0.71 - j * 0.1,
+        1 - j * 0.1,
+        flowers,
+        3,
+        j,
+      )
   } else if (['fern', 'reed', 'bamboo'].includes(shape)) {
     for (let j = 0; j < 6; j++) {
       let a = j * 1.047,
@@ -268,7 +289,8 @@ export function district(scene) {
     cam.updateMatrixWorld()
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))
     const pixelFocal = cam.fov ? (viewport * 0.5) / Math.tan(cam.fov * degrees * 0.5) : 0
-    const fullSize = opt.quality === 'high' ? 29 : opt.quality === 'low' ? 55 : 40
+    const fullSize =
+      opt.quality === 'ultra' ? 80 : opt.quality === 'high' ? 29 : opt.quality === 'low' ? 55 : 40
     const nearGrid = pixelFocal / fullSize
     visible = detail = 0
     for (const g of groups.values()) {

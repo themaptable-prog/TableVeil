@@ -1,3 +1,9 @@
+import { Organiser } from './organiser.js'
+import { captureSightings } from './encounter.js'
+import { cutDefaults, layerStops, sliceWorld, strata } from './strata.js'
+import { cutRadius } from './cutaway.js'
+import { verticalScreen } from './navigation.js'
+import { cameraButton, cameraTools, bindCameraKey } from './camera-tools.js'
 import { ages as dragonAges } from './fauna.js'
 import { openWorldEditor } from './world-editor.js'
 import { createAtlas, atlasRoster, atlasPatch, atlasEditCopy, atlasWindow, sampleAtlas } from './atlas.js'
@@ -213,6 +219,7 @@ let opts = {
     cursor: false,
     cut: true,
     cutArea: 4,
+    ...cutDefaults,
     instantDrag: false,
     names: true,
     highlights: [],
@@ -226,6 +233,16 @@ try {
   fav = u.fav || []
   recent = u.recent || []
 } catch {}
+const detailOptions = [
+  ['auto', 'Auto'],
+  ['ultra', 'Ultra Low'],
+  ['low', 'Low'],
+  ['balanced', 'Balanced'],
+  ['high', 'High'],
+]
+function detailControl() {
+  return select('quality', '3D detail', detailOptions, opts.quality)
+}
 function prefs() {
   try {
     localStorage.setItem('tableveil.prefs', JSON.stringify({ opts, fav, recent }))
@@ -284,6 +301,7 @@ view.pan(pan)
 opts.camera = view.navigation(opts.camera)
 const session = new Session(registry, {
   world: () => local,
+  saveEncounter: persist,
   commit,
   changed: sessionChanged,
   closed: sessionClosed,
@@ -320,10 +338,87 @@ let lastStatus = 'active',
 const frozen = () => !!inactiveView || session.status !== 'active'
 const mayEdit = () => !onStage && !frozen() && !display && !locked
 const lobby = $('lobby')
+// Highlighting a portrait does not arm placement, change the viewing PC,
+// or drag another user's camera. Only explicit focus/edit actions do more.
+const organiser = new Organiser({
+  get,
+  nameOf,
+  note,
+  host,
+  can,
+  act,
+  updateItem,
+  context: () => ({
+    session,
+    local,
+    base,
+    shown,
+    rendered,
+    party,
+    mode,
+    display,
+    role: role(),
+    dm: dm(),
+    host: host(),
+    frozen: frozen(),
+    quality: opts.quality,
+    restricted: !!display || mode === 'Play',
+    covered: !!sheet,
+    disabled:
+      onStage ||
+      !!editor ||
+      hiddenHud ||
+      !!inactiveView ||
+      !!(session.me && !session.remote) ||
+      display === 'unlock' ||
+      !!((display || role() === 'table') && session.blackout) ||
+      shown.id === 'lobby',
+    epoch: epoch + session.assetEpoch,
+    mapId: display ? null : activePick?.itemId || selected,
+  }),
+  assigned: (i) => Array.from(session.members.values()).some((m) => m.pc === i.id),
+  visible: (eye) => new Set(sightWorld(rendered, get, eye || 'party', null, 'actors').items.map((i) => i.id)),
+  mark: markAndShow,
+  snap: () => view.snap(),
+  restore: (v) => view.setCam(v),
+  follow: (i) => {
+    if (shown.items.some((a) => a.id === i.id)) view.look(i, null, true)
+  },
+  focus: (i) => {
+    const row = shown.items.find((a) => a.id === i.id)
+    if (row) return lookAtPiece(row)
+    if (fullDirectory() && !queue) {
+      distantId = i.id
+      focusActive()
+    }
+  },
+  inspect: (i) => editActor(i, 'inspect'),
+  move: (i) => editActor(i, 'move'),
+  groupMove: (ids) => {
+    if (!fullDirectory() || !can('move') || queue) return note('Finish your move sequence first.')
+    if (!ids.length || ids.some((id) => !shown.items.some((a) => a.id === id)))
+      return note('Select pieces in the loaded area.')
+    organiser.level = 0
+    resetTools()
+    multi = true
+    order = ids
+    beginQueue()
+  },
+})
+function editActor(i, action) {
+  if (!fullDirectory() || queue || !can('move')) return note('Finish your move sequence first.')
+  organiser.level = 0
+  resetTools()
+  pickPiece(i)
+  if (action === 'inspect') openSheet('inspect')
+  else run('move')
+}
 function drawLobby() {
-  lobby.innerHTML = lobbyMarkup(local, worlds, lastSession, arrival, largeWorldIndex)
+  lobby.innerHTML = lobbyMarkup(local, worlds, lastSession, arrival, largeWorldIndex, detailControl())
 }
 function stageVisible(state) {
+  if (state) organiser.reset()
+  if (state) depthRail.hidden = true
   onStage = state
   $('app').classList.toggle('on-stage', state)
   lobby.hidden = !state
@@ -350,7 +445,11 @@ function returnHome() {
   if (locked || display) return
   if (edited && !confirm('Discard this draft and return home?')) return
   if (link.mode !== 'idle') {
-    if (!confirm(host() ? 'End this session for everyone and return home?' : 'Leave this session and return home?'))
+    if (
+      !confirm(
+        host() ? 'End this session for everyone and return home?' : 'Leave this session and return home?',
+      )
+    )
       return
     closingToHome = true
     return link.close()
@@ -393,7 +492,11 @@ function sessionClosed(data) {
   closingToHome = false
   if (locked) return
   lastSession = data.world ? data : null
-  arrival = data.voluntary ? '' : data.revoked ? 'Your access to the session ended.' : data.reason || 'Session ended.'
+  arrival = data.voluntary
+    ? ''
+    : data.revoked
+      ? 'Your access to the session ended.'
+      : data.reason || 'Session ended.'
   goHome()
 }
 function exploreLast() {
@@ -625,7 +728,8 @@ function pickDescription() {
     return states.join(' · ')
   }
   const bed = r.liquid && activePick.face === 'top' && activePick.bed
-  const id = (!bed && r.liquid && activePick.face === 'top' && r.liquid) || r.faces?.[activePick.face] || r.mat
+  const id =
+    (!bed && r.liquid && activePick.face === 'top' && r.liquid) || r.faces?.[activePick.face] || r.mat
   return (
     (get(id)?.name || 'Surface') +
     ' · ' +
@@ -644,7 +748,8 @@ function pickText() {
 function markLast() {
   syncPick()
   const hero = ownHero()
-  if (!activePick || !hero || frozen() || display || onStage) return note('Select a visible point and a hero first.')
+  if (!activePick || !hero || frozen() || display || onStage)
+    return note('Select a visible point and a hero first.')
   if (dm()) {
     const known = sightWorld(rendered, get, hero.id)
     if (
@@ -692,15 +797,10 @@ function frozenHud() {
     ib('backstage', 'house', 'Home') +
     '</div>' +
     '<div class="rightbar float">' +
-    ib('cameraFree', 'pin-off', 'Release camera pin', 'release-pin sel') +
-    ib('top', 'compass', 'Top view', 'pin-alt') +
-    ib('in', 'plus', 'Zoom in') +
-    ib('out', 'minus', 'Zoom out') +
-    ib('home', 'focus', 'Frame map') +
+    cameraButton(opts.camera, pan) +
     ib('cut', 'layers', 'Toggle cutaway', tag(opts.cut)) +
     waterAction() +
     ib('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Toggle markers', tag(!opts.showMarkers)) +
-    ib('pan', 'hand', 'Swap controls', tag(!pan)) +
     '</div>' +
     '<div class="read-hint float">' +
     I('eye', 18) +
@@ -829,12 +929,23 @@ function nearbyControl(i, d) {
           'Nearby (' + actors.length + ')',
           actors.map((other, n) => [
             other.id,
-            n + 1 + '. ' + nameOf(other) + ' · ' + xyz(other.x) + ', ' + xyz(other.z) + ' · Y ' + xyz(other.y),
+            n +
+              1 +
+              '. ' +
+              nameOf(other) +
+              ' · ' +
+              xyz(other.x) +
+              ', ' +
+              xyz(other.z) +
+              ' · Y ' +
+              xyz(other.y),
           ]),
           i.id,
         )
       : '') +
-    hint('Tap near a tiny figure to select it. Use Nearby in Details to switch between figures close together.')
+    hint(
+      'Tap near a tiny figure to select it. Use Nearby in Details to switch between figures close together.',
+    )
   )
 }
 function fitPanel(i) {
@@ -870,7 +981,9 @@ function fitPanel(i) {
         ? 'The base stays this size when the model changes. Unlock to use the design’s scaling.'
         : 'Width and depth at normal size, in ⅛-grid steps. A quarter turn swaps them. Lock to keep the current footprint.',
     ) +
-    (ageOptions(d).length > 1 ? hint('Choosing an age restores its natural size. A locked base stays in place.') : '')
+    (ageOptions(d).length > 1
+      ? hint('Choosing an age restores its natural size. A locked base stays in place.')
+      : '')
   )
 }
 function fixedSize(i) {
@@ -898,7 +1011,10 @@ function adjustFigure(i, key, value) {
       const keep = i.fixedBase ?? d.fixedBase ?? false
       const patch = keep ? fixedSize(i) : { baseWidth: undefined, baseDepth: undefined }
       if (!patch) return note('Choose a base of 32 grids or less first.')
-      updateItem({ ...patch, asset: next.id, pin: i.pin ? next.rev : undefined, scale: 1 }, 'Change dragon age')
+      updateItem(
+        { ...patch, asset: next.id, pin: i.pin ? next.rev : undefined, scale: 1 },
+        'Change dragon age',
+      )
     }
   }
   // Restore the prior choice when the DM cancelled a collision prompt.
@@ -1121,7 +1237,9 @@ function applyBounds(addLayer = false, autoDeck = false) {
     const dy = moved ? moved.y - support.y : 0
     if (dy) shifts.set(i.id, dy)
     const y = i.y + dy
-    if (stack.after.some((c) => c !== moved && lowerBound(c) < y + 0.01 && upperBound(c, i.x, i.z) > y + 0.01))
+    if (
+      stack.after.some((c) => c !== moved && lowerBound(c) < y + 0.01 && upperBound(c, i.x, i.z) > y + 0.01)
+    )
       return note('A piece would be inside this block. Move it first or choose a different height.')
   }
   if (shifts.size) {
@@ -1272,7 +1390,10 @@ function pending() {
   if (!mayEdit() || hiddenHud) return
   if (mode === 'Build' && tools.includes(tool) && anchorSurface && selectMode === 'box') {
     const c = anchorSurface
-    return { at: activePick || { x: c.x, y: c.liquid ? c.level : c.y, z: c.z }, text: '1 · Pick opposite corner' }
+    return {
+      at: activePick || { x: c.x, y: c.liquid ? c.level : c.y, z: c.z },
+      text: '1 · Pick opposite corner',
+    }
   }
   if (tool === 'paste' && clip) return { at: clip.origin, text: '1 · Pick stamp location' }
   if (tool === 'attach' && item()) return { at: item(), text: '1 · Pick carrier' }
@@ -1383,7 +1504,8 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
     const v = sideDrag
     sideDrag = null
     endSide(v, type !== 'pointerup')
-    if (type === 'pointerup' && Math.hypot(e.clientX - v.startX, e.clientY - v.startY) < 7 && !v.delta) cycleSide()
+    if (type === 'pointerup' && Math.hypot(e.clientX - v.startX, e.clientY - v.startY) < 7 && !v.delta)
+      cycleSide()
   })
 sideButton.addEventListener('click', (e) => {
   if (e.detail === 0) cycleSide()
@@ -1416,7 +1538,8 @@ function releaseHandle(e) {
   handle.querySelector('output').textContent = 'Lift'
   if (e.type === 'pointerup' && s.key === cells.join('/') && !handle.hidden && s.dy) sculptBy(s.dy)
 }
-for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) handle.addEventListener(t, releaseHandle)
+for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'])
+  handle.addEventListener(t, releaseHandle)
 handle.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
     e.preventDefault()
@@ -1435,10 +1558,12 @@ let coverTab = '',
   coverPaintRadius = 0
 const coverCanPaint = () => mode === 'Build' && can('build') && mayEdit()
 const coverPicked = () => activePick?.itemId || activePick?.cellId || selected || cells[0]
-const coverPaintSelection = () => (order.length ? order : cells.length ? cells : [coverPicked()].filter(Boolean))
+const coverPaintSelection = () =>
+  order.length ? order : cells.length ? cells : [coverPicked()].filter(Boolean)
 function coverFocus(w) {
   if (display || role() === 'table') return null
-  const id = session.assigned || inactiveView?.seat?.pc || (mode === 'Play' && party !== 'party' ? party : null)
+  const id =
+    session.assigned || inactiveView?.seat?.pc || (mode === 'Play' && party !== 'party' ? party : null)
   return activePick || (selected || id ? w.items.find((i) => i.id === (selected || id)) : null)
 }
 const coverFocusKey = (p) => (p ? [p.cellId || p.itemId || p.id, p.x, p.y, p.z].join('|') : '')
@@ -1447,7 +1572,7 @@ function coverMap(w) {
   const map = layers.draw(
     w,
     p,
-    opts.cut,
+    opts.cut && !cutScene() && opts.cutMode !== 'surface',
     display || role() === 'table' ? session.coverState || { hidden: [], shown: [] } : null,
   )
   layers.focus = coverFocusKey(p)
@@ -1506,7 +1631,8 @@ function coverList() {
   const rows = layers.groups(shown).filter((g) => !query || g.name.toLowerCase().includes(query))
   const cards = rows.slice(0, 65).map((g) => {
     const count = g.rows.reduce((n, a) => n + Number(layers.effective.has(a.id)), 0)
-    const detail = (g.bulk ? 'All · ' : '') + g.rows.length + ' parts' + (count ? ' · ' + count + ' hidden' : '')
+    const detail =
+      (g.bulk ? 'All · ' : '') + g.rows.length + ' parts' + (count ? ' · ' + count + ' hidden' : '')
     return full('cover:open:' + g.key, count ? 'eye-off' : g.bulk ? 'layers' : 'square-stack', g.name, detail)
   })
   return (
@@ -1580,11 +1706,17 @@ function coverPanel() {
         ['bridge', 'Bridge'],
         ['cover', 'Other cover'],
       ]
-        .map(([k, v]) => '<option value="' + k + '" ' + (coverKind === k ? 'selected' : '') + '>' + v + '</option>')
+        .map(
+          ([k, v]) =>
+            '<option value="' + k + '" ' + (coverKind === k ? 'selected' : '') + '>' + v + '</option>',
+        )
         .join('') +
       '</select></label>' +
       (rows.length
-        ? row(btn('cover:assign', 'check', 'Assign ' + rows.length, 'gold'), btn('cover:remove', 'split', 'Ungroup'))
+        ? row(
+            btn('cover:assign', 'check', 'Assign ' + rows.length, 'gold'),
+            btn('cover:remove', 'split', 'Ungroup'),
+          )
         : '') +
       sub('Paint on blocks') +
       row(
@@ -1598,7 +1730,10 @@ function coverPanel() {
           ),
         ),
       ) +
-      row(btn('cover:brush', 'paintbrush', 'Paint group', 'gold'), btn('cover:erase', 'brush', 'Erase group')) +
+      row(
+        btn('cover:brush', 'paintbrush', 'Paint group', 'gold'),
+        btn('cover:erase', 'brush', 'Erase group'),
+      ) +
       hint(
         'Paint on the map or assign a Multi or Box selection. Reuse the same name to combine separate parts. Group edits are undoable. Keep secret clues out of shared names.',
       )
@@ -2013,7 +2148,9 @@ function orderPanel() {
       sub('Placement order') +
       hint('Tap a name to remove it. Tap pieces on the map to add them to the end.') +
       order
-        .map((id, n) => full('drop:' + id, 'x', n + 1 + ' · ' + nameOf(rendered.items.find((i) => i.id === id))))
+        .map((id, n) =>
+          full('drop:' + id, 'x', n + 1 + ' · ' + nameOf(rendered.items.find((i) => i.id === id))),
+        )
         .join(''),
   ]
 }
@@ -2054,7 +2191,9 @@ function paintSettings() {
               ? 'Fills each touched tile with this liquid using the selected depth, direction and speed.'
               : 'Coats the touched face. Drag along a wall to change its finish.',
           )) +
-      hint('Drag across surfaces. Each stroke is one edit. Use two fingers to move the camera or pause the brush.') +
+      hint(
+        'Drag across surfaces. Each stroke is one edit. Use two fingers to move the camera or pause the brush.',
+      ) +
       row(btn('brushstart', 'paintbrush', 'Paint', 'gold'), btn('brushend', 'x', 'Stop')),
   ]
 }
@@ -2121,7 +2260,8 @@ function finishBrush(v) {
           })
       } else {
         const p = { x: c.x, z: c.z, y: c.liquid ? c.level : floor(w, c.x, c.z, c.y) }
-        if (c.liquid && opts.waterView !== 'above') Object.assign(p, { y: bedAt(c), anchorMode: 'bed', offsetY: 0 })
+        if (c.liquid && opts.waterView !== 'above')
+          Object.assign(p, { y: bedAt(c), anchorMode: 'bed', offsetY: 0 })
         if (!replacePaint && seen.has(c.x + ',' + c.z + ',' + Math.round(p.y * 4))) continue
         const candidate = {
           id: uid(),
@@ -2148,7 +2288,8 @@ function dropPoint(t, moving) {
   if (!t?.cell || t.cell.openTop) return null
   const point = movePoint(t, moving)
   const bridge = shown.items.find(
-    (i) => get(i.asset)?.shape === 'bridge' && Math.abs(i.z - point.z) < 0.55 && Math.abs(i.x - point.x) < 1.7,
+    (i) =>
+      get(i.asset)?.shape === 'bridge' && Math.abs(i.z - point.z) < 0.55 && Math.abs(i.x - point.x) < 1.7,
   )
   if (bridge && opts.waterView === 'above') point.y = Math.max(point.y, bridge.y + 0.16 * (bridge.scale || 1))
   return moveWithAnchor(moving, point, shown)
@@ -2267,6 +2408,259 @@ const pointerActions = {
   },
 }
 const areaFactor = (v) => Math.max(1, Math.min(16, Math.round(Number(v)) || 4))
+// Camera-only state deliberately lives outside the world, party and save.
+let cutPoint = null,
+  cutFollow = '',
+  cutScope = 'local',
+  cutSolo = false,
+  cutSnap = true,
+  cutLock = null
+const cutDM = () => mayEdit() && dm() && mode !== 'Play'
+const cutLocal = () => !onStage && !display && !locked && !(role() === 'table' && session.blackout)
+const cutScene = () => cutDM() && opts.cut && viewFloor !== null
+function cutOrigin() {
+  const [x, y, z] = view.snap().at
+  return cutLock || coverFocus(shown) || { x, y, z }
+}
+function cutSteps() {
+  return layerStops(shown, cutPoint || cutOrigin(), cutScope, cutRadius(opts.cutArea))
+}
+function clearDepth() {
+  cutPoint = cutLock = null
+  cutFollow = ''
+  cutSolo = false
+  viewFloor = null
+}
+function startDepth(solo = false) {
+  if (!cutDM()) return
+  const p = cutOrigin()
+  cutPoint = { ...pos(p) }
+  opts.cut = true
+  cutSolo = solo
+  cutLock = null
+  const room = strata(shown).find(p, true)
+  viewFloor = room?.lo ?? p.y
+}
+function revealLayer(i) {
+  if (!cutDM() || !i) return
+  if (!cutLock && !cutScene() && !cutFollow) return
+  if (cutLock && !cutScene()) {
+    cutLock = pos(i)
+    refresh()
+    return
+  }
+  cutLock = null
+  cutPoint = pos(i)
+  cutFollow = ''
+  viewFloor = strata(rendered).find(i, true)?.lo ?? i.y
+  if (!cutSolo) viewFloor = Math.max(i.y, viewFloor)
+  refresh()
+}
+function depthMap(map) {
+  if (!cutScene()) return map
+  if (cutFollow) {
+    const i = shown.items.find((i) => i.id === cutFollow)
+    if (i) {
+      cutPoint = pos(i)
+      const floor = strata(shown).find(i, true)?.lo ?? i.y
+      viewFloor = cutSolo ? floor : Math.max(i.y, floor)
+    } else cutFollow = ''
+  }
+  return sliceWorld(map, cutPoint || cutOrigin(), {
+    mode: cutSolo ? 'layer' : 'slice',
+    height: viewFloor,
+    scope: cutScope,
+    radius: cutRadius(opts.cutArea),
+    forced: new Set(layers.forced),
+  })
+}
+function depthControl() {
+  if (!cutScene()) return ''
+  const stops = cutSteps()
+  const snapped = cutSnap && stops.length > 0
+  let lo = stops[0]?.y ?? viewFloor,
+    hi = stops.at(-1)?.y ?? viewFloor
+  const value = snapped
+    ? stops.reduce((i, s, j) => (Math.abs(s.y - viewFloor) < Math.abs(stops[i].y - viewFloor) ? j : i), 0)
+    : viewFloor
+  const spec = snapped
+    ? [0, Math.max(1, stops.length - 1), 1]
+    : [Math.min(lo - 1, viewFloor), Math.max(hi + 2, viewFloor), 0.125]
+  return (
+    '<div class="cut-slider">' +
+    range('cutDepth', cutSolo ? 'Layer' : 'Slice', value, ...spec).replace(
+      '<output>' + num(value) + '</output>',
+      '<output>' + num(viewFloor) + '</output>',
+    ) +
+    '</div>'
+  )
+}
+function cutPanel() {
+  const b = (key, icon, label) => btn('depth:' + key, icon, label, tag(opts[key]))
+  const choice = (name, title) => btn('depth:' + name, 'layers', title, tag(name === mode))
+  const mode = !opts.cut ? 'off' : cutScene() ? (cutSolo ? 'layer' : 'slice') : opts.cutMode
+  const avatar = cutDM() && (item() || shown.items.find((i) => i.id === activePick?.itemId))
+  return (
+    grid([
+      choice('auto', 'Automatic'),
+      choice('surface', 'Surface'),
+      ...(cutDM() ? [choice('layer', 'Isolate layer'), choice('slice', 'Slice')] : []),
+      choice('off', 'All · cut off'),
+      btn('depth:reset', 'undo-2', 'Reset'),
+    ]) +
+    (cutDM()
+      ? (cutScene()
+          ? depthControl() +
+            row(
+              btn('lowerfloor', 'minus', 'Lower'),
+              btn('depth:snap', 'layers', cutSnap ? 'Snap' : 'Free', tag(cutSnap)),
+              btn('upperfloor', 'plus', 'Raise'),
+            ) +
+            select(
+              'cutScope',
+              'Extent',
+              [
+                ['local', 'Local'],
+                ['connected', 'Connected'],
+                ['world', 'Loaded world'],
+              ],
+              cutScope,
+            ) +
+            hint(
+              cutSolo
+                ? 'Only the connected floor and its occupants are visible.'
+                : 'Slide down to remove higher floors. Slide up to restore them. The top arrow restores the whole map.',
+            )
+          : '') +
+        row(
+          btn('depth:lock', 'lock', cutLock ? 'Unlock' : 'Lock focus', tag(!!cutLock)),
+          avatar
+            ? btn(
+                'depth:follow',
+                'focus',
+                cutFollow === avatar.id ? 'Unfollow' : 'Follow layer',
+                tag(cutFollow === avatar.id),
+              )
+            : '',
+        ) +
+        (cutScene() ? btn('depth:done', 'check', 'Show map & depth slider', 'gold') : '')
+      : '') +
+    cutAreaControl() +
+    select(
+      'cutSense',
+      'Strength',
+      ['auto', 'minimal', 'conservative', 'standard', 'wide', 'maximum'],
+      opts.cutSense,
+    ) +
+    sub('Centre detection') +
+    hint(
+      'In free view, nearby floor samples guide the cutaway through split passages. A pin or selected miniature takes precedence.',
+    ) +
+    select(
+      'cutBias',
+      'Preference',
+      [
+        ['current', 'Current layer'],
+        ['nearest', 'Nearest'],
+        ['central', 'Centre'],
+      ],
+      opts.cutBias,
+    ) +
+    range('cutRadiusPct', 'Radius · % of short edge', opts.cutRadiusPct, 2, 40) +
+    range('cutLimit', 'Radius limit · grids', opts.cutLimit, 1, 30) +
+    range('cutDelay', 'Change delay · ms', opts.cutDelay, 0, 1500, 50) +
+    b('cutGuide', 'focus', 'Show sample area') +
+    sub('Foreground creatures') +
+    grid([
+      b('actorFade', 'eye', 'Fade'),
+      b('actorRing', 'circle', 'Base ring'),
+      b('actorPass', 'hand', 'Tap through'),
+    ]) +
+    range('actorOpacity', 'Minimum opacity · %', opts.actorOpacity, 5, 95, 5) +
+    range('actorRadius', 'Fade radius · grids', opts.actorRadius, 0.25, 5, 0.25) +
+    range('actorTime', 'Transition · ms', opts.actorTime, 0, 1000, 25) +
+    hint('Tap through applies to creatures below half opacity. Selected creatures remain solid.')
+  )
+}
+function depthAction(id) {
+  if (!cutLocal()) return
+  if (['auto', 'surface', 'off', 'reset'].includes(id)) {
+    clearDepth()
+    if (id === 'reset') Object.assign(opts, cutDefaults, { cutArea: 4 })
+    opts.cut = id !== 'off'
+    if (id !== 'off') opts.cutMode = id === 'surface' ? 'surface' : 'auto'
+  } else if (['actorFade', 'actorRing', 'actorPass', 'cutGuide'].includes(id)) opts[id] = !opts[id]
+  else if (cutDM()) {
+    if (id === 'done') return closeSheet()
+    if (id === 'snap') cutSnap = !cutSnap
+    if (id === 'slice' || id === 'layer') {
+      if (cutScene()) cutSolo = id === 'layer'
+      else startDepth(id === 'layer')
+    }
+    if (id === 'lock') {
+      if (cutLock) cutLock = null
+      else {
+        cutFollow = ''
+        const p = cutScene() ? { ...(cutPoint || cutOrigin()), y: viewFloor } : cutOrigin()
+        cutLock = { ...pos(p) }
+        opts.cut = true
+      }
+    }
+    if (id === 'follow') {
+      const avatar = item() || shown.items.find((i) => i.id === activePick?.itemId)
+      if (avatar) {
+        if (!cutScene()) startDepth(true)
+        cutFollow = cutFollow === avatar.id ? '' : avatar.id
+        cutLock = null
+      }
+    }
+  }
+  prefs()
+  refresh()
+  reopen()
+}
+let cutFrame = 0
+function depthValue(el, live = false) {
+  if (!cutScene()) return
+  cutFollow = ''
+  const stops = cutSteps()
+  const n = +el.value
+  viewFloor = cutSnap && stops.length ? stops[Math.min(stops.length - 1, Math.round(n))].y : n
+  if (cutLock) cutLock.y = viewFloor
+  el.previousElementSibling.value = num(viewFloor)
+  if (cutFrame) cancelAnimationFrame(cutFrame)
+  if (live)
+    cutFrame = requestAnimationFrame(() => {
+      cutFrame = 0
+      refresh()
+    })
+  else {
+    cutFrame = 0
+    refresh()
+  }
+}
+const depthRail = document.createElement('aside')
+depthRail.className = 'cut-depth float'
+depthRail.hidden = true
+$('app').append(depthRail)
+function depthHUD() {
+  depthRail.hidden = !cutScene() || hiddenHud || !!editor
+  if (depthRail.hidden) {
+    depthRail.replaceChildren()
+    return
+  }
+  if (depthRail.matches(':active') || depthRail.querySelector('input:active')) return
+  const html =
+    ib('upperfloor', 'plus', 'Raise depth') +
+    depthControl() +
+    ib('lowerfloor', 'minus', 'Lower depth') +
+    ib('cutSettings', 'settings-2', 'Adjust cutaway') +
+    ib('depth:auto', 'x', 'Return to automatic')
+  if (depthRail.dataset.content !== html) {
+    depthRail.dataset.content = html
+    depthRail.innerHTML = html
+  } else if (!depthRail.firstChild) depthRail.innerHTML = html
+}
 function cutAreaControl() {
   return (
     range('cutArea', 'Cutaway area', areaFactor(opts.cutArea), 1, 16).replace('</output>', '×</output>') +
@@ -2277,7 +2671,8 @@ function cutAreaControl() {
   )
 }
 const opens = (d) =>
-  d?.open != null || ['door', 'iron-gate', 'chest', 'cupboard', 'wardrobe', 'bridge', 'gate'].includes(d?.shape)
+  d?.open != null ||
+  ['door', 'iron-gate', 'chest', 'cupboard', 'wardrobe', 'bridge', 'gate'].includes(d?.shape)
 const powered = (i, d) =>
   ['light', 'effect'].includes(d?.kind) || ['torch', 'lantern'].includes(get(i.weapon || d?.weapon)?.shape)
 function canQuick(i) {
@@ -2350,9 +2745,13 @@ function pieceControls(i, d, description) {
     '</b><small>' +
     esc(visibility || description.split(' · ').slice(1).join(' · ')) +
     '</small></div>' +
-    ib('focusActive', 'focus', 'Focus camera') +
     (edit
-      ? ib('quick:hidden', i.hidden ? 'eye-off' : 'eye', i.hidden ? 'Unhide piece' : 'Hide piece', tag(i.hidden))
+      ? ib(
+          'quick:hidden',
+          i.hidden ? 'eye-off' : 'eye',
+          i.hidden ? 'Unhide piece' : 'Hide piece',
+          tag(i.hidden),
+        )
       : '') +
     btn('inspect', 'settings-2', 'Details') +
     ib('stop', 'x', 'Cancel selection') +
@@ -2446,7 +2845,8 @@ function quickBar() {
     msg = order.length
       ? order.length + ' selected · Tap a piece to change the order'
       : 'Tap pieces in placement order'
-    if (order.length) actions = btn('sequence', 'move', 'Move in order', 'gold') + btn('group', 'layers', 'Group')
+    if (order.length)
+      actions = btn('sequence', 'move', 'Move in order', 'gold') + btn('group', 'layers', 'Group')
     actions += stopBtn
   } else if (painting && paintingCover()) {
     msg = tool === 'coverPaint' ? 'Paint · ' + short(coverName) : 'Erase group membership'
@@ -2469,7 +2869,8 @@ function quickBar() {
       short(stamp?.name || get(asset)?.name || 'piece') +
       (bounds.solid ? ' · ' + bounds.width + ' × ' + bounds.depth : '')
     if (canPaint())
-      actions = btn('brushstart', 'paintbrush', 'Paint', 'gold') + ib('brushsettings', 'settings-2', 'Brush settings')
+      actions =
+        btn('brushstart', 'paintbrush', 'Paint', 'gold') + ib('brushsettings', 'settings-2', 'Brush settings')
     actions += stopBtn
   } else if (tool === 'marker') {
     msg = (picked ? short(nameOf(picked), 16) + ' · ' : '') + 'Tap a target or drag to aim'
@@ -2481,12 +2882,10 @@ function quickBar() {
         'gold',
       ) +
       btn('pc', 'user-round', 'Hero') +
-      (picked ? ib('focusActive', 'focus', 'Focus camera') : '') +
       stopBtn
   } else if (play && activePick) {
     msg = pickText()
     actions =
-      (activePick.itemId ? ib('focusActive', 'focus', 'Focus camera') : '') +
       (ownHero() ? btn('markLast', 'map-pin', 'Mark here', 'gold') : '') +
       ib('clearPick', 'x', 'Clear selection')
   } else if (play) msg = dm() ? 'Tap a hero to aim · Choose a view below' : 'Tap your hero to aim and turn'
@@ -2527,7 +2926,7 @@ function quickBar() {
     const far = atlasRoster(rendered, base).find((i) => i.id === distantId)
     if (far) {
       msg = short(nameOf(far)) + ' · Outside this region'
-      actions = btn('focusActive', 'focus', 'Focus', 'gold') + stopBtn
+      actions = btn('focusActive', 'map', 'Load region', 'gold') + stopBtn
     } else distantId = pendingFocus = null
   } else if (picked) {
     const d = get(picked.asset, picked.pin)
@@ -2569,7 +2968,7 @@ function reset(clearSheet = true) {
   ghostMark = null
   tool = 'select'
   stamp = null
-  viewFloor = null
+  clearDepth()
   clip = null
   privatePlace = false
   display = ''
@@ -2645,6 +3044,7 @@ function sessionChanged() {
   if (!host() && !session.remote) {
     closeSheet()
     view.clear()
+    organiser.reset()
     setHud('')
     curtainView()
     return
@@ -2662,7 +3062,10 @@ function sessionChanged() {
   if (pendingFocus && base.zone && oldZone && (oldZone.x !== base.zone.x || oldZone.z !== base.zone.z))
     resolveTravel()
   if (sheet === 'roster') refreshDirectory()
-  if (['session', 'marks', 'cast', 'inspect'].includes(sheet) && !panel.querySelector('input:focus,select:focus'))
+  if (
+    ['session', 'marks', 'cast', 'inspect'].includes(sheet) &&
+    !panel.querySelector('input:focus,select:focus')
+  )
     openSheet(sheet, true)
 }
 let conflict = null
@@ -2670,7 +3073,9 @@ function curtainView() {
   let html = ''
   if (
     session.me &&
-    (!session.remote || (role() === 'table' && session.blackout) || (role() === 'player' && !session.assigned))
+    (!session.remote ||
+      (role() === 'table' && session.blackout) ||
+      (role() === 'player' && !session.assigned))
   ) {
     let wait = role() === 'player' && !session.assigned && link.connected,
       blank = role() === 'table' && session.blackout
@@ -2718,7 +3123,11 @@ function commit(ops, label, author = 'host', record = true) {
   for (let op of ops)
     if (op.bucket === 'cells' && op.old && (!op.next || op.next.y < op.old.y - 1.1)) {
       let c = op.old
-      if (heroes.some((i) => Math.abs(i.x - c.x) < 0.51 && Math.abs(i.z - c.z) < 0.51 && Math.abs(i.y - c.y) < 0.3)) {
+      if (
+        heroes.some(
+          (i) => Math.abs(i.x - c.x) < 0.51 && Math.abs(i.z - c.z) < 0.51 && Math.abs(i.y - c.y) < 0.3,
+        )
+      ) {
         note('Move the character off that tile first.')
         return false
       }
@@ -2747,6 +3156,7 @@ function commit(ops, label, author = 'host', record = true) {
   }
   next.rev = local.rev + 1
   local = base = next
+  captureSightings(local, get)
   if (editor) worldOps = ops
   persist()
   session.publish()
@@ -2770,7 +3180,8 @@ function edit(label, fn) {
       changed[op.bucket].add(op.id)
     }
   for (const bucket of ['cells', 'items'])
-    if (changed[bucket].size) for (const row of w[bucket]) if (changed[bucket].has(row.id)) row.protected = true
+    if (changed[bucket].size)
+      for (const row of w[bucket]) if (changed[bucket].has(row.id)) row.protected = true
   if (followAnchors(edited || base, w, ops)) ops = difference(edited || base, w)
   if (!ops.length) return false
   const affected = new Set(
@@ -2779,7 +3190,9 @@ function edit(label, fn) {
         (o) =>
           o.bucket === 'cells' &&
           o.next &&
-          (!o.old || blockCeiling(o.next) !== blockCeiling(o.old) || lowerBound(o.next) !== lowerBound(o.old)),
+          (!o.old ||
+            blockCeiling(o.next) !== blockCeiling(o.old) ||
+            lowerBound(o.next) !== lowerBound(o.old)),
       )
       .map((o) => blockColumn(o.next)),
   )
@@ -2789,7 +3202,9 @@ function edit(label, fn) {
       const key = blockColumn(c)
       if (!affected.has(key)) continue
       const group = columns.get(key) || []
-      if (group.some((b) => blockCeiling(b) > lowerBound(c) + 1e-6 && blockCeiling(c) > lowerBound(b) + 1e-6)) {
+      if (
+        group.some((b) => blockCeiling(b) > lowerBound(c) + 1e-6 && blockCeiling(c) > lowerBound(b) + 1e-6)
+      ) {
         note('Another block occupies this height. Edit Block limits to separate the layers.')
         return false
       }
@@ -2859,6 +3274,9 @@ function markerVisible(a) {
 }
 function markOpts() {
   return {
+    encounter: organiser.sync(),
+    cutLock: cutDM() ? cutLock : null,
+    cutMode: cutScene() ? (cutSolo ? 'layer' : 'slice') : opts.cutMode,
     activePick: display ? null : activePick,
     tinyTargets: !display && !painting && !['place', 'move', 'paste', 'sequence'].includes(tool),
     footprint: mayEdit() && mode !== 'Play' ? fitTiles() : [],
@@ -2889,17 +3307,15 @@ function refresh() {
     curtainView()
     return
   }
+  // Seed the first sighting in memory. Opening an existing world after an
+  // upgrade must not write a new revision or replace its recovery snapshot.
+  // The next world edit or encounter command saves sightings with that change.
+  if (host() && !frozen()) captureSightings(local, get)
   rendered = frozen() ? base : edited || base
   let restricted = display || (!inactiveView && mode === 'Play' && dm())
   if (!display && restricted && party !== 'party' && !pcs().some((p) => p.id === party)) party = 'party'
   if (display) party = session.focus
   shown = restricted ? sightWorld(display ? base : rendered, get, party) : rendered
-  if (!frozen() && viewFloor !== null && !restricted && dm())
-    shown = {
-      ...shown,
-      cells: shown.cells.filter((c) => c.y <= viewFloor + 0.1),
-      items: shown.items.filter((i) => i.y <= viewFloor + 0.1),
-    }
   if (!shown.items.some((i) => i.id === selected)) selected = null
   if (multi) order = order.filter((id) => shown.items.some((i) => i.id === id))
   if (cells.length) {
@@ -2917,7 +3333,7 @@ function refresh() {
     ghostMark = null
     closeSheet()
   }
-  if (sheet === 'cutSettings' && session.blackout) closeSheet()
+  if (sheet === 'cutSettings' && ((role() === 'table' && session.blackout) || display || locked)) closeSheet()
   if (display && session.blackout) shown = { ...shown, cells: [], items: [] }
   if (editor) {
     if (worldSource !== rendered || !worldReady()) {
@@ -2929,10 +3345,10 @@ function refresh() {
     return
   }
   syncPick()
-  view.show(coverMap(shown), get, {
+  view.show(depthMap(coverMap(shown)), get, {
     ...opts,
     ...markOpts(),
-    floor: frozen() ? null : viewFloor,
+    floor: cutScene() ? viewFloor : null,
     work: mayEdit() && opts.work && mode === 'Build',
     cursor: mayEdit() && opts.cursor && mode === 'Build',
     epoch: epoch + (session.assetEpoch || 0),
@@ -2960,6 +3376,8 @@ function setHud(content) {
   lastHud = content
 }
 function updateHud() {
+  organiser.redraw()
+  depthHUD()
   if (onStage) {
     setHud('')
     return
@@ -2980,12 +3398,16 @@ function updateHud() {
         '</div>' +
         (role() === 'table'
           ? '<div class="float viewer-tools">' +
-            ib('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Toggle markers', tag(!opts.showMarkers)) +
-            ib('pan', 'hand', 'Swap camera controls', tag(!pan)) +
+            ib(
+              'markersVisible',
+              opts.showMarkers ? 'flag' : 'eye-off',
+              'Toggle markers',
+              tag(!opts.showMarkers),
+            ) +
             ib('cut', 'layers', 'Cutaway', tag(opts.cut)) +
             waterAction() +
             ib('cutSettings', 'settings-2', 'Cutaway settings') +
-            ib('camera', 'camera', 'Camera controls') +
+            cameraButton(opts.camera, pan) +
             '<a href="./learn/?role=table" target="_blank" rel="noopener" class="icon" aria-label="Table walkthrough">' +
             I('circle-play') +
             '</a></div>'
@@ -3078,25 +3500,16 @@ function updateHud() {
       ib('menu', 'menu', 'Menu') +
       '</div>' +
       '<div class="leftbar float">' +
-      ib('home', 'focus', 'Frame map') +
-      ib('top', 'layers', 'Top-down view') +
-      ib('pan', 'hand', 'Swap camera controls', tag(!pan)) +
-      sep +
       ib('grid', 'grid-3x3', 'Toggle grid', tag(opts.grid > 0)) +
       ib('light', 'sun', 'Lighting & weather') +
       ib('settings', 'settings-2', 'View settings') +
       '</div>' +
       '<div class="rightbar float">' +
-      ib('cameraFree', 'pin-off', 'Release camera pin', 'release-pin sel') +
-      ib('top', 'compass', 'North • top view', 'north pin-alt') +
-      sep +
-      ib('in', 'plus', 'Zoom in') +
-      ib('out', 'minus', 'Zoom out') +
-      sep +
-      ib('home', 'focus', 'Frame map') +
+      cameraButton(opts.camera, pan) +
       sep +
       coverShortcut() +
       ib('cut', 'layers', opts.cut ? 'Disable cutaway' : 'Enable cutaway', tag(opts.cut)) +
+      ib('cutSettings', 'settings-2', 'Cutaway settings') +
       waterAction() +
       ib(
         'markersVisible',
@@ -3114,7 +3527,8 @@ function updateHud() {
             n,
             tool === a ||
               sheet === a ||
-              (tool === 'marker' && { Attention: 'ping', Attack: 'attack', Move: 'moveask' }[markerType] === a)
+              (tool === 'marker' &&
+                { Attention: 'ping', Attack: 'attack', Move: 'moveask' }[markerType] === a)
               ? 'sel'
               : j === 0
                 ? 'primary'
@@ -3169,12 +3583,13 @@ function lessonButton(name) {
     new: 'worlds',
     session: host() ? 'host' : 'join',
     light: can('build') ? 'sun' : 'detail',
-    settings: 'camera',
-    camera: 'camera',
+    settings: 'detail-device',
+    cameraQuick: 'camera-key',
+    camera: 'camera-key',
     cast: 'display',
     inspect: 'details',
     roster: mode === 'Play' ? 'visible-roster' : 'roster',
-    cutSettings: 'cut-area',
+    cutSettings: cutDM() ? 'explore-depth' : 'cut-area',
     place: 'catalogue',
     pc: dm() ? 'focus' : 'aim',
     aim: 'targets',
@@ -3462,7 +3877,9 @@ function updateItem(values, label = 'Edit piece', id = selected) {
   const original = shown.items.find((i) => i.id === id)
   if (
     original &&
-    ['asset', 'scale', 'x', 'y', 'z', 'fixedBase', 'baseDepth', 'baseWidth', 'rot'].some((k) => k in values) &&
+    ['asset', 'scale', 'x', 'y', 'z', 'fixedBase', 'baseDepth', 'baseWidth', 'rot'].some(
+      (k) => k in values,
+    ) &&
     !fitAllowed({ ...original, ...values })
   )
     return false
@@ -3518,9 +3935,74 @@ function cameraMenu(hit, fingers, hold) {
   }
   openSheet('camera')
 }
+function cameraSheet() {
+  return sheet === 'camera' || sheet === 'cameraQuick'
+}
+function cameraAction(action) {
+  const pinned = $('map').dataset.mode === 'pin'
+  if (action === 'smart') action = pinned ? 'pin' : 'swap'
+  if (action === 'cycle') {
+    if (pinned) {
+      view.release()
+      if (!pan) action = 'swap'
+      else return
+    } else if (!pan) {
+      // Orbit on one finger after Look, irrespective of the previous swap.
+      opts.panFirst = pan = true
+      view.pan(pan)
+      prefs()
+      updateHud()
+      action = 'pin'
+    } else action = 'swap'
+  }
+  if (action === 'quick') return openSheet('cameraQuick')
+  if (action === 'swap') {
+    opts.panFirst = pan = !pan
+    view.pan(pan)
+    prefs()
+    if (!cameraSheet()) {
+      const label =
+        $('map').dataset.mode === 'pin'
+          ? pan
+            ? 'Drag to orbit'
+            : 'Drag to roll and zoom'
+          : pan
+            ? 'Drag to move'
+            : 'Drag to look'
+      note(label + ' · Hold camera for controls')
+      const toast = notice
+      setTimeout(() => {
+        if (notice === toast) $('notice').textContent = ''
+      }, 1250)
+    }
+    return reopen()
+  }
+  if (action === 'pin') {
+    if (pinned) view.release()
+    else if (!view.pinCentre()) return note('Choose a point to pin.')
+  } else if (action === 'selection') {
+    // Resolve only against this seat's own projection in read-only views.
+    const i = shown.items.find((v) => v.id === (activePick?.itemId || selected))
+    const tile = cells[0] && shown.cells.find((v) => v.id === cells[0])
+    const portrait = organiser.chosen && shown.items.find((v) => v.id === organiser.chosen)
+    if (distantId && fullDirectory()) focusActive()
+    else if (i) lookAtPiece(i)
+    else if (activePick) view.look(activePick, null, true)
+    else if (tile) view.look(tile, null, true)
+    else if (portrait) lookAtPiece(portrait)
+    else return note('Select a character, piece or surface first.')
+  } else if (action === 'frame' || action === 'top') {
+    frameLocal(action === 'top')
+    if (!frozen() && driving && can('tv')) session.camera(view.snap())
+  } else if (action === 'level') view.level()
+  else if (action === 'in' || action === 'out') return view.zoom(action === 'in' ? 0.8 : 1.25)
+  if (cameraSheet()) closeSheet()
+}
+const cameraUI = { btn, range, select, sub, hint }
 function cameraPanel() {
   const c = opts.camera
-  const speed = (key, label, min = 0.1, max = 3, step = 0.05) => range('nav.' + key, label, c[key], min, max, step)
+  const speed = (key, label, min = 0.1, max = 3, step = 0.05) =>
+    range('nav.' + key, label, c[key], min, max, step)
   const picked = activePick && !display && role() !== 'table' && !locked
   const one = pan ? 'One finger' : 'Two fingers',
     two = pan ? 'Two fingers' : 'One finger'
@@ -3532,12 +4014,9 @@ function cameraPanel() {
         hint(pickText()) +
         (canInteract() && mode === 'Play' && ownHero() ? row(btn('markLast', 'map-pin', 'Mark here')) : '')
       : '') +
-    '<div class="camera-status"><b class="pin-alt">Free movement</b><b class="release-pin">Pinned</b>' +
-    btn('cameraFree', 'pin-off', 'Release pin', 'release-pin sel') +
-    btn('cameraLevel', 'compass', 'Level roll') +
-    '</div>' +
+    cameraTools(c, pan, cameraUI) +
     hint(
-      'Tap a surface or piece to pin it. Double-tap to return to free movement and reset the lens. Hold for selection controls. When building, placing or aiming a marker, use the gold pin button to release the camera.',
+      'Tap a surface or piece to pin it. Double-tap to release and reset the lens. Hold a piece for selection controls. Hold the camera key for quick controls, even while building or aiming.',
     ) +
     sub('Desktop input') +
     select(
@@ -3555,7 +4034,6 @@ function cameraPanel() {
     ) +
     row(btn('cameraReverse', 'chevrons-up-down', 'Reverse scroll', tag(c.reversePad))) +
     sub('Sensitivity') +
-    speed('touchGain', 'Touch ×') +
     speed('padGain', 'Trackpad ×') +
     speed('mouseGain', 'Mouse ×') +
     sub('Motion') +
@@ -3637,15 +4115,21 @@ function contents(s) {
             'roster',
             'rows-3',
             'Pieces',
-            fullDirectory() ? 'Characters, visible monsters and the full board' : 'Characters and monsters in sight',
+            fullDirectory()
+              ? 'Characters, visible monsters and the full board'
+              : 'Characters and monsters in sight',
           ) +
-          (can('build') ? full('worldEdit', 'map', 'World builder', 'Terrain, rivers, districts and travel') : '') +
+          (can('build')
+            ? full('worldEdit', 'map', 'World builder', 'Terrain, rivers, districts and travel')
+            : '') +
           worldPick +
           full(
             'session',
             'users-round',
             'Session',
-            role() === 'host' ? 'Invite, assign characters and manage permissions' : 'Your connection and character',
+            role() === 'host'
+              ? 'Invite, assign characters and manage permissions'
+              : 'Your connection and character',
           ) +
           (host() && link.mode === 'idle'
             ? full('join', 'scan-qr-code', 'Join a table', 'QR, room code or invite link')
@@ -3658,12 +4142,16 @@ function contents(s) {
               )
             : '') +
           sub('View') +
-          full('covers', 'square-stack', 'Cover layers', 'Lift roofs, hide connected surfaces or restore the view') +
+          full(
+            'covers',
+            'square-stack',
+            'Cover layers',
+            'Lift roofs, hide connected surfaces or restore the view',
+          ) +
           grid([
             btn('settings', 'settings-2', 'Display'),
             btn('light', 'sun', 'Lighting'),
-            btn('home', 'focus', 'Frame map'),
-            btn('pan', 'hand', 'Swap controls', tag(!pan)),
+            btn('cameraQuick', 'camera', 'Camera'),
             btn('ui', 'maximize', 'Hide tools'),
             btn('photo', 'camera', 'Save image'),
           ]) +
@@ -3726,7 +4214,12 @@ function contents(s) {
             sub('On this device') +
             worlds
               .map((w) =>
-                full('load:' + w.id, 'map', w.name, w.cells.length + ' blocks · ' + w.items.length + ' pieces'),
+                full(
+                  'load:' + w.id,
+                  'map',
+                  w.name,
+                  w.cells.length + ' blocks · ' + w.items.length + ' pieces',
+                ),
               )
               .join(''),
         ]
@@ -3781,17 +4274,28 @@ function contents(s) {
           hint('Choose an arena for a new world. Copperleaf Valley always uses 100 × 100 squares.') +
           arenas.map(([n, m, t], idx) => full('arena:' + idx, 'mountain', n, t)).join(''),
       ]
+    case 'cameraQuick':
+      return ['Camera', cameraTools(opts.camera, pan, cameraUI, true)]
     case 'camera':
       return ['Camera controls', cameraPanel()]
     case 'cutSettings':
-      return ['Cutaway settings', cutAreaControl()]
+      return ['Cutaway settings', cutPanel()]
     case 'settings':
       return [
         'View settings',
         full('camera', 'camera', 'Camera controls', 'Mouse, trackpad, touch and movement speeds') +
-          select('quality', 'Detail', ['low', 'auto', 'high'], opts.quality) +
+          detailControl() +
+          hint(
+            'Ultra Low favours older devices. Reduces resolution and pauses ambient animation. Edge smoothing changes on the next app launch.',
+          ) +
           range('grid', 'Grid opacity', opts.grid, 0, 1, 0.05) +
           cutAreaControl() +
+          full(
+            'cutSettings',
+            'layers',
+            'Cutaway settings',
+            'Layer depth, centre detection and creature fading',
+          ) +
           (can('move')
             ? row(btn('instantDrag', 'hand', 'Instant drag', tag(opts.instantDrag))) +
               hint(
@@ -3806,9 +4310,7 @@ function contents(s) {
           grid([
             btn('cut', 'layers', 'Cutaway', tag(opts.cut)),
             btn('names', 'user-round', 'Names', tag(opts.names)),
-            btn('pan', 'hand', 'Swap controls', tag(!pan)),
             btn('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Markers', tag(opts.showMarkers)),
-            btn('top', 'compass', 'Overhead'),
             btn('reducedMotion', 'wind', 'Still effects', tag(opts.reducedMotion)),
           ]) +
           hint(
@@ -3820,20 +4322,23 @@ function contents(s) {
             ? sub('Highlight') +
               grid(
                 ['pc', 'monster', 'object', 'npc', 'trap', 'important'].map((r) =>
-                  btn('highlight:' + r, 'eye', r === 'pc' ? 'Players' : title(r), tag(opts.highlights.includes(r))),
+                  btn(
+                    'highlight:' + r,
+                    'eye',
+                    r === 'pc' ? 'Players' : title(r),
+                    tag(opts.highlights.includes(r)),
+                  ),
                 ),
-              ) +
-              sub('Floors') +
-              row(
-                btn('lowerfloor', 'minus', 'Lower'),
-                btn('allfloors', 'layers', viewFloor === null ? 'All' : '≤ ' + viewFloor),
-                btn('upperfloor', 'plus', 'Raise'),
-              ) +
-              hint('Slice the map at the chosen height to reach covered tiles.')
+              )
             : '') +
           sub('Controls') +
           row(btn('screen', 'maximize', 'Fullscreen'), btn('ui', 'eye-off', 'Hide tools')) +
-          full('photo', 'camera', 'Save a map image', 'Captures the current 3D view including DM-only pieces'),
+          full(
+            'photo',
+            'camera',
+            'Save a map image',
+            'Captures the current 3D view including DM-only pieces',
+          ),
       ]
     case 'light':
       return [
@@ -3922,7 +4427,9 @@ function contents(s) {
         ghostMark
           ? hint('Drag vertically on the map to change the height, or use the slider.') +
             grid(
-              ['Attention', 'Attack', 'Move'].map((k) => btn('marktype:' + k, null, k, tag(ghostMark.type === k))),
+              ['Attention', 'Attack', 'Move'].map((k) =>
+                btn('marktype:' + k, null, k, tag(ghostMark.type === k)),
+              ),
               3,
             ) +
             range('lift', 'Height above target', lift, -6, 16, 0.25) +
@@ -4014,8 +4521,9 @@ function contents(s) {
     case 'morebuild':
       return [
         { terrain: 'Sculpt terrain', paint: 'Surfaces', wall: 'Walls & roofs', morebuild: 'Build tools' }[s],
-        (s === 'morebuild' ? row(btn('fx', 'sparkles', 'Effects'), btn('worldEdit', 'map', 'World builder')) : '') +
-          builder(s),
+        (s === 'morebuild'
+          ? row(btn('fx', 'sparkles', 'Effects'), btn('worldEdit', 'map', 'World builder'))
+          : '') + builder(s),
       ]
     default:
       return ['TableVeil', hint('Choose a tool.')]
@@ -4065,7 +4573,10 @@ function library() {
     select(
       'kind',
       'Category',
-      (equipId ? (slot === 'weapon' ? ['weapon', 'light'] : ['armour']) : categories).map((k) => [k, title(k)]),
+      (equipId ? (slot === 'weapon' ? ['weapon', 'light'] : ['armour']) : categories).map((k) => [
+        k,
+        title(k),
+      ]),
       kind,
     ) +
     (groups.length ? select('family', 'Collection', [['', 'All'], ...groups], family) : '') +
@@ -4073,7 +4584,10 @@ function library() {
       ? full('enterable', 'castle', 'Enterable buildings', 'Furnished plans, shells and ruins')
       : '') +
     (host() && !equipId
-      ? row(btn('priv', 'eye-off', 'Place privately', tag(privatePlace)), btn('registry', 'package-open', 'Manage'))
+      ? row(
+          btn('priv', 'eye-off', 'Place privately', tag(privatePlace)),
+          btn('registry', 'package-open', 'Manage'),
+        )
       : '') +
     '<div id="tiles"></div>'
   )
@@ -4084,7 +4598,9 @@ function loadTiles() {
   const query = search.trim().toLowerCase(),
     list = registry
       .list()
-      .filter((d) => !equipId || d.kind === slot || (slot === 'weapon' && ['lantern', 'torch'].includes(d.shape)))
+      .filter(
+        (d) => !equipId || d.kind === slot || (slot === 'weapon' && ['lantern', 'torch'].includes(d.shape)),
+      )
       .filter((d) =>
         query
           ? (d.name + ' ' + d.kind + ' ' + (d.family || '') + ' ' + d.id).toLowerCase().includes(query)
@@ -4274,7 +4790,9 @@ function directoryBody() {
         )
       : '') +
     hint(filtered.length + ' · Tap a name to select, or the focus icon to centre the camera.') +
-    (directory.tab === 'all' && nearby ? hint('Actors across the board and objects in the loaded area.') : '') +
+    (directory.tab === 'all' && nearby
+      ? hint('Actors across the board and objects in the loaded area.')
+      : '') +
     '<div id="roster">' +
     (cards || hint(q ? 'No matching pieces.' : description)) +
     '</div>' +
@@ -4344,8 +4862,8 @@ function directoryAction(a, id) {
   }
 }
 function activateLocal(i, focus) {
-  if (viewFloor !== null && i.y > viewFloor + 0.1) {
-    viewFloor = null
+  if (!focus && viewFloor !== null && i.y > viewFloor + 0.1) {
+    clearDepth()
     refresh()
   }
   pickPiece(i)
@@ -4353,6 +4871,7 @@ function activateLocal(i, focus) {
 }
 function lookAtPiece(i) {
   if (!i) return
+  revealLayer(i)
   clearTimeout(panTimer)
   const span = footprint(i, get)
   view.look(i, Math.max(8, Math.max(span.width, span.depth) * 3), true)
@@ -4404,7 +4923,10 @@ function inspector(i, d) {
         ) + range('i.angle', 'Opening angle', i.angle ?? (i.open ? 90 : 0), 0, 115)
       : '') +
     (powered(i, d)
-      ? row(btn('power', 'zap', i.on === false ? 'Turn on' : 'Turn off'), btn('cue', 'sparkles', 'Scene cues')) +
+      ? row(
+          btn('power', 'zap', i.on === false ? 'Turn on' : 'Turn off'),
+          btn('cue', 'sparkles', 'Scene cues'),
+        ) +
         (d?.kind !== 'effect'
           ? range('i.range', 'Light reach', i.range ?? d.range ?? 4, 0.5, 25, 0.5) +
             range('i.intensity', 'Intensity', i.intensity ?? 1, 0, 5, 0.1) +
@@ -4569,7 +5091,9 @@ function sessionPanel() {
       : '') +
     (role() === 'player' ? full('portrait', 'user-round', 'My character') : '') +
     full('marks', 'flag', 'Markers', session.markers.length + ' open') +
-    (link.mode !== 'idle' ? full('leave', 'circle-stop', host() ? 'End session' : 'Leave session', '', 'danger') : '')
+    (link.mode !== 'idle'
+      ? full('leave', 'circle-stop', host() ? 'End session' : 'Leave session', '', 'danger')
+      : '')
   )
 }
 
@@ -4612,7 +5136,11 @@ function builder(s) {
     (count
       ? row(
           sub(
-            count + ' ' + (count === 1 ? 'tile' : 'tiles') + ' · ' + (faces.find((v) => v[0] === face)?.[1] || 'Top'),
+            count +
+              ' ' +
+              (count === 1 ? 'tile' : 'tiles') +
+              ' · ' +
+              (faces.find((v) => v[0] === face)?.[1] || 'Top'),
           ),
           btn('reselect', 'focus', 'Select again'),
         )
@@ -4653,7 +5181,11 @@ function builder(s) {
         ].map((k, i) => [i, k]),
         corner,
       ) +
-      row(btn('slopeup', 'plus', 'Slope'), btn('slopedown', 'minus', 'Slope'), btn('flat', 'layers', 'Flatten')) +
+      row(
+        btn('slopeup', 'plus', 'Slope'),
+        btn('slopedown', 'minus', 'Slope'),
+        btn('flat', 'layers', 'Flatten'),
+      ) +
       sub('Extend a face') +
       select('edge', 'Direction', edges, edge) +
       row(btn('push', 'minus', 'Push in'), btn('pull', 'plus', 'Pull out')) +
@@ -4664,7 +5196,10 @@ function builder(s) {
     return (
       intro +
       select('paint', 'Material', designs('terrain'), paint) +
-      row(btn('brushstart', 'paintbrush', 'Paint', 'gold'), btn('brushsettings', 'settings-2', 'Brush settings')) +
+      row(
+        btn('brushstart', 'paintbrush', 'Paint', 'gold'),
+        btn('brushsettings', 'settings-2', 'Brush settings'),
+      ) +
       full('browse', 'palette', 'Browse textures', get(paint)?.name) +
       (get(paint)?.liquid
         ? range('depth', 'Liquid depth', depth, 0.05, 3, 0.05) +
@@ -4820,7 +5355,12 @@ function build(a) {
       if (a === 'seal' && host()) {
         c.private = true
         for (const v of w.items)
-          if (!v.private && Math.abs(v.x - c.x) <= 0.5 && Math.abs(v.z - c.z) <= 0.5 && Math.abs(v.y - c.y) < 2.2) {
+          if (
+            !v.private &&
+            Math.abs(v.x - c.x) <= 0.5 &&
+            Math.abs(v.z - c.z) <= 0.5 &&
+            Math.abs(v.y - c.y) < 2.2
+          ) {
             v.private = true
             v.sealedBy = c.id
           }
@@ -4881,10 +5421,16 @@ function build(a) {
       }
       if (a === 'walladd' || a === 'wallremove') {
         let roof = get(wall)?.kind === 'roof'
-        for (let k of roof ? ['n'] : edge === 'all' ? Object.keys(directions).filter((k) => outside(c, k)) : [edge]) {
+        for (let k of roof
+          ? ['n']
+          : edge === 'all'
+            ? Object.keys(directions).filter((k) => outside(c, k))
+            : [edge]) {
           let [dx, dz] = roof ? [0, 0] : directions[k],
             p = { x: c.x + dx / 2, z: c.z + dz / 2, y: c.y + (roof ? 1.5 : 0) }
-          w.items = w.items.filter((i) => get(i.asset)?.kind !== (roof ? 'roof' : 'wall') || dist(i, p) > 0.02)
+          w.items = w.items.filter(
+            (i) => get(i.asset)?.kind !== (roof ? 'roof' : 'wall') || dist(i, p) > 0.02,
+          )
           if (a === 'walladd')
             w.items.push({
               id: uid(),
@@ -4968,7 +5514,16 @@ function travelTo(x, z) {
   return true
 }
 function scheduleTravel(v) {
-  if (!v.at || !(base.atlas || base.zone) || onStage || editor || !dm() || mode === 'Play' || !live || !mayEdit())
+  if (
+    !v.at ||
+    !(base.atlas || base.zone) ||
+    onStage ||
+    editor ||
+    !dm() ||
+    mode === 'Play' ||
+    !live ||
+    !mayEdit()
+  )
     return
   const w = base,
     a = w.atlas || w.zone
@@ -5056,6 +5611,7 @@ function enterWorldEditor(initial) {
     initial,
   )
   view.clear()
+  organiser.reset()
 }
 function setWorld(w) {
   if (frozen() || !host() || !w) return
@@ -5136,7 +5692,9 @@ function cuePanel() {
     ) +
       full('savecue', 'plus', 'Save current scene') +
       cues()
-        .map((c) => row(btn('runcue:' + c.id, 'play', c.name), ib('dropcue:' + c.id, 'trash-2', 'Delete cue')))
+        .map((c) =>
+          row(btn('runcue:' + c.id, 'play', c.name), ib('dropcue:' + c.id, 'trash-2', 'Delete cue')),
+        )
         .join(''),
   ]
 }
@@ -5190,11 +5748,14 @@ async function act(code) {
     i = item(),
     d = i && get(i.asset, i.pin),
     m = session.markers.find((m) => m.id === id)
-  if (sheet === 'camera' && a === 'close') return closeSheet()
+  if (cameraSheet() && a === 'close') return closeSheet()
   if (!onStage && !locked && !display && curtain.hidden) {
+    if (a === 'cameraKey') return cameraAction(opts.camera.tapAction)
+    if (a === 'cameraQuick') return openSheet('cameraQuick')
+    if (a === 'camDo' && cameraSheet()) return cameraAction(id)
     if (a === 'camera') return openSheet('camera')
     if (a === 'cameraFree') return view.release()
-    if (sheet === 'camera') {
+    if (cameraSheet()) {
       if (a === 'expand') return panel.classList.toggle('big')
       if (a === 'cameraLevel') return view.level()
       if (a === 'cameraReset' || a === 'cameraReverse') {
@@ -5210,6 +5771,8 @@ async function act(code) {
       }
     }
   }
+  if (cutLocal() && !frozen() && a === 'cutSettings') return openSheet('cutSettings')
+  if (cutLocal() && a === 'depth') return depthAction(id)
   if (role() === 'table' && mayEdit() && session.remote && !session.blackout) {
     if (a === 'cutSettings') return openSheet('cutSettings')
     if (sheet === 'cutSettings' && a === 'close') return closeSheet()
@@ -5273,12 +5836,15 @@ async function act(code) {
       return
   }
   if (a === 'waterView') {
-    changeWater(waterChoices[(waterChoices.findIndex(([k]) => k === opts.waterView) + 1) % waterChoices.length][0])
+    changeWater(
+      waterChoices[(waterChoices.findIndex(([k]) => k === opts.waterView) + 1) % waterChoices.length][0],
+    )
     return reopen()
   }
   if (a === 'backstage') return returnHome()
   if (!onStage && !frozen() && role() !== 'table' && curtain.hidden) {
-    if (a === 'worldEdit' || a === 'enterable') return enterWorldEditor(a === 'enterable' ? 'building' : undefined)
+    if (a === 'worldEdit' || a === 'enterable')
+      return enterWorldEditor(a === 'enterable' ? 'building' : undefined)
     if (a === 'covers') return openSheet('covers')
     if (a === 'cover') return coverAction(id)
   }
@@ -5635,8 +6201,28 @@ async function act(code) {
     case 'lowerfloor':
     case 'upperfloor':
     case 'allfloors':
-      viewFloor =
-        a === 'allfloors' ? null : (viewFloor ?? (a === 'lowerfloor' ? 1 : 0)) + (a === 'lowerfloor' ? -1 : 1)
+      if (!cutDM()) return
+      if (a === 'allfloors') clearDepth()
+      else {
+        if (!cutScene()) startDepth()
+        const stops = cutSteps()
+        const next =
+          a === 'lowerfloor'
+            ? stops
+                .slice()
+                .reverse()
+                .find((r) => r.y < viewFloor - 0.001)
+            : stops.find((r) => r.y > viewFloor + 0.001)
+        cutFollow = ''
+        if (!cutSnap) viewFloor += a === 'lowerfloor' ? -1 : 1
+        else if (next) viewFloor = next.y
+        else if (a === 'upperfloor') {
+          clearDepth()
+          opts.cut = false
+          prefs()
+        }
+        if (cutLock) cutLock.y = viewFloor
+      }
       refresh()
       return reopen()
     case 'ui':
@@ -5688,7 +6274,8 @@ async function act(code) {
       if (canSwitch()) setWorld(await loadWorld(id))
       return
     case 'clone':
-      if (canSwitch()) setWorld({ ...copy(rendered), id: uid(), name: rendered.name.slice(0, 50) + ' copy', rev: 1 })
+      if (canSwitch())
+        setWorld({ ...copy(rendered), id: uid(), name: rendered.name.slice(0, 50) + ' copy', rev: 1 })
       return
     case 'deleteworld':
       if (host() && confirm('Delete “' + local.name + '” and its previous save from this device?')) {
@@ -5937,7 +6524,8 @@ async function act(code) {
     case 'approve': {
       if (!m || !can('move')) return
       let pc = rendered.items.find((i) => i.id === m.pc)
-      if (!pc || dist(m.start, pc) > 0.1) return note('The character moved since this request. Ask for a new marker.')
+      if (!pc || dist(m.start, pc) > 0.1)
+        return note('The character moved since this request. Ask for a new marker.')
       const visible = sightWorld(rendered, get, m.pc),
         c = ground(visible, m.anchor.x, m.anchor.z, m.anchor.y)
       if (
@@ -6053,16 +6641,53 @@ function adjustLift(v) {
 function change(el) {
   let f = el.dataset.f,
     v = el.value
-  if (sheet === 'camera' && f?.startsWith('nav.') && !onStage && !locked && !display) {
+  if (cameraSheet() && f?.startsWith('nav.') && !onStage && !locked && !display) {
     const key = f.slice(4)
-    opts.camera = view.navigation({ [key]: key === 'device' ? v : +v })
+    opts.camera = view.navigation({ [key]: el.tagName === 'SELECT' ? v : +v })
     prefs()
+    if (key === 'profile') reopen()
+    if (key === 'tapAction') updateHud()
     return
+  }
+  if (cutLocal()) {
+    if (f === 'cutDepth') return depthValue(el)
+    if (f === 'cutScope' && cutDM()) {
+      cutScope = v
+      refresh()
+      return reopen()
+    }
+    if (
+      [
+        'cutSense',
+        'cutBias',
+        'cutRadiusPct',
+        'cutLimit',
+        'cutDelay',
+        'actorOpacity',
+        'actorRadius',
+        'actorTime',
+      ].includes(f)
+    ) {
+      opts[f] = el.type === 'range' ? +v : v
+      prefs()
+      refresh()
+      return
+    }
   }
   if (f === 'cutArea' && mayEdit()) {
     opts.cutArea = areaFactor(v)
     view.cutArea(opts.cutArea)
+    if (cutScene()) {
+      refresh()
+      reopen()
+    }
     prefs()
+    return
+  }
+  if (f === 'quality' && detailOptions.some(([k]) => k === v)) {
+    opts.quality = v
+    prefs()
+    if (!onStage) refresh()
     return
   }
   if (el.dataset.quick) return changeQuick(el)
@@ -6082,11 +6707,10 @@ function change(el) {
     prefs()
     return refresh()
   }
-  if (f === 'grid' || f === 'quality') {
+  if (f === 'grid') {
     opts[f] = v
     prefs()
-    if (f === 'grid') view.grid(v)
-    else refresh()
+    view.grid(v)
     return
   }
   if (!dm()) return
@@ -6094,7 +6718,8 @@ function change(el) {
     const i = item()
     if (!i || !can('move') || mode === 'Play' || (isStructure(i) && mode !== 'Build')) return
     if (f === 'anchorMode') return changeAnchor(i, v)
-    if (f === 'offsetY') return changeAnchor(i, i.anchorMode, (i.anchorMode === 'clearance' ? 1 : -1) * Math.abs(v))
+    if (f === 'offsetY')
+      return changeAnchor(i, i.anchorMode, (i.anchorMode === 'clearance' ? 1 : -1) * Math.abs(v))
     if (f === 'altitude') updateItem(altitudeEdit(i, v, shown), 'Change altitude')
     if (f === 'fallTime') updateItem({ fallTime: Math.max(0.2, Math.min(8, v)) }, 'Adjust fall time')
     return reopen()
@@ -6230,6 +6855,7 @@ $('app').addEventListener('input', (e) => {
   }
   if (el.type !== 'range') return
   el.previousElementSibling.value = num(+el.value)
+  if (el.dataset.f === 'cutDepth') return depthValue(el, true)
   if (el.dataset.f === 'cutArea' && mayEdit()) {
     el.previousElementSibling.value = el.value + '×'
     view.cutArea(areaFactor(el.value))
@@ -6244,6 +6870,10 @@ const run = (a) =>
     console.error(e)
     note(e.message || 'Action unavailable.')
   })
+bindCameraKey(hud, () => run('cameraQuick'))
+verticalScreen?.addEventListener('change', () => {
+  if (cameraSheet() && opts.camera.profile === 'auto') reopen()
+})
 $('app').addEventListener('click', (e) => {
   let b = e.target.closest('[data-a]')
   if (b) run(b.dataset.a)

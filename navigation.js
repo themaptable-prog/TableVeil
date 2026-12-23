@@ -13,7 +13,73 @@ export const defaults = Object.freeze({
   touchGain: 1,
   mouseGain: 1,
   padGain: 1,
+  profile: 'auto',
+  tapAction: 'smart',
+  portraitPan: 1.6,
+  portraitOrbit: 1.6,
+  portraitTruck: 1.15,
+  landscapePan: 1.25,
+  landscapeOrbit: 1.25,
+  landscapeTruck: 1.1,
+  touchWalk: 1,
+  touchTilt: 1,
+  touchArc: 1,
+  touchLift: 1,
+  touchRoll: 1,
+  touchLens: 1,
+  touchIn: 1,
+  touchOut: 1,
+  oneGain: 1,
+  twoGain: 1,
+  pinchGain: 1,
 })
+
+// The window orientation chooses one saved set of rates. Panels, zoom,
+// backing-store resolution and the dimensions of the canvas play no part.
+export const verticalScreen = globalThis.matchMedia?.('(orientation: portrait)')
+export const activeProfile = (c) =>
+  c.profile === 'auto' ? (verticalScreen?.matches ? 'portrait' : 'landscape') : c.profile
+export const profileChoices = [
+  ['auto', 'Auto · orientation'],
+  ['portrait', 'Portrait'],
+  ['landscape', 'Landscape'],
+]
+export const tapChoices = [
+  ['smart', 'Swap or release pin'],
+  ['cycle', 'Move → Look → Orbit'],
+  ['quick', 'Open shortcuts'],
+  ['swap', 'Swap controls'],
+  ['pin', 'Pin / release centre'],
+  ['selection', 'Go to selection'],
+  ['top', 'Overhead view'],
+  ['frame', 'Frame map'],
+  ['level', 'Level roll'],
+  ['in', 'Fly / zoom in'],
+  ['out', 'Fly / zoom out'],
+]
+
+function touchResponse(p, id, source, pinned) {
+  const profile = activeProfile(p)
+  const stroke = source === 'one' ? p.oneGain : source === 'two' ? p.twoGain : 1
+  switch (id) {
+    case 'oneX':
+      return stroke * p[profile + (pinned ? 'Orbit' : 'Truck')]
+    case 'oneY':
+      return stroke * (pinned ? p.touchArc : p.touchWalk)
+    case 'twoX':
+      return stroke * (pinned ? p.touchRoll : p[profile + 'Pan'])
+    case 'twoY':
+      return stroke * (pinned ? p.touchLens : p.touchTilt)
+    case 'threeY':
+      return p.touchLift
+    case 'pinchIn':
+      return p.pinchGain * p.touchIn
+    case 'pinchOut':
+      return p.pinchGain * p.touchOut
+    default:
+      return 1
+  }
+}
 
 const RAD = Math.PI / 180
 const clamp = (n, min, max) => Math.max(min, Math.min(n, max))
@@ -135,7 +201,7 @@ export class Navigation {
 
   // Use raw event speed before easing so changing the frame rate, panel
   // layout, or a device's gain cannot change the response curve.
-  input({ source, dx = 0, dy = 0, amount = 0, dt = 16, pad = false }) {
+  input({ source, dx = 0, dy = 0, amount = 0, dt = 16, pad = false, physical = source }) {
     if (source === 'trackpad') {
       pad = true
       source = amount > 0 ? 'pinchOut' : 'pinchIn'
@@ -149,7 +215,8 @@ export class Navigation {
       if (!route || !value || !Number.isFinite(value)) return false
       const [action, scale = 1, rate = 0] = route
       const speed = (Math.abs(value) * 1000) / (Math.max(1, dt || 16) * p.refSpeed)
-      const v = value * scale * gain * clamp(Math.max(0.01, speed) ** rate, 0.125, 8)
+      const response = !pad && touch.has(source) ? touchResponse(p, id, physical, this.mode === 'pin') : 1
+      const v = value * scale * gain * response * clamp(Math.max(0.01, speed) ** rate, 0.125, 8)
       if (!v || !Number.isFinite(v)) return false
       const q = this.pending.get(id)
       if (q) q.v += v

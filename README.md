@@ -1,12 +1,12 @@
 # TableVeil
 
-**v2026.12.23.2** · 45 world templates · 2,794 catalogue entries · 22 building plans · 128 guided demonstrations
+**v2026.12.24.1** · 46 world templates · 2,794 catalogue entries · 22 building plans · 134 guided demonstrations
 
-TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice, turns and rules.
+TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice and rules. The optional Encounter organiser can track turn order.
 
 Start from **Home**. Use **Continue** for the last local world, **View all** to open or import a world, **Join a table** to connect, or **Create a hero** to save a miniature on this device. **Menu → Home** returns to the start screen. If you are hosting, this ends the live session after confirmation. A device locked in handover mode continues to show only the public table.
 
-**Update every participating device before joining.** The new atlas lists use small actor summaries from the host. A co-DM connected to an older host can be missing distant characters and monsters. Existing worlds keep their data.
+**Update every participating device before joining.** Use the same release for turn updates, discovery and layered visibility. Existing worlds keep their data.
 
 Open **Walkthrough** on Home or **Menu → Live walkthrough** to rehearse the controls. [Walkthroughs](learn/) has a separate practice map, search, role filters and step-by-step playback. Use **Try it** to perform the highlighted action or **Show step** to watch it again. The play icon on a tool panel jumps to its lesson. Practice actions use sample data and simulated connections, invitations and file operations. They cannot edit your world or send a message to a player.
 
@@ -74,7 +74,18 @@ The last view lives in the current tab’s memory. A waiting player, a blanked t
 
 ## Build and run an encounter
 
+### Device detail and the mountain demo
+
+Select **3D detail** on Home before opening the first map. The choice stays on this device. Try **Ultra Low** on an older tablet. It uses 70% of Low’s map width and height, simpler terrain lighting, one local light and still ambient effects. Controls and text remain at normal resolution. Low, Balanced, High and Auto remain available. Change levels during play with **Menu → Display**. Most changes are immediate. Reload to apply a change to edge smoothing. [Compare presets](learn/#detail-device).
+
+Choose **Deep Mountain** on Home for a ready-made encounter. Follow the entrance to the fork. The western path climbs to the dragon’s chamber. The eastern one descends to the flooded vault beneath it. In **Move**, open **Encounter** and focus Skyrime or the Vault keeper to jump between the two.
+
 ### Move the 3D camera
+
+One camera button on the right shows the active gesture. Tap it to swap **Move** and **Look**, or release a pin. Hold for about half a second, right-click or use **Shift + Enter** for shortcuts, sliders and **Full options**. Set **Camera tap** to **Move → Look → Orbit** to cycle, or choose a single action. [Practise the camera button](learn/#camera-key).
+
+**Sideways sensitivity** has two saved touch presets. **Auto** uses device orientation. Pan and orbit start at 1.6× in portrait and 1.25× in landscape. Sideways travel starts at 1.15× and 1.10× respectively. Adjust each preset separately or fix one across orientations. Changing a menu, zoom or detail level leaves these rates alone.
+
 
 Start in **Free**. In **Move** or **Play**, tap or click a visible piece or surface to select it and pin the camera. Drag on empty space to orbit your selection. Hold for just over half a second to inspect it. Double-tap or double-click to return to free movement and restore the free lens. Building, moving selected pieces and aiming markers keep their own gestures. [Practise free and pinned movement](learn/#camera).
 
@@ -93,11 +104,11 @@ Start in **Free**. In **Move** or **Play**, tap or click a visible piece or surf
 
 **Keyboard.** In free mode, use **WASD** to move and the arrow keys to look around. While pinned, both sets orbit. **E / Q** raise and lower the camera. **J / L** roll the view.
 
-**Trackpads.** Use **Menu → Display → Camera controls → Desktop input**. Try **Auto** first. Choose **Trackpad** if two-finger scrolling rolls the view, or **Mouse** if the wheel moves it. Use **Reverse scroll** if needed. Browsers provide pointer and scroll events, so one-finger movement needs a click-drag. Pinch depends on the browser and operating system passing that gesture to TableVeil. Use **+ / −** if pinch is unavailable. [Practise trackpad controls](learn/#swap).
+**Trackpads.** Use **Menu → Display → Camera controls → Desktop input**. Try **Auto** first. Choose **Trackpad** if two-finger scrolling rolls the view, or **Mouse** if the wheel moves it. Use **Reverse scroll** if needed. Browsers provide pointer and scroll events, so one-finger movement needs a click-drag. Pinch depends on the browser and operating system passing that gesture to TableVeil. Hold the camera button and choose **Closer** or **Further** if pinch is unavailable. [Practise trackpad controls](learn/#swap).
 
-**Tuning.** Camera rates use input distance and speed. Opening a panel or changing the lens leaves the movement rates alone. Adjust base speeds in **Camera controls**. **Swap controls** exchanges the one- and two-finger drag actions and the left and right mouse buttons. The 2D world editor and model previews have their own controls.
+**Tuning.** Camera rates use input distance and speed. Opening a panel or changing the lens leaves the movement rates alone. Adjust base speeds in **Camera controls**. **Swap** exchanges the one- and two-finger drag actions and the left and right mouse buttons. The 2D world editor and model previews have their own controls.
 
-Use **Frame map** to recover the view. Tap the layers button on the right to toggle camera cutaway. The flag button hides or restores markers locally. These controls leave the character's actual sight unchanged.
+Hold the camera button and choose **Frame** to recover the view. Tap the layers button on the right to toggle camera cutaway. The flag button hides or restores markers locally. These controls leave the character's actual sight unchanged.
 
 **Worlds** opens from the world name or menu. Choose **New world**, pick a grid size and select an arena or **Blank grid**. Set **Feet per grid** here. A blank grid needs a publicly placed hero before players can see it. Try the Sunken library, Lantern reef, Sky harbour or Goldrush tunnels. All their components remain editable. On slower phones, choose **Low** detail, turn on **Still effects** and start with a smaller grid.
 
@@ -111,9 +122,22 @@ Use **Frame map** to recover the view. Tap the layers button on the right to tog
 - On an atlas, **All pieces** includes actors across the board and props in the loaded area. Select a **Distant** actor and use **Focus** to load the surrounding region. Apply or discard a draft before travelling. [Practise travelling to a character](learn/#distant).
 - **Menu → Display → Cutaway area** adjusts the opening around the active surface from **1×** to **16×**. The **4×** default doubles the original radius. On the shared screen, use **Cutaway settings**. Each device keeps its own setting. Clearing an obstruction never grants extra character sight. [Try different sizes](learn/#cut-area).
 
+### Run an encounter
+
+- Tap **Encounter** to expand the turn strip. Tap a portrait to highlight it. Double-tap a visible participant or choose **Focus** to centre the camera. The most recent selection, current turn and next turn have separate indicators. Selecting someone leaves the active turn and character assignment intact. [Practise the strip](learn/#encounter).
+- As a DM, expand **Manage**. Filter players, creatures or those already known. Add participants, rearrange them and press **Start**. Use **Turns** to hold or complete turns, set groups and change who can advance. The default lets the player signal **Ready** for DM approval. A saved order recalls participants, groups and initiative without rewinding the map. [Run a round](learn/#run-encounter).
+- In **Selected**, focus, follow or move a piece, adjust height and facing, set a pose or change visibility. **Snap down** finds the next support beneath a floating piece. **Floor ↑ / ↓** explicitly transfer between stacked levels. Check the destination and use **Apply** or **Cancel**. [Practise a landing](learn/#encounter-height).
+- Discovery and sight are separate. **Reveal** shares a name. **Conceal** removes an organiser entry and **Forget** clears the sighting until rediscovery. Older sightings can identify a creature without giving its live location. A private participant leaves no placeholder on a player's strip.
+
+### Find an underground room
+
+Open **Cutaway settings** beside the layers button. **Automatic** samples near the centre of the view in free movement. A pin or selected miniature takes priority. Adjust the sample radius, limit in grids and change delay. Use **Show sample area** to see where the camera is looking. Foreground creature fading has separate opacity, radius and tap-through settings.
+
+As a DM in Build or Move, choose **Slice**, choose an extent and press **Show map & depth slider**. Drag lower to peel away upper floors and raise the slider to restore them. **Snap** uses inferred floor levels. **Free** permits fractional heights. **Isolate layer** limits the view to a connected floor. **Lock focus** and **Follow layer** help with ramps, shafts and branching passages where automatic detection can choose another floor. **Loaded world** covers the current region on an atlas. These are local camera tools. Player, shared-screen and View As sight remain restricted. [Try the depth slider](learn/#explore-depth).
+
 ### Try a larger map
 
-On **Home**, tap the **Copperleaf Valley** demo to create an editable copy. It has 100 × 100 squares, 13 terrain heights, a separate water level and 5,200 pieces anchored on distinct squares. The initial view frames the village. Use **Top-down view** for the whole valley, then fly closer to explore the orchard, crossings and outposts. The renderer batches repeated scenery and varies the detail with distance. Frame rate and memory use depend on the device.
+On **Home**, tap the **Copperleaf Valley** demo to create an editable copy. It has 100 × 100 squares, 13 terrain heights, a separate water level and 5,200 pieces anchored on distinct squares. The initial view frames the village. Hold the camera button and choose **Overhead** for the whole valley, then fly closer to explore the orchard, crossings and outposts. The renderer batches repeated scenery and varies the detail with distance. Frame rate and memory use depend on the device.
 
 **New world → 1,000 squares** makes a 40 × 25 blank grid. Choose **10 × 10 → Blank grid** for 100 squares or **100 × 100 → Blank grid** for an empty map the size of the valley. The valley demo always uses its own dimensions.
 
@@ -260,6 +284,11 @@ python3 tests/builder.py
 python3 tests/gestures.py
 python3 tests/controls.py
 python3 tests/camera.py
+python3 tests/camera_key.py
+python3 tests/mountain.py
+python3 tests/cut_depth.py
+python3 tests/encounter.py
+python3 tests/encounter_session.py
 python3 tests/cut_area.py
 python3 tests/turns.py
 python3 tests/session.py

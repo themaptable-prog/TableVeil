@@ -135,7 +135,8 @@ with sync_playwright() as pw:
         assert js("debug.opts.waterView==='under'")
         assert pick() == ["top", -3, False], pick()
         page.touchscreen.tap(*point(1, 0, -3))
-        assert js("debug.pick?.bed&&debug.pick.y===-3")
+        # Wait for single-tap pinning to exclude the double-tap gesture.
+        page.wait_for_function("debug.pick?.bed&&debug.pick.y===-3", timeout=4000)
         act("waterView", "use:hero")
         page.touchscreen.tap(*point(0, 0, 0))
         act("stop")

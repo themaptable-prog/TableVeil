@@ -85,7 +85,7 @@ export function heightAt(cell, x = cell.x, z = cell.z) {
 export function terrainHit(hit) {
   const data = hit?.object?.userData,
     ref = data?.terrainFaces?.[hit.faceIndex]
-  if (!ref || data.occluded?.has(ref.cell)) return null
+  if (!ref || ref.cell?.cutCap || data.occluded?.has(ref.cell)) return null
   const { cell, face, liquid } = ref
   return {
     x: cell.x,
@@ -156,7 +156,7 @@ class Batch {
 }
 
 // Inject colour and coverage only. The host scene's lights, fog, shadows and colour management still apply.
-function terrainMaterial(uniforms, liquid) {
+function terrainMaterial(uniforms, liquid, ultra = false) {
   const mat = new T.MeshLambertMaterial({
     vertexColors: true,
     side: T.DoubleSide,
@@ -166,6 +166,38 @@ function terrainMaterial(uniforms, liquid) {
   // Water is one thin sheet. Drawing separate front and back passes can double the
   // cost of every frame on mobile without adding any useful transparency ordering.
   mat.forceSinglePass = true
+  if (ultra) {
+    // Keep the same triangle and picking data. Skip procedural surface noise,
+    // waves and refraction in the per-pixel shader on low power devices.
+    mat.customProgramCacheKey = () => (liquid ? 'tv-flat-liquid' : 'tv-flat-ground')
+    mat.onBeforeCompile = (s) => {
+      Object.assign(s.uniforms, uniforms)
+      const common = 'varying vec3 tvOffset; uniform float tvGrid, tvWaterView, tvClarity;\n'
+      s.vertexShader =
+        common +
+        'attribute vec3 tvCell; attribute vec4 tvStyle;\n' +
+        s.vertexShader.replace(
+          '#include <begin_vertex>',
+          `
+          #include <begin_vertex>
+          tvOffset=vec3(position.xz-tvCell.xz,tvStyle.x>0.?1.:0.);
+          if(tvStyle.z>.5 && tvStyle.y>position.y && tvWaterView<.5) tvOffset.z=0.;`,
+        )
+      s.fragmentShader =
+        common +
+        s.fragmentShader.replace(
+          '#include <color_fragment>',
+          `
+        #include <color_fragment>
+        vec2 px=max(fwidth(tvOffset.xy),vec2(.0001));
+        vec2 e=(vec2(.5)-abs(tvOffset.xy))/px;
+        float edge=(1.-smoothstep(.05,1.15,min(e.x,e.y)))*(1.-smoothstep(.09,.28,max(px.x,px.y)));
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.99,.93,.71),tvGrid*.66*edge*tvOffset.z);
+        ${liquid ? 'diffuseColor.a=tvWaterView>.5?.17:mix(.9,.52,tvClarity);' : ''}`,
+        )
+    }
+    return mat
+  }
   mat.customProgramCacheKey = () => (liquid ? 'tv-liquid-5' : 'tv-ground-5')
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms)
@@ -646,7 +678,7 @@ function cutaway(batches, pitch, occluded, at) {
     if (hide) occluded.add(b.cell)
     else occluded.delete(b.cell)
   }
-  return (pt, radius = 4, camera, shown) => {
+  return (pt, radius = 4, camera, shown, policy) => {
     if (!pt && !current.size) return
     next.clear()
     if (pt && radius > 0) {
@@ -675,7 +707,8 @@ function cutaway(batches, pitch, occluded, at) {
         const t = span > 1e-8 ? clamp((ox * dx + oz * dz) / span, 0, 1) : 0
         if ((ox - t * dx) ** 2 + (oz - t * dz) ** 2 > margin * margin) continue
         for (const b of sector.blocks) {
-          if ((active != null && b.cell.id === active) || shown?.has(b.cell.id)) continue
+          if ((active != null && b.cell.id === active) || shown?.has(b.cell.id) || b.cell.cutCap) continue
+          if (policy && b.max <= y + policy.protect && !b.cell.openTop) continue
           const bx = b.x - x,
             bz = b.z - z
           if (
@@ -712,9 +745,10 @@ function cutaway(batches, pitch, occluded, at) {
           // nearby steps and the walls behind the selected square.
           let reach = 0.71
           if (suspended) {
-            if (behindBuilding(b.cell, along, span, dy, first)) reach += Math.min(radius, cutRadius(1)) * (1 - t)
+            if (behindBuilding(b.cell, along, span, dy, first))
+              reach += Math.min(radius, cutRadius(1)) * (1 - t)
             else reach = radius * (1 - t) + padding
-          } else if (b.max > y + 0.75 && along > 0) reach += (padding - 0.71) * (1 - t)
+          } else if (!policy?.surface && b.max > y + 0.75 && along > 0) reach += (padding - 0.71) * (1 - t)
           if ((bx - t * dx) ** 2 + (bz - t * dz) ** 2 <= reach * reach) next.add(b)
         }
       }
@@ -730,7 +764,8 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
   const group = new T.Group(),
     stacks = new Map(),
     defs = new Map()
-  const short = options.quality === 'low',
+  const ultra = options.quality === 'ultra',
+    short = ultra || options.quality === 'low',
     large = world.cells.length > 3800
   const uniforms = {
     tvWaterView: { value: options.waterView === 'under' ? 2 : options.waterView === 'through' ? 1 : 0 },
@@ -738,7 +773,14 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
     tvGrid: { value: clamp(num(options.grid, 0.24), 0, 1) },
     tvClock: { value: 0 },
     tvRain: {
-      value: short || options.reducedMotion ? 0 : world.weather === 'storm' ? 1 : world.weather === 'rain' ? 0.74 : 0,
+      value:
+        short || options.reducedMotion
+          ? 0
+          : world.weather === 'storm'
+            ? 1
+            : world.weather === 'rain'
+              ? 0.74
+              : 0,
     },
     tvGust: {
       value: options.reducedMotion
@@ -798,7 +840,8 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
         ? [ceilingProxy, ceilingProxy, ceilingProxy, ceilingProxy]
         : corners.map((_, i) => top(cell, i)),
       surf = definition(cell.faces?.top || cell.mat || 'grass')
-    const liquid = !cell.openTop && cell.liquid ? definition(cell.liquid === true ? 'water' : cell.liquid) : null
+    const liquid =
+      !cell.openTop && cell.liquid ? definition(cell.liquid === true ? 'water' : cell.liquid) : null
     const level = liquid ? plane(cell) : null
     // A column of liquid isn't a solid obstruction. A swimmer's viewing
     // ray should never excavate a hole in the bed beneath its own feet.
@@ -808,7 +851,8 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
     const cx = Math.floor(x / pitch),
       cz = Math.floor(z / pitch)
     const sector = chunked ? key(cx, cz) : 'all'
-    if (!batches.has(sector)) batches.set(sector, { x: (cx + 0.5) * pitch, z: (cz + 0.5) * pitch, blocks: [] })
+    if (!batches.has(sector))
+      batches.set(sector, { x: (cx + 0.5) * pitch, z: (cz + 0.5) * pitch, blocks: [] })
     batches.get(sector).blocks.push(data)
     const k = key(x, z)
     if (!stacks.has(k)) stacks.set(k, [])
@@ -860,12 +904,18 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
                   if (other.liquid && Math.abs(other.level - mid) < 0.45) waterline = other.liquid
                 }
                 const mix =
-                  natural(surf.type) && dist < 0.26 && natural(closest.surf.type) && closest.surf.id !== surf.id
+                  natural(surf.type) &&
+                  dist < 0.26 &&
+                  natural(closest.surf.type) &&
+                  closest.surf.id !== surf.id
                 const shade = stack.some(
-                  (n) => n.base < mid + 0.02 && (n.heights[(i + 2) % 4] + n.heights[(i + 3) % 4]) / 2 > mid + 0.08,
+                  (n) =>
+                    n.base < mid + 0.02 && (n.heights[(i + 2) % 4] + n.heights[(i + 3) % 4]) / 2 > mid + 0.08,
                 )
                 const terrace =
-                  natural(surf.type) && stack.length && stack.every((n) => n.base > mid + 0.08 || n.y < mid - 0.15)
+                  natural(surf.type) &&
+                  stack.length &&
+                  stack.every((n) => n.base > mid + 0.08 || n.y < mid - 0.15)
                 let color = source.clone()
                 if (mix) color.lerp(closest.surf.color, 0.46)
                 if (shade) color.multiplyScalar(0.62)
@@ -955,7 +1005,12 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
           [0, 1, 2],
           [0, 2, 3],
         ])
-          ground.tri(pointsB[a], pointsB[b], pointsB[c], C, C, C, bottomRef, meta, [-lower.type, 0, 0, lower.rough])
+          ground.tri(pointsB[a], pointsB[b], pointsB[c], C, C, C, bottomRef, meta, [
+            -lower.type,
+            0,
+            0,
+            lower.rough,
+          ])
       }
       if (!cell.hideWater && options.waterView === 'under' && liquid) {
         animated = true
@@ -1036,12 +1091,12 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
       data.w1 = water.faces.length * 3
     }
     if (ground.faces.length) {
-      const mesh = ground.mesh((solidMaterial ??= terrainMaterial(uniforms, false)), occluded)
+      const mesh = ground.mesh((solidMaterial ??= terrainMaterial(uniforms, false, ultra)), occluded)
       group.add(mesh)
       batch.g = mesh.geometry.index
     }
     if (water.faces.length) {
-      const mesh = water.mesh((waterMaterial ??= terrainMaterial(uniforms, true)), occluded)
+      const mesh = water.mesh((waterMaterial ??= terrainMaterial(uniforms, true, ultra)), occluded)
       group.add(mesh)
       // The translucent skin remains visible in Through mode, but taps,
       // marker rays, and dragging all land on the actual bed geometry.
@@ -1054,9 +1109,11 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
       b.w = batch.w
     }
   }
-  const extent = stacks.size ? { minX, minZ, maxX, maxZ, maxY } : { minX: -2, maxX: 2, minZ: -2, maxZ: 2, maxY: 0 }
+  const extent = stacks.size
+    ? { minX, minZ, maxX, maxZ, maxY }
+    : { minX: -2, maxX: 2, minZ: -2, maxZ: 2, maxY: 0 }
   addEffects(group, world, getDef, options, timeSteps, extent, at)
-  if (bubbles.length) bubbleStream(group, bubbles, uniforms.tvClock)
+  if (bubbles.length && !ultra) bubbleStream(group, bubbles, uniforms.tvClock)
   group.userData.diveTarget = (p) => {
     // An unselected overhead camera may be aimed at a deck. Peel back
     // the local obstruction in underwater mode without moving the camera.
@@ -1069,7 +1126,7 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
     const y = heightAt(bed.cell, p.x, p.z)
     return y < bed.level - 0.02 ? { x: p.x, z: p.z, y, cellId: bed.cell.id } : p
   }
-  group.userData.animated = animated || timeSteps.length > 0
+  group.userData.animated = !ultra && (animated || timeSteps.length > 0)
   group.userData.setGrid = (v) => (uniforms.tvGrid.value = clamp(num(v), 0, 1))
   group.userData.setFocus = cutaway(batches, chunked ? pitch : Infinity, occluded, at)
   group.userData.tick = (t) => {
@@ -1472,7 +1529,11 @@ function addEffects(group, world, getDef, options, steps, extent, at) {
     const type = Object.hasOwn(effectIndex, kind) ? effectIndex[kind] : 7
     const [size, speed, baseCount] = sparkProfile[type]
     const perTile = type === 3 || type === 15 ? 0.85 : type === 27 ? 0.36 : type === 21 ? 8 : 4.8
-    const count = Math.ceil((global ? Math.min(3600, W * D * perTile) : baseCount) * intensity * (reduced ? 0.44 : 1))
+    const count = Math.ceil(
+      (global ? Math.min(3600, W * D * perTile) : baseCount) *
+        intensity *
+        (options.quality === 'ultra' ? 0.12 : reduced ? 0.44 : 1),
+    )
     const positions = [],
       seeds = []
     for (let i = 0; i < count; i++) {
@@ -1556,7 +1617,13 @@ function addEffects(group, world, getDef, options, steps, extent, at) {
     if (d?.kind === 'effect') effect(item, d, false, ++idx)
   }
   const weather = world.weather
-  if (weather && weather !== 'clear' && world.cells.length && options.waterView !== 'under') {
+  if (
+    options.quality !== 'ultra' &&
+    weather &&
+    weather !== 'clear' &&
+    world.cells.length &&
+    options.waterView !== 'under'
+  ) {
     effect(
       { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, y: 0, asset: weather, shape: weather, on: true },
       getDef(weather) || {},

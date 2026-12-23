@@ -1,0 +1,73 @@
+.actor-tools {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 10px 0;
+  padding: 10px 0;
+  border-block: 1px solid #acd4bc30;
+}
+.actor-tools .act-caption,
+.actor-tools .act-preview {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: #ffe1a5;
+}
+.actor-tools small {
+  font-size: 12px;
+  color: #b9d7ce;
+}
+.actor-tools .act-row {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+#app .actor-tools .act-row button {
+  flex: 1 0 auto;
+  min-height: 40px;
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 11px;
+}
+.actor-tools .act-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.actor-tools .act-grid.double {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+.actor-tools label {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #b9d7ce;
+  min-width: 0;
+}
+#app .actor-tools :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 6px;
+  min-height: 40px;
+  font-size: 14px;
+  border-radius: 9px;
+}
+.actor-tools .act-preview {
+  padding: 10px;
+  border-radius: 12px;
+  background: #ffc37418;
+}
+.actor-tools .act-preview[hidden] {
+  display: none;
+}
+#labels .tag.actor-now {
+  background: #ffc66c;
+  color: #35200c;
+  border: 1px solid #fcebc2;
+  font-weight: 800;
+}
+#labels .tag.actor-next {
+  box-shadow: 0 0 0 1.5px #92d5ff;
+}

@@ -97,6 +97,7 @@ with sync_playwright() as pw:
         )
         assert js("checkHome.world.cells[0].y") == y + 0.25
         p.touchscreen.tap(198, 425)
+        p.wait_for_function("!!checkHome.pick", timeout=3000)
         assert js("!!checkHome.pick&&checkHome.markers.length===1")
         tap("resume")
         home()

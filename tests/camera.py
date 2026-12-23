@@ -69,13 +69,13 @@ def turned(v, before, yaw, pitch):
     near(v["roll"], before["roll"], 0.002)
 
 
-def check_flying_turn(v, dx, dy, forward=True):
+def check_flying_turn(v, dx, dy, forward=True, pan=1.6):
     """Check both look axes and flight independently of the easing order."""
     assert v["mode"] == "free", v
     near(v["lens"], 36)
     near(v["roll"], 0)
     yaw, pitch = subtract(angles(v), angles(legacy))
-    near(yaw, -dx * 22 * 0.7 / 100, 0.08)
+    near(yaw, -dx * 22 * 0.7 * pan / 100, 0.08)
     near(pitch, dy * 22 * 0.49 / 100, 0.08)
     dz = v["pos"][2] - legacy["pos"][2]
     assert (dz < -0.05 if forward else dz > 0.05), v
@@ -172,12 +172,12 @@ def run(browser):
     reset()
     free = dict(legacy, mode="free", lens=36, roll=0)
     check_pose(pose(), free)
-    near(translation(drag(dx=50)), [3, 0, 0])
+    near(translation(drag(dx=50)), [3 * 1.15, 0, 0])
     reset()
     js("check.act('settings')")
     assert p.locator("#sheet").is_visible()
     check_pose(pose(), free)
-    near(translation(drag(dx=50)), [3, 0, 0])
+    near(translation(drag(dx=50)), [3 * 1.15, 0, 0])
     js("check.act('close')")
     reset()
     near(translation(drag(dy=-40)), [0, 0, -2.4])
@@ -194,7 +194,7 @@ def run(browser):
         ratio = scale * 210 / (0.16 * 250)
         near(math.hypot(dx, dy, dz), scale * 21 * ratio ** (0.78 if gap > 0 else 0.63))
     reset()
-    turned(drag(50, -50, 2), free, 22 * 0.7 / 2, 22 * 0.49 / 2)
+    turned(drag(50, -50, 2), free, 22 * 0.7 * 1.6 / 2, 22 * 0.49 / 2)
     print("Free touch translation, flight, pan and tilt with stable menu sensitivity passed")
 
     # Both signals arrive in a single sample. Exercise both pinch directions
@@ -230,13 +230,13 @@ def run(browser):
     js("check.act('close')")
     check_pose(pose(), pinned)
     orbit = drag(50, -50)
-    turned(orbit, pinned, 11, 11)
+    turned(orbit, pinned, 11 * 1.6, 11)
     check_pose(drag(fingers=2, spread=8), orbit)
     zoom = math.degrees(2 * math.atan(math.tan(math.radians(18)) * math.exp(-50 / 210)))
     banked = drag(50, -50, 2)
     check_pose(banked, dict(orbit, lens=zoom, roll=math.radians(11)))
     zoomed_orbit = drag(50)
-    turned(zoomed_orbit, banked, 11, 0)
+    turned(zoomed_orbit, banked, 11 * 1.6, 0)
     for _ in range(2):
         touch("Start", [(195, 422)])
         touch("End", [])
@@ -254,7 +254,7 @@ def run(browser):
     p.set_viewport_size({"width": 1100, "height": 720})
     check_pose(pose(), banked)
     reset()
-    near(translation(drag(dx=50)), [3, 0, 0])
+    near(translation(drag(dx=50)), [3 * 1.1, 0, 0])
     reset()
     device("mouse")
     near(translation(mouse("left", 50, -50)), [0.5, 0, -0.5])
@@ -299,7 +299,7 @@ def run(browser):
             "Input.dispatchMouseEvent",
             dict(type="mouseWheel", x=500, y=320, deltaX=x * dpr, deltaY=y * dpr, modifiers=modifiers),
         )
-    check_flying_turn(pose(), 40, -30)
+    check_flying_turn(pose(), 40, -30, pan=1)
     reset(focus)
     check_pose(wheel(-50, 50), dict(focus, lens=zoom, roll=math.radians(11)))
     reset(focus)

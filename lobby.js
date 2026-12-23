@@ -79,7 +79,7 @@ function artwork() {
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';')
 const metrics = (w) =>
   `${(w.atlas?.cells ?? w.cells.length).toLocaleString('en-AU')} blocks · ${(w.atlas?.items ?? w.items.length).toLocaleString('en-AU')} pieces`
-export function lobbyMarkup(world, worlds, previous, reason, largeIndex) {
+export function lobbyMarkup(world, worlds, previous, reason, largeIndex, quality = '') {
   const action = (code, symbol, title, desc) =>
     `<button class="way" data-a="${code}"><i>${icon(symbol, 24)}</i><span>${title}<small>${desc}</small></span>${icon('chevron-right', 18)}</button>`
   const recent = worlds.filter((v) => v.id !== world.id).slice(0, 2)
@@ -90,10 +90,12 @@ export function lobbyMarkup(world, worlds, previous, reason, largeIndex) {
  ${previous ? `<button data-a="snapshot" class="snapshot">${icon('eye')}<span>Explore last session<small>Inactive · Read-only view on this device</small></span>${icon('arrow-right')}</button>` : ''}
  <section class="poster">${artwork()}<div class="banner"><b><i></i> ON THIS DEVICE</b>
  <h1>${esc(world.name)}</h1><p>${metrics(world)}</p><button data-a="continue">Continue ${icon('arrow-right', 21)}</button></div></section>
+ <div class="home-detail">${quality}</div>
  <div class="ways">${action('new', 'folder-plus', 'New world', 'Choose a starting map')}${action('join', 'scan-qr-code', 'Join a table', 'Enter a code or scan a QR')}${action('createHero', 'sword', 'Create a hero', 'Build and save a miniature')}</div>
  <div class="shelf"><h2>Worlds</h2><button data-a="worlds">View all ${icon('arrow-right', 17)}</button></div>
  <div class="saved">${[world, ...recent].map((v, n) => `<button data-a="load:${esc(v.id)}"><i class="swatch theme${n}">${icon(['castle', 'trees', 'tent-tree'][n], 25)}</i><span>${esc(v.name)}<small>${metrics(v)}</small></span>${icon('chevron-right', 19)}</button>`).join('')}
  <button class="valley" data-a="arena:${largeIndex}"><i class="swatch">${icon('mountain-snow', 26)}</i><span>Copperleaf Valley<small>100 × 100 · 5,200 pieces</small></span><em>Demo</em></button>
+ <button class="deep-demo" data-a="arena:${largeIndex + 1}"><i class="swatch">${icon('layers', 26)}</i><span>Deep Mountain<small>Split tunnels and a sunken vault</small></span><em>Demo</em></button>
  <button class="mill" data-a="mill"><i class="swatch">${icon('waves', 26)}</i><span>The Flooded Mill<small>Interiors and flooded caves</small></span><em>Demo</em></button>
  <button class="reach" data-a="atlas:1000"><i class="swatch">${icon('trees', 26)}</i><span>The Verdant Reach<small>1,000 × 1,000 · 520,000 pieces</small></span><em>Atlas</em></button></div>
  <footer><a href="./studio/" target="_blank" rel="noopener">${icon('boxes', 18)} Studio ${icon('arrow-up-right', 15)}</a><button data-a="registry">${icon('package-open', 17)} Designs</button><button data-a="install">${VERSION}</button></footer>

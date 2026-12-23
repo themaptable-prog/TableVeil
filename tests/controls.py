@@ -194,7 +194,8 @@ with sync_playwright() as pw:
         tap("activatePiece:wolf")
         assert js("check.selected==='wolf' && check.view.snap().at[0]===0")
         assert js("check.view.snap().at") == old
-        tap("focusActive")
+        p.locator('[data-a="cameraKey"]').click(button="right")
+        tap("camDo:selection")
         assert js("check.view.snap().at[0]===-3")
         for id, action, prop in [
             ("prop", "toggleopen", "open"),

@@ -1,5 +1,7 @@
+import { actorOpacity, fadeTo, cutTracker } from './tunnel.js'
+import { strata } from './strata.js'
 import * as T from './vendor/three.js'
-import { Navigation, defaults } from './navigation.js'
+import { Navigation, defaults, profileChoices, tapChoices } from './navigation.js'
 import { attachInput } from './camera-input.js'
 import { model } from './models.js'
 import { district } from './district.js'
@@ -22,15 +24,20 @@ function dispose(el) {
   })
 }
 export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {}) {
-  const gl = new T.WebGLRenderer({
-    canvas,
-    antialias: true,
-    alpha: true,
-    preserveDrawingBuffer: false,
-    powerPreference: 'high-performance',
-  })
-  gl.shadowMap.enabled = true
-  gl.shadowMap.type = T.PCFSoftShadowMap
+  // WebGL locks antialiasing at context creation. Wait for the first
+  // world, so a device can opt into Ultra Low on Home before that point.
+  let gl
+  function renderer(quality) {
+    if (gl) return
+    gl = new T.WebGLRenderer({
+      canvas,
+      antialias: quality !== 'ultra',
+      alpha: true,
+      preserveDrawingBuffer: false,
+      powerPreference: 'high-performance',
+    })
+    gl.shadowMap.type = T.PCFSoftShadowMap
+  }
   const scene = new T.Scene(),
     cam = new T.PerspectiveCamera(defaults.freeLens, 1, 0.04, 210),
     navPrefs = { ...defaults, device: 'auto', reversePad: false },
@@ -146,7 +153,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     }
     for (const [id, { to }] of falling) {
       const cur = itemsByID.get(id)
-      if (!cur || cur.fallID !== to.fallID || cur.x !== to.x || cur.y !== to.y || cur.z !== to.z) falling.delete(id)
+      if (!cur || cur.fallID !== to.fallID || cur.x !== to.x || cur.y !== to.y || cur.z !== to.z)
+        falling.delete(id)
     }
   }
   function animateFalls(ms) {
@@ -166,7 +174,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     const actor = ['hero', 'monster', 'creature', 'actor', 'character'].includes(d.kind)
     const body = d.modelSpan ?? Math.max(d.baseWidth ?? 1, d.baseDepth ?? 1)
     if (actor && body * (i.scale || 1) < 0.875) return true
-    if (!actor && Math.max(i.baseWidth ?? d.baseWidth ?? 1, i.baseDepth ?? d.baseDepth ?? 1) >= 0.875) return false
+    if (!actor && Math.max(i.baseWidth ?? d.baseWidth ?? 1, i.baseDepth ?? d.baseDepth ?? 1) >= 0.875)
+      return false
     const scale = (i.fixedBase ?? d.fixedBase) ? 1 : i.scale || 1
     const width = (i.baseWidth ?? d.baseWidth ?? 1) * scale
     const depth = (i.baseDepth ?? d.baseDepth ?? 1) * scale
@@ -182,7 +191,11 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       chosen
     for (const row of tiny) {
       const { i, h } = row
-      if ((opt.aiming && i.id === opt.selected) || !dense.visiblePoint(i) || cache.get(i.id)?.m.userData.faded)
+      if (
+        (opt.aiming && i.id === opt.selected) ||
+        !dense.visiblePoint(i) ||
+        cache.get(i.id)?.m.userData.faded
+      )
         continue
       const p = project(i, h)
       if (!p.visible) continue
@@ -228,11 +241,16 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     : null
   function size() {
     let { clientWidth: x, clientHeight: y } = canvas
-    if (!x || !y) return
+    if (!x || !y || !gl) return
     const refit = framed && aspect !== x / y
-    const ratio = Math.min(window.devicePixelRatio || 1, opt.quality === 'low' ? 1 : opt.quality === 'high' ? 2 : 1.5)
+    const density = window.devicePixelRatio || 1
+    const ratio =
+      opt.quality === 'ultra'
+        ? Math.min(density, 1) * 0.7
+        : Math.min(density, opt.quality === 'low' ? 1 : opt.quality === 'high' ? 2 : 1.5)
     if (gl.getPixelRatio() !== ratio) gl.setPixelRatio(ratio)
-    if (canvas.width !== Math.floor(x * ratio) || canvas.height !== Math.floor(y * ratio)) gl.setSize(x, y, false)
+    if (canvas.width !== Math.floor(x * ratio) || canvas.height !== Math.floor(y * ratio))
+      gl.setSize(x, y, false)
     aspect = cam.aspect = x / y
     cam.updateProjectionMatrix()
     arranged = false
@@ -262,7 +280,10 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       navPrefs.device = values.device
     }
     if (typeof values.reversePad === 'boolean') navPrefs.reversePad = values.reversePad
+    if (profileChoices.some(([v]) => values.profile === v)) navPrefs.profile = values.profile
+    if (tapChoices.some(([v]) => values.tapAction === v)) navPrefs.tapAction = values.tapAction
     for (const key of Object.keys(defaults)) {
+      if (typeof defaults[key] !== 'number') continue
       const v = values[key]
       if (Number.isFinite(v) && (v > 0 || (key === 'damping' && v === 0))) navPrefs[key] = v
     }
@@ -312,7 +333,9 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         const fit = Math.max((x1 - x0 + 1) / (aspect || 1), z1 - z0 + 1)
         const overview = Math.max(12, peak - cy + (0.54 * fit) / Math.tan((cam.fov * Math.PI) / 360))
         cameraRange(overview)
-        d = top ? overview : Math.max(14, Math.min(aspect < 0.83 ? 34 : 44, Math.max(x1 - x0, z1 - z0) * 1.35))
+        d = top
+          ? overview
+          : Math.max(14, Math.min(aspect < 0.83 ? 34 : 44, Math.max(x1 - x0, z1 - z0) * 1.35))
       }
     }
     nav.target.set(cx, cy, cz)
@@ -411,7 +434,10 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       const padded = nearTiny(e, b, Infinity)
       if (padded) return padded
     }
-    let p = ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -Number(opt.floor ?? 0)), new T.Vector3())
+    let p = ray.ray.intersectPlane(
+      new T.Plane(new T.Vector3(0, 1, 0), -Number(opt.floor ?? 0)),
+      new T.Vector3(),
+    )
     return p ? { x: Math.round(p.x), z: Math.round(p.z), y: p.y, point: p, face: 'top' } : null
   }
   let panning = true,
@@ -557,7 +583,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       let { source } = message
       if (primaryEdit && ['left', 'one', 'ctrl', 'shift', 'alt'].includes(source)) return
       if (!panning) source = { one: 'two', two: 'one', left: 'right', right: 'left' }[source] || source
-      if (nav.input({ ...message, source })) {
+      if (nav.input({ ...message, source, physical: message.source })) {
         clearTimeout(pinTimer)
         framed = false
       }
@@ -620,6 +646,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   // Leaving a session must discard its geometry and labels, including any
   // cached private items. Keep the WebGL context for the next world.
   function clear() {
+    tracker.clear()
+    fading.clear()
     liftDial?.show(null)
     drawGuide(null)
     tiny = []
@@ -643,8 +671,9 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     opt = {}
     mouse.intensity = 0
     drawInfo = { calls: 0, triangles: 0 }
-    gl.renderLists.dispose()
-    gl.clear()
+    forgetDraw()
+    gl?.renderLists.dispose()
+    gl?.clear()
   }
   function show(world, resolve, settings) {
     if (w?.id !== world.id) settle()
@@ -655,10 +684,15 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     w = world
     cellsByID = new Map(w.cells.map((c) => [c.id, c]))
     const constrained = (navigator.deviceMemory || 8) <= 3 || (navigator.hardwareConcurrency || 8) < 4
-    if (settings.quality === 'auto' && (constrained || w.items.length > 280)) opt = { ...settings, quality: 'low' }
+    if (settings.quality === 'auto' && (constrained || w.items.length > 280))
+      opt = { ...settings, quality: 'low' }
+    const ultra = opt.quality === 'ultra'
+    if (ultra) opt = { ...opt, reducedMotion: true }
+    renderer(opt.quality)
+    canvas.dataset.detail = opt.quality
     size()
     opt.shownSet = new Set(opt.shownCovers || [])
-    gl.shadowMap.enabled = opt.quality !== 'low'
+    gl.shadowMap.enabled = !ultra && opt.quality !== 'low'
     gl.shadowMap.autoUpdate = false
     gl.shadowMap.needsUpdate = true
     // Moving a miniature leaves the terrain mesh and its GPU buffers intact.
@@ -685,7 +719,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       dispose(terrain)
       terrain = buildTerrain(w, get, opt)
       effectAnchors.clear()
-      for (const group of terrain.children) if (group.userData.itemId) effectAnchors.set(group.userData.itemId, group)
+      for (const group of terrain.children)
+        if (group.userData.itemId) effectAnchors.set(group.userData.itemId, group)
       scene.add(terrain)
       terrainKey = key
     } else terrain.userData.setGrid(opt.grid ?? 0.24)
@@ -696,7 +731,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       const d = get(i.asset, i.pin)
       if (!d || d.kind === 'effect') continue
       if (canEnlarge(i, d)) tiny.push({ i, h: 0.46 * (d.bodyHeight ?? 0.7) * (i.scale || 1) })
-      if (batch && i.role !== 'pc') {
+      if (batch && !['pc', 'monster', 'npc'].includes(i.role)) {
         repeated.push(i)
         continue
       }
@@ -709,7 +744,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       else {
         if (stored) dispose(stored.m)
         try {
-          m = model(d, i, get, opt.quality)
+          m = model(d, i, get, ultra ? 'low' : opt.quality)
         } catch (err) {
           console.warn(err)
           continue
@@ -738,7 +773,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         dispose(row.m)
         cache.delete(id)
       }
-    dense.update(repeated, get, opt.quality, opt.epoch)
+    dense.update(repeated, get, ultra ? 'low' : opt.quality, opt.epoch)
     lighting()
     highlight()
     dirty = true
@@ -753,7 +788,10 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     sun.intensity = opt.work ? 1.65 : w.sun * 2.12
     fill.intensity = opt.work ? 0.45 : w.ambient * 0.52
     mouse.intensity = 0
-    for (let l of lights(w, get).slice(0, opt.quality === 'low' ? 3 : opt.quality === 'high' ? 14 : 7)) {
+    for (let l of lights(w, get).slice(
+      0,
+      opt.quality === 'ultra' ? 1 : opt.quality === 'low' ? 3 : opt.quality === 'high' ? 14 : 7,
+    )) {
       let p =
         l.spread < 355
           ? new T.SpotLight(l.tint, l.intensity * 5, l.range, (l.spread * Math.PI) / 360, 0.4, l.falloff)
@@ -935,7 +973,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         if (a.dataset.owner !== item.id) {
           a.dataset.owner = item.id
           a.textContent =
-            (item.private || item.hidden ? '◆ ' : '') + (item.name || get(item.asset, item.pin)?.name || 'Piece')
+            (item.private || item.hidden ? '◆ ' : '') +
+            (item.name || get(item.asset, item.pin)?.name || 'Piece')
         }
         a.pos.set(pos.x, pos.y + offset, pos.z)
         a.offsetY = offset
@@ -966,10 +1005,24 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     const ranks = new Map((opt.ordered || []).map((id, n) => [id, n]))
     opt.orderedSet = ranks
     const extras = []
+    // The encounter highlights only actors present in this view. Remembered
+    // portraits and remote districts never give us map coordinates.
+    const turns = opt.encounter || {}
     for (let i of w.items) {
-      let order = ranks.get(i.id) ?? -1,
-        sel = i.id === opt.selected || order >= 0
-      if (sel || i.role === 'pc' || opt.highlights?.includes(i.role) || i.private || i.hidden) {
+      const now = i.id === turns.current,
+        next = !now && i.id === turns.next,
+        mine = i.id === turns.mine
+      const order = ranks.get(i.id) ?? -1,
+        sel = i.id === opt.selected || order >= 0 || i.id === turns.selected
+      if (
+        sel ||
+        now ||
+        next ||
+        i.role === 'pc' ||
+        opt.highlights?.includes(i.role) ||
+        i.private ||
+        i.hidden
+      ) {
         let col = sel
           ? '#fff3b3'
           : i.private || i.hidden
@@ -979,7 +1032,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
               : i.role === 'monster'
                 ? '#ff7f62'
                 : '#ffd775'
-        if (!sel && i.role !== 'pc' && w.items.length > 320) {
+        if (!sel && !now && !next && i.role !== 'pc' && w.items.length > 320) {
           extras.push({ item: i, col })
           continue
         }
@@ -993,15 +1046,51 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
               (sel ? 0.62 : 0.45),
           ),
         )
-        rings.set(i.id, ring(i, radius, col, sel))
-        if (sel || i.private || i.hidden || opt.highlights?.includes(i.role) || (opt.names && i.role === 'pc'))
+        const baseRing = ring(i, radius, col, sel)
+        rings.set(i.id, baseRing)
+        if (now || next) {
+          // A second broken ring stays legible when the same actor is selected.
+          const r = radius + (now ? 0.14 : 0.09)
+          const outer = new T.Mesh(
+            new T.RingGeometry(
+              r - (now ? 0.077 : 0.04),
+              r,
+              44,
+              1,
+              Math.PI * 0.15,
+              Math.PI * (now ? 1.7 : 0.65),
+            ),
+            new T.MeshBasicMaterial({
+              color: now ? '#ffad39' : '#a0dbff',
+              transparent: true,
+              opacity: 0.94,
+              depthWrite: false,
+              depthTest: false,
+              side: T.DoubleSide,
+            }),
+          )
+          outer.renderOrder = 10
+          baseRing.add(outer)
+        }
+        if (
+          sel ||
+          now ||
+          next ||
+          mine ||
+          i.private ||
+          i.hidden ||
+          opt.highlights?.includes(i.role) ||
+          (opt.names && i.role === 'pc')
+        )
           ownedLabel(
             i,
             Math.max(0.28, (d.bodyHeight ? d.bodyHeight + 0.19 : 1.4) * (i.scale || 1)),
             (order >= 0 ? order + 1 + ' · ' : '') +
+              (now ? '▶ Now · ' : next ? '→ Next · ' : '') +
+              (mine ? '◇ ' : '') +
               (i.private || i.hidden ? '◆ ' : '') +
               (i.name || get(i.asset)?.name || 'Piece'),
-            sel ? 'active' : '',
+            (sel || now ? 'active' : '') + (now ? ' actor-now' : next ? ' actor-next' : ''),
           )
       }
     }
@@ -1025,7 +1114,10 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         [-1, 1],
       ].map(([x, z]) => [
         c.x + x * 0.49,
-        (c.liquid && !c.hideWater && !cellsByID.get(c.id)?.hideWater && (!opt.waterView || opt.waterView === 'above')
+        (c.liquid &&
+        !c.hideWater &&
+        !cellsByID.get(c.id)?.hideWater &&
+        (!opt.waterView || opt.waterView === 'above')
           ? c.level
           : heightAt(c, c.x + x * 0.49, c.z + z * 0.49)) + 0.04,
         c.z + z * 0.49,
@@ -1052,7 +1144,11 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         ? new T.LineSegments(g, new T.LineBasicMaterial(m))
         : new T.Mesh(
             g,
-            new T.MeshBasicMaterial({ ...m, opacity: alpha ?? (opt.painting ? 0.46 : 0.3), side: T.DoubleSide }),
+            new T.MeshBasicMaterial({
+              ...m,
+              opacity: alpha ?? (opt.painting ? 0.46 : 0.3),
+              side: T.DoubleSide,
+            }),
           )
       obj.renderOrder = lines ? 10 : 8
       parent.add(obj)
@@ -1092,7 +1188,9 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       if (p.face === 'top' && tile?.corners && (!tile.liquid || p.bed)) {
         const [nw, ne, se, sw] = tile.corners
         normal = (
-          p.x - tile.x > p.z - tile.z ? new T.Vector3(nw - ne, 1, ne - se) : new T.Vector3(sw - se, 1, nw - sw)
+          p.x - tile.x > p.z - tile.z
+            ? new T.Vector3(nw - ne, 1, ne - se)
+            : new T.Vector3(sw - se, 1, nw - sw)
         ).normalize()
       }
       const active = ring(p, 0.245, '#9fefff')
@@ -1138,26 +1236,62 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     dirty = true
   }
 
+  const tracker = cutTracker(canvas, () => {
+    arranged = false
+    dirty = true
+  })
+  const fading = new Set()
+  function stepFades(now) {
+    for (const m of fading) {
+      if (!m.parent) {
+        fading.delete(m)
+        continue
+      }
+      const d = m.userData
+      const t = Math.min(1, Math.max(0, (now - d.fadeAt) / d.fadeMs))
+      const opacity = d.fadeStart + (d.fadeGoal - d.fadeStart) * t
+      d.actorOpacity = opacity
+      fadeTo(m, opacity)
+      if (t >= 1) fading.delete(m)
+      dirty = true
+    }
+  }
   function arrange() {
     if (arranged || !terrain) return
     arranged = true
     cam.updateMatrixWorld()
     pieces.updateMatrixWorld()
-    const f =
-      liftPreview ||
-      opt.activePick ||
-      itemsByID.get(opt.selected) ||
-      (opt.cut && opt.waterView === 'under' ? terrain.userData.diveTarget(nav.target) : nav.target)
+    let explicit = liftPreview || opt.activePick || itemsByID.get(opt.selected)
+    if (opt.cutMode && nav.mode === 'pin' && !liftPreview) {
+      // A pin from the camera dial can differ from a selected miniature.
+      if (
+        !explicit ||
+        Math.hypot(explicit.x - nav.target.x, explicit.z - nav.target.z, explicit.y - nav.target.y) > 1
+      )
+        explicit = nav.target
+    }
+    let f = tracker.focus(w, nav, cam, opt, explicit)
+    if (opt.cut && !explicit && opt.waterView === 'under') f = terrain.userData.diveTarget(f)
     const target = vec(f, f.cellId ? 0.02 : 0.35)
     const distance = cam.position.distanceTo(target)
     const r =
       opt.cut && distance > 0.05
         ? new T.Raycaster(cam.position, target.clone().sub(cam.position).normalize(), 0, distance - 0.04)
         : null
-    const ids = new Set(r ? r.intersectObjects(pieces.children, true).map((h) => h.object.userData.itemId) : [])
-    const radius = cutRadius(opt.cutArea)
-    const inWindow = r && sceneryWindow(f, cam.position, radius)
-    terrain.userData.setFocus?.(opt.cut ? f : null, radius, cam.position, opt.shownSet)
+    const ids = new Set(
+      r ? r.intersectObjects(pieces.children, true).map((h) => h.object.userData.itemId) : [],
+    )
+    const room = opt.cut && opt.cutMode ? strata(w).find(f) : null
+    const surface = opt.cutMode === 'surface' || (opt.cutMode === 'auto' && !room?.roof)
+    const sense = opt.cutSense === 'auto' ? (surface ? 'conservative' : 'standard') : opt.cutSense
+    const gain = { minimal: 0, conservative: 1, wide: 1.28, maximum: 1.58 }[sense] ?? 1
+    const radius = sense === 'minimal' ? 0.01 : cutRadius(opt.cutArea) * gain
+    const inWindow =
+      r && !(surface && ['conservative', 'minimal'].includes(sense))
+        ? sceneryWindow(f, cam.position, radius)
+        : null
+    const policy = opt.cutMode ? { surface, protect: surface ? 0.8 : 0.08 } : null
+    terrain.userData.setFocus?.(opt.cut ? f : null, radius, cam.position, opt.shownSet, policy)
     dense.frame(cam, canvas.clientHeight, opt, r, inWindow)
     const distanceToMap = cam.position.distanceTo(nav.target)
     scene.fog.density =
@@ -1175,23 +1309,64 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     refreshHighlights?.(distanceToMap > 74)
     for (let [id, { m }] of cache) {
       const item = itemsByID.get(id)
-      const active =
+      const centred =
+        !f.cellId &&
+        !f.itemId &&
+        Math.hypot(f.x - m.position.x, f.z - m.position.z) < 0.44 &&
+        f.y >= m.position.y - 0.05 &&
+        f.y <= m.position.y + Math.max(0.5, m.userData.localBounds.max.y * m.scale.y)
+      const canFade =
+        !centred &&
         !opt.shownSet?.has(id) &&
         id !== opt.selected &&
         !opt.orderedSet?.has(id) &&
         id !== f.itemId &&
-        item.role !== 'pc' &&
-        (ids.has(id) || !!inWindow?.(item, m.position, m.scale.y, m.userData.localBounds))
-      if (active === !!m.userData.faded) continue
-      m.userData.faded = active
-      m.traverse((n) => {
-        if (n.isMesh)
-          for (let mat of [].concat(n.material)) {
-            if (mat.userData.ori === undefined) mat.userData.ori = [mat.opacity, mat.transparent, mat.depthWrite]
-            ;[mat.opacity, mat.transparent, mat.depthWrite] = active ? [0.16, true, false] : mat.userData.ori
+        id !== f.id
+      const actor = ['pc', 'monster', 'npc'].includes(item.role)
+      const d = m.userData
+      if (actor) {
+        const opacity = canFade ? actorOpacity(m, r, ids.has(id), opt) : 1
+        d.faded = opt.actorPass !== false && opacity < 0.5
+        if (d.fadeRing && !d.fadeRing.parent) d.fadeRing = null
+        if (opt.actorRing !== false && opacity < 0.94 && !rings.has(id)) {
+          if (!d.fadeRing)
+            d.fadeRing = ring(item, Math.max(0.17, Math.min(5, 0.4 * m.scale.y)), '#fff3bc', false)
+          d.fadeRing.visible = true
+          d.fadeRing.position.copy(m.position)
+          d.fadeRing.position.y += 0.04
+        } else if (d.fadeRing) d.fadeRing.visible = false
+        if (opacity !== (d.fadeGoal ?? 1)) {
+          d.fadeStart = d.actorOpacity ?? 1
+          d.fadeGoal = opacity
+          d.fadeAt = performance.now()
+          d.fadeMs = opt.reducedMotion || !opt.cut || !canFade ? 0 : (opt.actorTime ?? 175)
+          if (d.fadeMs) fading.add(m)
+          else {
+            fading.delete(m)
+            d.actorOpacity = opacity
+            fadeTo(m, opacity)
           }
-      })
+        }
+      } else {
+        const active = canFade && (ids.has(id) || !!inWindow?.(item, m.position, m.scale.y, d.localBounds))
+        if (active === !!d.faded) continue
+        d.faded = active
+        fadeTo(m, active ? 0.16 : 1)
+      }
     }
+  }
+  // Optional ambient animation should never build a backlog in front of
+  // the user's next input. Poll the prior GPU fence without stalling the CPU.
+  // Input, camera and map updates always render as soon as they are ready.
+  let lastDraw = null
+  function forgetDraw() {
+    if (lastDraw) gl.getContext().deleteSync(lastDraw)
+    lastDraw = null
+  }
+  function animationBusy() {
+    if (!lastDraw) return false
+    const gpu = gl.getContext()
+    return gpu.clientWaitSync(lastDraw, 0, 0) === gpu.TIMEOUT_EXPIRED
   }
   function frame(ms) {
     requestAnimationFrame(frame)
@@ -1212,13 +1387,15 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       interactions = 0
       sendCam(snap())
     }
-    if (ms - prevFrame < (opt.quality === 'low' ? 32 : 16) - 1) return
+    if (ms - prevFrame < (opt.quality === 'low' || opt.quality === 'ultra' ? 32 : 16) - 1) return
     if (falling.size) animateFalls(ms)
+    if (fading.size) stepFades(ms)
     if (
       !dirty &&
       (opt.reducedMotion || !terrain.userData.animated || ms - prevFrame < (opt.quality === 'low' ? 60 : 33))
     )
       return
+    if (!dirty && animationBusy()) return
     prevFrame = ms
     if (dirty) {
       arrange()
@@ -1249,7 +1426,12 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       document.documentElement.style.setProperty('--bearing', nav.yaw - nav.roll + 'rad')
     }
     terrain.userData.tick?.(opt.reducedMotion ? 0 : ms / 1000)
+    forgetDraw()
     gl.render(scene, cam)
+    if (!opt.reducedMotion && terrain.userData.animated) {
+      const gpu = gl.getContext()
+      lastDraw = gpu.fenceSync(gpu.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    }
     drawInfo = { calls: gl.info.render.calls, triangles: gl.info.render.triangles }
     dirty = false
   }
@@ -1274,6 +1456,19 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     project,
     cancel: stopInput,
     navigation,
+    pinCentre() {
+      if (!w) return false
+      const rect = canvas.getBoundingClientRect()
+      const hit = aim({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 })
+      // A blank editing plane isn't a visible object. Retain the current
+      // camera target when looking at the sky or outside the world.
+      const target = (hit?.item || hit?.cell) && hit.point ? hit.point : nav.target
+      settle()
+      if (!nav.pin(target)) return false
+      framed = false
+      changed()
+      return true
+    },
     release,
     level,
     ghostSide(dx, dz) {

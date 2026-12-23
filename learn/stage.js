@@ -4,6 +4,7 @@ import * as T from '../vendor/three.js'
 import { catalogue, model } from '../models.js'
 import { buildTerrain } from '../terrain.js'
 import { cutRadius } from '../cutaway.js'
+import { sliceWorld } from '../strata.js'
 import { createWorld, largeWorldIndex, sightWorld } from '../world.js'
 import { district } from '../district.js'
 import { fitFootprint } from '../footprints.js'
@@ -55,7 +56,8 @@ function build(kind, v) {
     sun: v.night ? 0.05 : 1,
     ambient: v.night ? 0.1 : 0.8,
   }
-  const cell = (x, z, y, mat, extras = {}) => world.cells.push({ id: 'g' + x + '_' + z, x, z, y, mat, ...extras })
+  const cell = (x, z, y, mat, extras = {}) =>
+    world.cells.push({ id: 'g' + x + '_' + z, x, z, y, mat, ...extras })
   const put = (id, asset, x, z, scale = 1, rot = 12, extras = {}) =>
     world.items.push({ id, asset, role: 'object', x, y: 0, z, scale, rot, ...extras })
   const hero = (x, z, scale) =>
@@ -118,7 +120,8 @@ function build(kind, v) {
     }
   if (studio) {
     const parts = []
-    if (v.part) parts.push({ id: 'post', shape: 'cylinder', y: 0.65, h: 1.3, w: 0.14, d: 0.14, color: '#ac7552' })
+    if (v.part)
+      parts.push({ id: 'post', shape: 'cylinder', y: 0.65, h: 1.3, w: 0.14, d: 0.14, color: '#ac7552' })
     if (v.beam)
       parts.push({ id: 'arm', parent: 'post', x: 0.29, y: 0.58, w: 0.8, h: 0.12, d: 0.12, color: '#d99753' })
     if (v.socket)
@@ -214,7 +217,8 @@ function build(kind, v) {
         if (x || z) world.cells.push({ x, z, id: 'cap' + x + '_' + z, base: 1.95, y: 2.25, mat: 'stone' })
   if (v.spider) put('spider', 'spider', 1, 1, 1.15, 30, { role: 'monster', invisible: true })
   if (v.wall)
-    for (const x of [-1, 0, 1]) put('wall' + x, !x && v.wall === 'door' ? 'door' : 'stone-wall', x, -0.5, 1, 0)
+    for (const x of [-1, 0, 1])
+      put('wall' + x, !x && v.wall === 'door' ? 'door' : 'stone-wall', x, -0.5, 1, 0)
   if (v.roof) for (const x of [-1, 0, 1]) put('roof' + x, 'straw-roof', x, -0.3, 1, 0, { y: 1.5 })
   if (v.ceiling) world.cells.push({ x: 0, z: 0, y: 3, base: 2.7, id: 'ceiling', mat: 'planks' })
   if (v.layer)
@@ -257,6 +261,8 @@ function build(kind, v) {
     put('copy', 'crate', -1, 0, 0.94, 32)
   }
   if (v.effects) for (const x of v.many ? [-1, 0, 1] : [0]) put('fx' + x, v.effects, x, 0, 1, 0, v.fx || {})
+  if (Number.isFinite(v.demoSlice))
+    world = sliceWorld(world, { x: 0, y: 0, z: 0 }, { mode: 'slice', height: v.demoSlice, scope: 'world' })
   if (v.filtered) world = sightWorld(world, get, v.filtered)
   if (v.privateArea) world.cells = world.cells.filter((c) => c.x < 0 || c.x > 1 || c.z !== 0)
   return world
@@ -265,7 +271,9 @@ function build(kind, v) {
 export function practiceRoster(scene, state, tab, query = '') {
   const w = build(scene, state)
   const source =
-    tab === 'Visible monsters' && !state.filtered ? sightWorld(w, get, state.eye || 'party', null, 'monsters') : w
+    tab === 'Visible monsters' && !state.filtered
+      ? sightWorld(w, get, state.eye || 'party', null, 'monsters')
+      : w
   const rank = (i) => (i.role === 'pc' ? 0 : i.role === 'npc' ? 1 : i.role === 'monster' ? 2 : 3)
   return source.items
     .filter((i) =>
@@ -370,7 +378,8 @@ export function createStage(canvas) {
   function previewBase() {
     const sample = world.items.find((i) => i.id === (state.baseTarget || 'sample'))
     // A Studio exercise changes a temporary definition, never the registered model.
-    const lookup = (id) => (id === sample.asset && state.designBase ? { ...get(id), ...state.designBase } : get(id))
+    const lookup = (id) =>
+      id === sample.asset && state.designBase ? { ...get(id), ...state.designBase } : get(id)
     const base = fitFootprint(world, sample, lookup)
     for (const { x, y, z, conflict, width = 1, depth = 1 } of base.tiles) {
       const colour = conflict ? '#ff665c' : base.solid ? '#42ebbf' : '#76c6ff'
@@ -417,13 +426,16 @@ export function createStage(canvas) {
         ]
         line(
           edge.map(([x, z]) =>
-            state.side ? [p[0] + 0.51, p[1] + x, z + 0.51] : [p[0] + x, p[1] + z, h + (z < 0 ? state.slope || 0 : 0)],
+            state.side
+              ? [p[0] + 0.51, p[1] + x, z + 0.51]
+              : [p[0] + x, p[1] + z, h + (z < 0 ? state.slope || 0 : 0)],
           ),
           '#ffe3a4',
         )
       } else ring(id)
       if (state.numbered) tag([p[0], p[1], meshes.has(id) ? 1.24 : 0.25], String(i + 1), true)
     }
+    if (state.turnActor) ring(state.turnActor, '#ffad39', 0.76)
     if (state.sample && state.showBase) previewBase()
     if (state.layerSelected) outline(0, 0, state.layerTop + 0.04, '#ffe3a4')
     if (state.localPick) {
@@ -485,7 +497,7 @@ export function createStage(canvas) {
     if (key !== terrainKey) {
       dispose(ground)
       ground = buildTerrain(world, get, {
-        quality: 'low',
+        quality: now.detailPreset || 'low',
         grid: now.grid ?? 0.32,
         waterView: now.waterView || 'above',
         waterClarity: now.waterClarity || 0.65,
@@ -610,9 +622,15 @@ export function createStage(canvas) {
       distance = (Math.max(8.85 / aspect, 6.7) * value('range', 1)) / (2 * Math.tan(Math.PI / 10))
     } else {
       const span =
-        (state.valley ? Math.max(110, 110 * aspect) : Math.max(close ? 3.45 : 8.85, (close ? 3.15 : 6.7) * aspect)) *
-        value('zoom', 1)
-      Object.assign(camera, { left: -span / 2, right: span / 2, top: span / aspect / 2, bottom: -span / aspect / 2 })
+        (state.valley
+          ? Math.max(110, 110 * aspect)
+          : Math.max(close ? 3.45 : 8.85, (close ? 3.15 : 6.7) * aspect)) * value('zoom', 1)
+      Object.assign(camera, {
+        left: -span / 2,
+        right: span / 2,
+        top: span / aspect / 2,
+        bottom: -span / aspect / 2,
+      })
     }
     camera.position
       .copy(focus)
@@ -630,11 +648,16 @@ export function createStage(canvas) {
     if (state.valley) scenery.frame(camera, height, { quality: 'low' })
     if (state.focusFloor && state.localPick) {
       const [x, z, y = 0] = resolve(state.localPick)
-      ground.userData.setFocus({ x, z, y, cellId: 'g' + x + '_' + z }, cutRadius(state.cutArea), camera.position)
+      ground.userData.setFocus(
+        { x, z, y, cellId: 'g' + x + '_' + z },
+        cutRadius(state.cutArea),
+        camera.position,
+      )
     } else ground.userData.setFocus(null)
     for (const { node, point } of tags) {
       const [x, y] = project(point)
-      node.style.left = Math.max(node.offsetWidth / 2 + 2, Math.min(width - node.offsetWidth / 2 - 2, x)) + 'px'
+      node.style.left =
+        Math.max(node.offsetWidth / 2 + 2, Math.min(width - node.offsetWidth / 2 - 2, x)) + 'px'
       node.style.top = Math.max(34, Math.min(height, y)) + 'px'
     }
     ground.userData.tick?.(state.still ? 0 : ms * 0.001)

@@ -1,3 +1,5 @@
+import { composeMountain } from './deep-mountain.js'
+import { layerTest, visibleSkin } from './strata.js'
 import {
   cloneData,
   validBounds,
@@ -27,8 +29,9 @@ export const arenas = [
     'grass',
     '100 × 100 · 10,000 blocks and 5,200 pieces, with a village, orchard and river crossings',
   ],
+  ['Deep Mountain', 'granite', 'Two sloping passages, a flooded vault and a dragon above the lake'],
 ]
-export const largeWorldIndex = arenas.length - 1
+export const largeWorldIndex = arenas.length - 2
 function rand(seed) {
   return () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
 }
@@ -54,6 +57,7 @@ export function createWorld(index = 0, size = 17, name, depth = size) {
       fog: 0.1,
     }
   if (index === largeWorldIndex) return composeValley(w, r)
+  if (index === largeWorldIndex + 1) return composeMountain(w, r)
   const used = new Set()
   function add(asset, x, z, scale = 1, rot = 0, more = {}) {
     if (Math.max(Math.abs(x), Math.abs(z)) > half + 0.3) return
@@ -175,9 +179,11 @@ export function sightWorld(w, get, focus = 'party', target = null, scope = 'worl
     ),
     shown = w.items.filter((i) => !i.private && !i.hidden)
   const empty = { ...w, cells: [], items: [] }
+  delete empty.encounter
   delete empty.atlas
   delete empty.roster
   if (!party.length) return empty
+  const permitted = layerTest(w, party)
   const clear = rayTest(w.cells, shown, get, baseSize)
   let sources = lights({ ...w, items: shown }, get)
   const eyes = party.map((i) => ({
@@ -194,6 +200,7 @@ export function sightWorld(w, get, focus = 'party', target = null, scope = 'worl
         (i.scale || 1),
   }))
   function can(p, id) {
+    if (!(party.length === 1 && id === party[0].id) && !permitted(p)) return false
     return eyes.every((e) => {
       let n = dist(e, p)
       if (e.id === id) return true
@@ -234,33 +241,48 @@ export function sightWorld(w, get, focus = 'party', target = null, scope = 'worl
     if (c.private || c.hidden) return false
     const top = supportingSurface(c),
       bottom = lowerBound(c)
-    if (top !== null && can({ x: c.x, z: c.z, y: top + 0.09 }, null)) return true
-    if (
-      c.liquid &&
-      eyes.some((e) => e.y < top) &&
-      can({ x: c.x, z: c.z, y: Math.max(c.y + 0.065, Math.min(top - 0.05, eyes[0].y)) }, null)
-    )
-      return true
-    if (Number.isFinite(bottom) && eyes.some((e) => e.y < bottom) && can({ x: c.x, z: c.z, y: bottom - 0.035 }, null))
-      return true
-    if (!c.openTop && eyes.every((e) => e.y >= top)) return false
-    return eyes.some((e) => {
+    const floorVisible =
+      top !== null &&
+      (can({ x: c.x, z: c.z, y: top + 0.09 }, null) ||
+        (c.liquid &&
+          eyes.some((e) => e.y < top) &&
+          can({ x: c.x, z: c.z, y: Math.max(c.y + 0.065, Math.min(top - 0.05, eyes[0].y)) }, null)))
+    const roofVisible =
+      !floorVisible &&
+      Number.isFinite(bottom) &&
+      eyes.some((e) => e.y < bottom) &&
+      can({ x: c.x, z: c.z, y: bottom - 0.035 }, null)
+    const sides = []
+    for (const e of eyes) {
       const dx = e.x - c.x,
         dz = e.z - c.z,
         extent = Math.max(Math.abs(dx), Math.abs(dz))
-      if (extent <= 0.5 || e.y < bottom || (!c.openTop && e.y > top)) return false
+      if (extent <= 0.5 || e.y < bottom || (!c.openTop && e.y > top)) continue
       const t = 0.501 / extent
-      return can({ x: c.x + dx * t, z: c.z + dz * t, y: e.y }, null)
-    })
+      if (can({ x: c.x + dx * t, z: c.z + dz * t, y: e.y }, null)) {
+        const side = Math.abs(dx) > Math.abs(dz) ? (dx < 0 ? 'w' : 'e') : dz < 0 ? 'n' : 's'
+        if (!sides.includes(side)) sides.push(side)
+      }
+    }
+    return (
+      (floorVisible || roofVisible || sides.length) &&
+      visibleSkin(c, floorVisible, roofVisible, sides, eyes[0])
+    )
   }
   // Directory queries still test every blocker and light but need no terrain projection.
-  const cells = scope === 'monsters' ? [] : w.cells.filter(visibleCell),
-    items = shown.filter(
-      (i) =>
-        (scope !== 'monsters' || i.role === 'monster') &&
-        (!i.invisible || eyes.every((e) => e.sight === 'true')) &&
-        can({ x: i.x, z: i.z, y: i.y + (i.pose === 'prone' ? 0.22 : 0.68) * (i.scale || 1) }, i.id),
-    )
+  const cells = []
+  if (scope !== 'monsters' && scope !== 'actors')
+    for (const c of w.cells) {
+      const skin = visibleCell(c)
+      if (skin) cells.push(skin)
+    }
+  const items = shown.filter(
+    (i) =>
+      (scope !== 'monsters' || i.role === 'monster') &&
+      (scope !== 'actors' || ['pc', 'npc', 'monster'].includes(i.role)) &&
+      (!i.invisible || eyes.every((e) => e.sight === 'true')) &&
+      can({ x: i.x, z: i.z, y: i.y + (i.pose === 'prone' ? 0.22 : 0.68) * (i.scale || 1) }, i.id),
+  )
   return { ...empty, cells, items }
 }
 // Most edits leave the rows in order. Walk the matching prefix directly

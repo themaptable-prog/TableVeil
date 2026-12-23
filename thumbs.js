@@ -7,7 +7,8 @@ const TILE = 168,
   STRIP = 4,
   LIMIT = 256
 const cache = new Map()
-let studio, stop
+let studio
+const streams = new Map()
 
 function dispose(root) {
   root.removeFromParent()
@@ -34,7 +35,8 @@ function frame(camera, object, def) {
     if (!o.geometry) return
     toView.multiplyMatrices(camera.matrixWorldInverse, o.matrixWorld)
     const attr = o.geometry.attributes.position
-    for (let i = 0; i < attr.count; i++) bounds.expandByPoint(p.fromBufferAttribute(attr, i).applyMatrix4(toView))
+    for (let i = 0; i < attr.count; i++)
+      bounds.expandByPoint(p.fromBufferAttribute(attr, i).applyMatrix4(toView))
   })
   if (effect) {
     const height = Math.min(50, def.height || 1),
@@ -86,7 +88,7 @@ function makeStudio() {
           const ground = def.kind === 'terrain' || def.kind === 'effect'
           const o = ground
             ? previewGround(def, def.kind === 'effect' ? { scale: 1.42 } : {})
-            : model(def, {}, resolve)
+            : model(def, def.encounterInstance || {}, resolve)
           objects.push(o)
           o.userData.tick?.(def.shape === 'lightning' ? 0 : 1.72)
           if (ground) o.userData.setGrid(0.08)
@@ -121,8 +123,8 @@ function makeStudio() {
 
 // A new tab or search replaces the current queue. The caller may also stop it
 // explicitly by invoking the returned function or calling thumbnails(null).
-export function thumbnails(container, getDef, epoch = 0) {
-  stop?.()
+export function thumbnails(container, getDef, epoch = 0, stream = 'library') {
+  streams.get(stream)?.()
   if (!container) return
   const pending = new Map()
   let observer,
@@ -134,9 +136,9 @@ export function thumbnails(container, getDef, epoch = 0) {
     observer?.disconnect()
     if (raf) cancelAnimationFrame(raf)
     pending.clear()
-    if (stop === cancel) stop = null
+    if (streams.get(stream) === cancel) streams.delete(stream)
   }
-  stop = cancel
+  streams.set(stream, cancel)
   function schedule() {
     if (!raf && !cancelled && pending.size) raf = requestAnimationFrame(draw)
   }

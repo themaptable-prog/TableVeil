@@ -214,7 +214,7 @@
   background: linear-gradient(125deg, #875833, #443b32);
   color: #ffe5b8;
 }
-#lobby :is(.valley, .mill, .reach) em {
+#lobby :is(.valley, .mill, .reach, .deep-demo) em {
   font-style: normal;
   color: #ffda98;
   background: #ffcd8615;
@@ -501,4 +501,30 @@
   #hud .frozen-info {
     max-width: calc(100vw - 160px);
   }
+}
+
+#lobby .home-detail .field {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  font-size: 13px;
+  color: #d0e4da;
+  margin: 9px 1px 0;
+}
+#lobby .home-detail select {
+  color-scheme: dark;
+  border: 1px solid #a0cdbc38;
+  background: #173b37;
+  width: auto;
+  min-width: 128px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  min-height: 40px;
+  color: var(--mint);
+  font-weight: 700;
+}
+#lobby .deep-demo i {
+  color: #d6ceff;
+  background: linear-gradient(140deg,#665174,#392c4e);
 }

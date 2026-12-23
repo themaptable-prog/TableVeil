@@ -1,0 +1,145 @@
+#app #hud .camera-key {
+  position: relative;
+  color: var(--mint);
+  background: #214b47;
+  min-height: 46px;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+#app .camera-key span {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+#app .camera-key small {
+  line-height: 1;
+  color: inherit;
+  font-size: 10px;
+  font-weight: 700;
+}
+#app #map[data-mode='pin'] ~ #hud .camera-key {
+  background: var(--g);
+  color: #172e29;
+}
+#app .camera-key::after {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-top: 4px solid currentColor;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+#app .camera-key:active {
+  box-shadow: inset 0 0 0 2px var(--cream);
+}
+#app .cam-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  gap: 5px;
+  color: var(--dim);
+}
+#app .cam-summary b {
+  color: var(--g);
+}
+#app .cam-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-block: 9px 13px;
+}
+#app #sheet .cam-actions button {
+  flex-direction: column;
+  font-size: 12px;
+  gap: 3px;
+  min-height: 48px;
+  padding: 5px 2px;
+}
+#app #sheet .cam-actions button.green {
+  background: #20534c;
+  color: var(--mint);
+}
+#app .cam-actions svg {
+  width: 18px;
+  height: 18px;
+}
+#app #panel:has(.cam-mini):not(.big) {
+  top: auto;
+  bottom: var(--bottom);
+  right: max(var(--m), env(safe-area-inset-right));
+  left: auto;
+  width: min(328px, calc(100vw - var(--m) * 2));
+  height: min(69dvh, 600px);
+  max-height: calc(100dvh - var(--bottom) - var(--top));
+  border-radius: 21px;
+  padding: 0;
+}
+#app #panel:has(.cam-mini) .panelhead {
+  padding: 6px 9px 5px 14px;
+}
+#app #panel:has(.cam-mini) .panelhead h2 {
+  font-size: 20px;
+}
+#app #sheet:has(.cam-mini) {
+  padding: 10px 14px 14px;
+}
+#app #sheet .cam-mini details {
+  border-top: 1px solid var(--line);
+  padding-bottom: 2px;
+}
+#app #sheet .cam-mini summary {
+  font-size: 13px;
+  color: var(--mint);
+  cursor: pointer;
+  padding-block: 10px;
+  font-weight: 700;
+}
+#app #sheet .cam-mini .range {
+  font-size: 13px;
+  gap: 0;
+  margin-top: 5px;
+}
+#app #sheet .cam-mini .field {
+  font-size: 13px;
+  grid-template-columns: 1fr 1.8fr;
+}
+#app #sheet .cam-mini select {
+  font-size: 12px;
+  min-width: 0;
+  min-height: 39px;
+  padding: 5px;
+}
+#app #sheet .cam-mini > .field {
+  margin-top: 10px;
+}
+@media (min-width: 720px) and (min-height: 680px) {
+  #app #panel:has(.cam-mini):not(.big) {
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+    max-height: min(80dvh, 650px);
+  }
+}
+@media (max-height: 550px) {
+  #app #panel:has(.cam-mini):not(.big) {
+    height: calc(100dvh - var(--bottom) - var(--top));
+  }
+  #app #hud .camera-key {
+    min-height: 39px;
+  }
+  #app #sheet .cam-actions button {
+    min-height: 42px;
+    gap: 2px;
+  }
+}
+#app .camera-key .cam-sr {
+  width: 1px;
+  height: 1px;
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+}

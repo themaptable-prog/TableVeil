@@ -1,3 +1,4 @@
+import { captureSightings, encounterProjection, changeEncounter } from './encounter.js'
 import { atlasWindow, atlasPatch, atlasRoster } from './atlas.js'
 // TableVeil session. The transport authenticates seats; the host alone evaluates edits,
 // illumination, focus, protected layers, placement and what each device needs to draw.
@@ -62,7 +63,9 @@ const axes = ['x', 'y', 'z']
 const pos = (p) => (plain(p) && axes.every((k) => numeric(p[k])) ? { x: p.x, y: p.y, z: p.z } : null)
 const cameraOK = (p) =>
   plain(p) &&
-  ['pos', 'at'].every((k) => Array.isArray(p[k]) && p[k].length === 3 && p[k].every((v) => numeric(v, 50000))) &&
+  ['pos', 'at'].every(
+    (k) => Array.isArray(p[k]) && p[k].length === 3 && p[k].every((v) => numeric(v, 50000)),
+  ) &&
   (p.mode === undefined || p.mode === 'free' || p.mode === 'pin') &&
   (p.roll === undefined || numeric(p.roll, Math.PI)) &&
   (p.lens === undefined || (numeric(p.lens, 110) && p.lens >= 8))
@@ -228,7 +231,10 @@ function validFields(obj, keys) {
       if (!validName(v)) return false
       continue
     }
-    if (k === 'anchorMode' && !['ground', 'fixed', 'clearance', 'surface', 'depth', 'bed', 'ceiling'].includes(v))
+    if (
+      k === 'anchorMode' &&
+      !['ground', 'fixed', 'clearance', 'surface', 'depth', 'bed', 'ceiling'].includes(v)
+    )
       return false
     if (k === 'clarity' && (!numeric(v, 1) || v < 0.05)) return false
     if (k === 'fallTime' && (!numeric(v, 10) || v < 0)) return false
@@ -431,6 +437,7 @@ export class Session {
     this.coverState = null
     this.assetEpoch = 0
     this.remote = null
+    this.encounter = null
     this.markers = []
     this.pending = []
     this.focus = 'party'
@@ -478,6 +485,7 @@ export class Session {
         this.sequence = 0
         this.received.clear()
         this.remote = null
+        this.encounter = null
         this.markers = []
         this.pending = []
         this.reg.adopt([], [])
@@ -638,7 +646,12 @@ export class Session {
   applyHistory(m, packet) {
     // The guest asks only for a direction. The authoritative journal stays
     // on the host, including any private fields to restore after a deletion.
-    if (!this.active || !m.caps?.publish || packet.wid !== this.world()?.id || typeof packet.back !== 'boolean')
+    if (
+      !this.active ||
+      !m.caps?.publish ||
+      packet.wid !== this.world()?.id ||
+      typeof packet.back !== 'boolean'
+    )
       return false
     const history = this.historyFor(m),
       back = packet.back
@@ -720,6 +733,7 @@ export class Session {
     this.coverState = null
     this.hosted = false
     this.remote = null
+    this.encounter = null
     this.markers = []
     this.pending = []
     this.focus = 'party'
@@ -773,7 +787,8 @@ export class Session {
       this.notice('That miniature is already assigned.')
       return false
     }
-    if (pc) for (const { seat } of this.link.resumes.values()) if (seat !== member && seat.pc === pc) seat.pc = null
+    if (pc)
+      for (const { seat } of this.link.resumes.values()) if (seat !== member && seat.pc === pc) seat.pc = null
     if (member.pc !== pc) this.turns.get(member.pc)?.stream.cancel()
     member.pc = pc || null
     const previous = this.markers.length
@@ -808,7 +823,8 @@ export class Session {
     }
     const fresh = new Map()
     const world = this.world()
-    const rotating = turn && world.id === turn.wid && world.rev === turn.rev + 1 && world.items.includes(turn.next)
+    const rotating =
+      turn && world.id === turn.wid && world.rev === turn.rev + 1 && world.items.includes(turn.next)
     for (const m of this.members.values()) {
       if (!rotating || !this.pushHeading(m, turn)) this.push(m, false, fresh)
     }
@@ -865,7 +881,10 @@ export class Session {
       if (!a.pc && m.role !== 'dm' && !visiblePoint(next, a.start)) return false
       return true
     })
+    const get = (id, rev) => this.reg.get(id, rev)
+    if (captureSightings(w, get)) this.api.saveEncounter?.()
     const state = {
+      encounter: encounterProjection(w, next, get, m, this.focus),
       seat: this.who(m),
       markers,
       blackout: m.role !== 'player' && this.blackout,
@@ -951,6 +970,7 @@ export class Session {
       this.received = live
       this.sequence = msg.seq
       this.remote = next
+      this.encounter = msg.encounter || null
       this.coverState = msg.cover || null
       this.markers = msg.markers
       this.blackout = !!msg.blackout
@@ -961,6 +981,7 @@ export class Session {
       this.change()
     } catch (e) {
       this.remote = null
+      this.encounter = null
       this.status = 'inactive'
       this.stopInput()
       this.markers = []
@@ -969,6 +990,20 @@ export class Session {
       this.notice('Could not display the updated scene. Rejoin to request it again.')
       console.warn(e)
     }
+  }
+  encounterCommand(packet, member = null) {
+    if (!this.active) return false
+    if (this.me) return this.sendAction({ ...packet, t: 'encounter', wid: this.remote?.id })
+    const world = this.world()
+    if (!changeEncounter(world, (id, rev) => this.reg.get(id, rev), packet, member)) {
+      if (member) this.tell(member.id, 'Check the current turn and your permissions.')
+      else this.notice('This action is unavailable in the current turn.')
+      return false
+    }
+    this.api.saveEncounter?.()
+    this.publish()
+    this.change()
+    return true
   }
   tell(id, msg, action) {
     return this.link.send(id, { t: 'note', msg, action })
@@ -998,6 +1033,8 @@ export class Session {
     const dm = m.role === 'dm',
       cap = m.caps || {}
     switch (packet.t) {
+      case 'encounter':
+        return this.encounterCommand(packet, m)
       case 'zone': {
         const a = this.world()?.atlas
         if (!dm || !a || packet.wid !== this.world().id || !numeric(packet.x) || !numeric(packet.z)) return
@@ -1101,7 +1138,10 @@ export class Session {
         break
       case 'preview':
         if (dm && (cap.move || cap.build) && pos(packet.value))
-          this.relayGhost({ ...pos(packet.value), label: m.name + ' · ' + text(packet.value.label, 32) }, m.id)
+          this.relayGhost(
+            { ...pos(packet.value), label: m.name + ' · ' + text(packet.value.label, 32) },
+            m.id,
+          )
     }
   }
   check(m, raw, undoing = false, zone = null) {
@@ -1121,7 +1161,9 @@ export class Session {
     // reversal, project that area afresh with today's permissions. The guest
     // cannot supply an override or get sent any of these temporary records.
     const src = atSeat(world, zone ? { ...m, zone } : m),
-      scope = zone ? serialWorld(src, this.reg, { ...m, zone: null }, this.focus, this.blackout) : cached.world,
+      scope = zone
+        ? serialWorld(src, this.reg, { ...m, zone: null }, this.focus, this.blackout)
+        : cached.world,
       assetKeys = zone ? new Set(needed(this.reg, scope).keys()) : cached.keys
     const caps = m.caps || {},
       seen = new Set(),
@@ -1168,7 +1210,8 @@ export class Session {
     for (const change of raw) {
       if (!plain(change)) return null
       const { bucket, id, old, next } = keepFacing(change, projected.items.get(change.id))
-      if (!idOK(id) || seen.has(bucket + ':' + id) || !['items', 'cells', 'settings'].includes(bucket)) return null
+      if (!idOK(id) || seen.has(bucket + ':' + id) || !['items', 'cells', 'settings'].includes(bucket))
+        return null
       seen.add(bucket + ':' + id)
       if (bucket === 'settings') {
         if (!caps.build || !settings.includes(id) || src[id] !== old) return null
@@ -1270,7 +1313,9 @@ export class Session {
         if (!seen.has('items:' + item.id)) addTo(stationary, column(item.x, item.z), item)
       for (const { old } of touches) {
         if (
-          stationary.get(column(old.x, old.z))?.some((i) => Math.abs(i.y - supportingSurface(old, i.x, i.z)) < 0.01)
+          stationary
+            .get(column(old.x, old.z))
+            ?.some((i) => Math.abs(i.y - supportingSurface(old, i.x, i.z)) < 0.01)
         )
           return null
       }
@@ -1375,7 +1420,8 @@ export class Session {
         if (!this.active || seat !== this.members.get(seat.id) || seat.pc !== pc || seat.role !== 'player')
           return false
         const w = this.world()
-        if (!w || w.id !== world || !this.cache.get(seat.id)?.world?.items.some((i) => i.id === pc)) return false
+        if (!w || w.id !== world || !this.cache.get(seat.id)?.world?.items.some((i) => i.id === pc))
+          return false
         const old = w.items.find((i) => i.id === pc && i.role === 'pc' && !i.hidden && !i.private)
         if (!old) return false
         const rot = limiter.turn(old.rot || 0, angle)
@@ -1428,7 +1474,8 @@ export class Session {
         member,
         request.ops.map((op) => ({
           ...op,
-          old: op.old && op.bucket !== 'settings' ? pick(op.old, op.bucket === 'cells' ? cells : items) : op.old,
+          old:
+            op.old && op.bucket !== 'settings' ? pick(op.old, op.bucket === 'cells' ? cells : items) : op.old,
           next:
             op.next && op.bucket !== 'settings'
               ? pick(op.next, [...(op.bucket === 'cells' ? cells : items), 'hidden'])
@@ -1437,7 +1484,10 @@ export class Session {
         false,
         request.zone,
       )
-    if (accepted && (!valid || !this.commit(valid, request.label, request.author, false, false, request.zone))) {
+    if (
+      accepted &&
+      (!valid || !this.commit(valid, request.label, request.author, false, false, request.zone))
+    ) {
       this.notice('The area or permissions changed. Review the draft or decline it.')
       this.tell(member.id, 'The edit conflicts with a newer change. Review it with the host.')
       return false
@@ -1467,7 +1517,8 @@ export class Session {
       (!scene ||
         (m.role === 'player' && (!piece || (raw.pc && raw.pc !== pc))) ||
         !visiblePoint(scene, anchor) ||
-        (m.role === 'player' && !canSeePoint(this.world(), (id, pin) => this.reg.get(id, pin), pc, raw.target)) ||
+        (m.role === 'player' &&
+          !canSeePoint(this.world(), (id, pin) => this.reg.get(id, pin), pc, raw.target)) ||
         dist(anchor, raw.target) > 160)
     ) {
       this.tell(m.id, 'Place a marker on a visible surface or object.')
@@ -1531,7 +1582,8 @@ export class Session {
     return true
   }
   travelAtlas(x, z) {
-    if (!this.active || this.me?.role !== 'dm' || !this.remote?.zone || !numeric(x) || !numeric(z)) return false
+    if (!this.active || this.me?.role !== 'dm' || !this.remote?.zone || !numeric(x) || !numeric(z))
+      return false
     return this.sendAction({ t: 'zone', wid: this.remote.id, x, z })
   }
   sendCover(value) {
@@ -1544,7 +1596,8 @@ export class Session {
   }
   table(focus = 'party', blackout = false) {
     if (!this.active) return false
-    if (this.me) return this.me.role === 'dm' && this.me.caps.tv && this.sendAction({ t: 'table', focus, blackout })
+    if (this.me)
+      return this.me.role === 'dm' && this.me.caps.tv && this.sendAction({ t: 'table', focus, blackout })
     this.focus = focus || 'party'
     this.blackout = !!blackout
     this.publish()

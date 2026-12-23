@@ -1,0 +1,424 @@
+/* The organiser floats over the viewport. Expanding it never resizes the map. */
+#app #encounter {
+  --enc-top: calc(var(--top) + 62px);
+  --enc-h: calc(100dvh - var(--top) - var(--bottom) - 12px);
+  position: fixed;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  background: #102e2df5;
+  box-shadow: 0 4px 20px #0a262740;
+  border: 1px solid #e6fff329;
+  border-radius: 17px;
+  overflow: hidden;
+  color: var(--cream);
+  font-size: 13px;
+  user-select: none;
+  max-width: calc(100vw - 12px);
+}
+#app #encounter[hidden],
+#app.sheet-open #encounter,
+#app.on-stage #encounter {
+  display: none;
+}
+#app #encounter button {
+  background: #eef7e80a;
+  border: 1px solid #d0f8e216;
+  padding: 5px 8px;
+  gap: 5px;
+  min-height: 40px;
+  line-height: 1.16;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#app #encounter button:hover {
+  background: #e4ffee16;
+}
+#app #encounter .chosen {
+  border-color: var(--g);
+  color: var(--g);
+  background: #ffc26f12;
+}
+#app #encounter .enc-gold,
+#app #encounter .sel {
+  color: #113331;
+  background: var(--g);
+}
+#encounter.enc-chip,
+#encounter.enc-bar {
+  left: 50%;
+  transform: translateX(-50%);
+  top: var(--enc-top);
+  padding: 3px;
+}
+#app #encounter .enc-toggle {
+  background: none;
+  border: 0;
+  padding: 1px 7px;
+  gap: 8px;
+  white-space: nowrap;
+}
+#encounter strong {
+  color: var(--g);
+}
+#encounter .enc-mini {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  text-align: left;
+}
+#encounter .enc-mini :is(b, small) {
+  display: block;
+  max-width: 11vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#encounter .enc-mini small {
+  font-size: 10px;
+  color: var(--mint);
+}
+#encounter .enc-face {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #1c4541;
+  color: #99e9c9;
+  box-shadow: inset 0 0 0 1px #94e3b54f;
+}
+#encounter .enc-face.monster {
+  color: #ffb498;
+  background: #543b30;
+}
+#encounter .enc-face img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  inset: 0;
+  object-fit: contain;
+}
+#encounter .enc-face img:not([src]) {
+  opacity: 0;
+}
+#encounter .enc-face:has(img[src]) svg {
+  display: none;
+}
+#encounter .enc-mini .enc-face {
+  width: 26px;
+  height: 26px;
+}
+#app #encounter.enc-bar {
+  gap: 3px;
+  max-width: min(680px, calc(100vw - 125px));
+}
+#encounter .enc-strip {
+  display: flex;
+  overflow: auto;
+  gap: 4px;
+  padding: 1px;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+#app #encounter button.enc-tile {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 66px;
+  padding: 3px;
+  gap: 2px;
+}
+#encounter .enc-tile span:not(.enc-face) {
+  font-size: 11px;
+  max-width: 62px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#encounter .enc-flag {
+  font-size: 10px;
+  font-weight: bold;
+  line-height: 1.4;
+  color: var(--dim);
+}
+#encounter .enc-flag:is(.Current, .Ready) {
+  color: var(--g);
+}
+#encounter .enc-flag.Next {
+  color: #8cd5ff;
+}
+#encounter .enc-flag.Done {
+  opacity: 0.7;
+}
+#app #encounter .now {
+  box-shadow: inset 0 -3px var(--g);
+}
+#app #encounter button.enc-tool {
+  min-width: 36px;
+  flex: none;
+  flex-direction: column;
+  align-self: stretch;
+  padding: 4px 7px;
+}
+#encounter .enc-tool small {
+  font-size: 11px;
+}
+#app #encounter.enc-bar:is(.enc-left, .enc-right, .enc-side) {
+  flex-direction: column;
+  left: var(--m);
+  top: 50%;
+  transform: translateY(-50%);
+  max-height: calc(var(--enc-h) - 180px);
+  max-width: 90px;
+}
+#app #encounter.enc-bar.enc-right {
+  left: auto;
+  right: calc(var(--m) + 60px);
+}
+#app #encounter.enc-bar.enc-side {
+  left: calc(var(--m) + 100px);
+}
+#encounter.enc-bar:is(.enc-left, .enc-right, .enc-side) .enc-strip {
+  flex-direction: column;
+}
+#app #encounter.enc-bar.enc-bottom {
+  top: auto;
+  bottom: calc(var(--bottom) + 82px);
+}
+#app #encounter.enc-drawer {
+  top: var(--top);
+  right: var(--m);
+  max-height: var(--enc-h);
+  flex-direction: column;
+  align-items: stretch;
+  width: min(440px, 100vw);
+  background: #112f2efa;
+  padding: 10px 13px 0;
+  z-index: 6;
+}
+#encounter .enc-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 7px;
+}
+#app #encounter h2 {
+  flex: 1;
+  font:
+    24px Veil,
+    Georgia,
+    serif;
+}
+#app #encounter h3 {
+  font:
+    18px Veil,
+    Georgia,
+    serif;
+  color: var(--g);
+  margin: 16px 0 6px;
+}
+#encounter .enc-head,
+#encounter > .enc-row {
+  flex: none;
+}
+#encounter .enc-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 7px 1px 20px;
+}
+#encounter .enc-row,
+#encounter .enc-detail,
+#encounter .enc-item {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+  margin-bottom: 6px;
+}
+#encounter .enc-row {
+  flex-wrap: wrap;
+}
+#encounter .enc-row > * {
+  min-width: 0;
+  flex: 1 0 auto;
+}
+#encounter .enc-row > :is(input, select, label) {
+  flex: 1 1 64px;
+}
+#encounter .enc-detail {
+  font:
+    20px Veil,
+    Georgia,
+    serif;
+  padding: 5px 0;
+}
+#encounter .enc-detail b {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+#encounter .enc-detail .enc-face {
+  width: 48px;
+  height: 48px;
+}
+#app #encounter input,
+#app #encounter select {
+  background: #244641;
+  color: #f6f6e9;
+  font-size: 14px;
+  border: 1px solid #d0f8e21f;
+  border-radius: 10px;
+  padding: 5px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 40px;
+}
+#app #encounter input::placeholder {
+  color: #bbcdc4;
+}
+#encounter .enc-field {
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+  gap: 4px;
+  color: var(--mint);
+}
+#encounter .enc-hint {
+  display: block;
+  color: #bdd2ca;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  padding: 5px 0;
+  max-width: 100%;
+}
+#encounter .enc-item {
+  gap: 2px;
+  padding: 3px;
+  background: #bdd2ca09;
+  border: 1px solid #d5f9dd19;
+  border-radius: 13px;
+}
+#app #encounter .enc-item button {
+  padding: 1px;
+  background: none;
+  border: none;
+  min-height: 42px;
+}
+#app #encounter button.enc-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+}
+#encounter .enc-name small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--dim);
+  margin-top: 4px;
+}
+#app #encounter :is(.enc-small, .enc-drag) {
+  min-width: 33px;
+}
+#app #encounter .enc-drag {
+  touch-action: none;
+  cursor: grab;
+  font-size: 20px;
+}
+#encounter .enc-box {
+  width: 15px;
+  height: 15px;
+  border: 1px solid #b0dace;
+  border-radius: 5px;
+}
+#app #encounter .enc-over {
+  background: #395f4b;
+}
+#encounter .enc-tags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+#encounter .enc-tag {
+  display: inline-block;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+  color: var(--mint);
+  padding: 2px;
+}
+#encounter .enc-tag.gold {
+  color: var(--g);
+}
+#encounter .enc-tag.rose {
+  color: #ffaeb2;
+}
+#encounter .enc-tag.sky {
+  color: #9ecfff;
+}
+@media (max-width: 820px) and (min-height: 551px) {
+  #app #encounter.enc-dm {
+    --enc-top: calc(var(--top) + 117px);
+  }
+}
+@media (max-width: 820px) {
+  #app #encounter.enc-drawer {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: min(78dvh, var(--enc-h));
+    border-radius: 20px 20px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  #app #encounter.enc-bar {
+    max-width: calc(100vw - 82px);
+  }
+}
+@media (max-width: 480px) {
+  #app #encounter .enc-mini .enc-face {
+    display: none;
+  }
+  #encounter .enc-mini :is(b, small) {
+    max-width: 14vw;
+  }
+  #app #encounter.enc-chip {
+    max-width: calc(100vw - 107px);
+    left: calc(50% + 10px);
+  }
+  #app #encounter .enc-toggle {
+    font-size: 11px;
+    gap: 5px;
+  }
+  #app #encounter.enc-bar {
+    left: calc(50% + 22px);
+  }
+}
+@media (max-height: 550px) {
+  #app #encounter.enc-drawer {
+    right: 0;
+    left: auto;
+    top: 0;
+    bottom: 0;
+    max-height: 100dvh;
+    border-radius: 13px 0 0 13px;
+    width: min(392px, 92vw);
+  }
+  #app #encounter.enc-chip {
+    --enc-top: calc(var(--top) + 60px);
+  }
+  #app #encounter.enc-bar:is(.enc-left, .enc-right, .enc-side) {
+    max-height: calc(var(--enc-h) - 105px);
+    top: 48%;
+  }
+  #app #encounter .enc-face {
+    width: 26px;
+    height: 26px;
+  }
+}
