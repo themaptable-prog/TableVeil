@@ -421,7 +421,7 @@ with sync_playwright() as pw:
         tv = join("table", True, p)
         expect(tv.locator(".tabletitle")).to_be_visible()
         snap(tv, "table")
-        press(tv, "cutSettings")
+        tv.locator("#hud .layer-key").click(button="right")
         area = tv.locator('[data-f="cutArea"]')
         expect(area).to_have_value("4")
         area.press("ArrowRight")

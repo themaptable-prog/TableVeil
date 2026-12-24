@@ -1,5 +1,5 @@
 /* App installation and versioned offline cache. Never reload a client on an unsolicited update. */
-export const VERSION = 'v2026.12.24.1';
+export const VERSION = 'v2026.12.24.2';
 const root = new URL('./', import.meta.url)
 const studio = location.href.startsWith(new URL('studio/', root).href)
 const appName = studio ? 'TableVeil Studio' : 'TableVeil'

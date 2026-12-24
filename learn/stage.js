@@ -4,6 +4,7 @@ import * as T from '../vendor/three.js'
 import { catalogue, model } from '../models.js'
 import { buildTerrain } from '../terrain.js'
 import { cutRadius } from '../cutaway.js'
+import { hideAbove } from '../floors.js'
 import { sliceWorld } from '../strata.js'
 import { createWorld, largeWorldIndex, sightWorld } from '../world.js'
 import { district } from '../district.js'
@@ -261,6 +262,7 @@ function build(kind, v) {
     put('copy', 'crate', -1, 0, 0.94, 32)
   }
   if (v.effects) for (const x of v.many ? [-1, 0, 1] : [0]) put('fx' + x, v.effects, x, 0, 1, 0, v.fx || {})
+  if (Number.isFinite(v.sampleHeight)) world = hideAbove(world, v.sampleHeight)
   if (Number.isFinite(v.demoSlice))
     world = sliceWorld(world, { x: 0, y: 0, z: 0 }, { mode: 'slice', height: v.demoSlice, scope: 'world' })
   if (v.filtered) world = sightWorld(world, get, v.filtered)

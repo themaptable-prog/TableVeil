@@ -69,16 +69,23 @@ def turned(v, before, yaw, pitch):
     near(v["roll"], before["roll"], 0.002)
 
 
-def check_flying_turn(v, dx, dy, forward=True, pan=1.6):
-    """Check both look axes and flight independently of the easing order."""
+def check_flying_turn(v, dx, dy, forward=True, pan=1.6, tilt=False):
+    """Check flight separately from simultaneous yaw and vertical motion."""
     assert v["mode"] == "free", v
     near(v["lens"], 36)
     near(v["roll"], 0)
     yaw, pitch = subtract(angles(v), angles(legacy))
     near(yaw, -dx * 22 * 0.7 * pan / 100, 0.08)
-    near(pitch, dy * 22 * 0.49 / 100, 0.08)
-    dz = v["pos"][2] - legacy["pos"][2]
+    near(pitch, dy * 22 * 0.49 / 100 if tilt else 0, 0.08)
+    x, y, dz = subtract(v["pos"], legacy["pos"])
     assert (dz < -0.05 if forward else dz > 0.05), v
+    if not tilt:
+        # With pitch fixed, flight accounts for 0.6 grids of vertical travel
+        # per horizontal grid. A moving heading can shorten the horizontal
+        # chord by at most the cosine of half the total angle.
+        vertical = math.copysign(math.hypot(x, dz) * 0.6, dz)
+        tolerance = abs(vertical) * (1 / math.cos(math.radians(yaw / 2)) - 1)
+        near(y - vertical, -dy / 100, 0.025 + tolerance)
     near(math.dist(v["pos"], v["at"]), math.dist(legacy["pos"], legacy["at"]))
 
 
@@ -125,6 +132,14 @@ def run(browser):
         js("check.act('camera')")
         p.select_option('select[data-f="nav.device"]', name)
         assert js("JSON.parse(localStorage.getItem('tableveil.prefs')).opts.camera.device") == name
+        js("check.act('close')")
+
+    def vertical(name, gain=1):
+        js("check.act('camera')")
+        p.select_option('select[data-f="nav.moveVertical"]', name)
+        p.locator('input[data-f="nav.touchLift"]').fill(str(gain))
+        stored = js("JSON.parse(localStorage.getItem('tableveil.prefs')).opts.camera")
+        assert stored["moveVertical"] == name and stored["touchLift"] == gain
         js("check.act('close')")
 
     def touch(kind, points, when=None):
@@ -194,8 +209,25 @@ def run(browser):
         ratio = scale * 210 / (0.16 * 250)
         near(math.hypot(dx, dy, dz), scale * 21 * ratio ** (0.78 if gap > 0 else 0.63))
     reset()
+    near(translation(drag(dy=-50, fingers=2)), [0, 0.5, 0])
+    raised = pose()
+    turned(drag(50, 0, 2), raised, 22 * 0.7 * 1.6 / 2, 0)
+    reset()
+    vertical("height", 2)
+    near(translation(drag(dy=50, fingers=2)), [0, -1, 0])
+    reset()
+    vertical("tilt")
     turned(drag(50, -50, 2), free, 22 * 0.7 * 1.6 / 2, 22 * 0.49 / 2)
-    print("Free touch translation, flight, pan and tilt with stable menu sensitivity passed")
+    reset()
+    check_flying_turn(drag(40, -30, 2, 8), 40, -30, tilt=True)
+    reset()
+    vertical("height")
+    js("check.act('cameraKey')")
+    turned(drag(50, -50), free, 22 * 0.7 * 1.6 / 2, 22 * 0.49 / 2)
+    reset()
+    near(translation(drag(dy=-40, fingers=2)), [0, 0, -2.4])
+    js("check.act('cameraKey')")
+    print("Move height, tilt override, Look tilt, swap, menu stability and saved height multiplier passed")
 
     # Both signals arrive in a single sample. Exercise both pinch directions
     # and cases where either the span or the midpoint moves farther.
@@ -216,7 +248,7 @@ def run(browser):
             js("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         touch("End", [])
         check_flying_turn(pose(), 40, -30)
-    print("Simultaneous pan, tilt and flight plus mid-gesture changes in both directions passed")
+    print("Simultaneous pan, lift and flight plus mid-gesture changes in both directions passed")
 
     reset()
     p.touchscreen.tap(195, 422)
@@ -285,7 +317,20 @@ def run(browser):
     device("trackpad")
     near(translation(mouse("left", 50, 0)), [3, 0, 0])
     reset()
+    near(translation(wheel(0, 50)), [0, 0.5, 0])
+    reset()
+    vertical("height", 1.5)
+    near(translation(wheel(0, -50)), [0, -0.75, 0])
+    reset()
+    vertical("tilt")
     turned(wheel(-50, 50), free, 22 * 0.7 / 2, 22 * 0.49 / 2)
+    reset()
+    vertical("height")
+    js("check.act('cameraKey')")
+    turned(mouse("left", 50, -50), free, 22 * 0.7 / 2, 22 * 0.49 / 2)
+    reset()
+    near(translation(wheel(-50, 0)), [3, 0, 0])
+    js("check.act('cameraKey')")
     reset()
     dx, dy, dz = translation(wheel(0, -5, ctrl=True))
     assert dz < 0
@@ -304,7 +349,7 @@ def run(browser):
     check_pose(wheel(-50, 50), dict(focus, lens=zoom, roll=math.radians(11)))
     reset(focus)
     turned(mouse("left", 50, -50), focus, 11, 11)
-    print("Trackpad drag, pan, tilt and flight plus pinned orbit, roll and zoom passed")
+    print("Trackpad drag, pan, height, tilt, swap and flight plus pinned orbit, roll and zoom passed")
 
     # An ordinary wheel notch and horizontal trackpad scroll should still
     # work in the default mode. Leave ambiguous devices to the manual choice.

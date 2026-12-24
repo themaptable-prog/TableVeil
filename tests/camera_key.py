@@ -123,6 +123,8 @@ def run(browser):
     assert p.locator('input[data-f="nav.portraitOrbit"]').input_value() == "2.4"
     tap("camera")
     assert p.locator('select[data-f="nav.device"]').is_visible()
+    assert p.locator('select[data-f="nav.moveVertical"]').input_value() == "height"
+    p.select_option('[data-f="nav.moveVertical"]', "tilt")
     shot("full")
     p.select_option('[data-f="nav.tapAction"]', "cycle")
     tap("close")
@@ -151,6 +153,7 @@ def run(browser):
     c = js("JSON.parse(localStorage.getItem('tableveil.prefs')).opts.camera")
     assert (
         c["tapAction"] == "cycle"
+        and c["moveVertical"] == "tilt"
         and c["portraitOrbit"] == 2.4
         and c["landscapePan"] == 2.1
     )
@@ -160,6 +163,7 @@ def run(browser):
     assert js(
         "check.view.navigation().portraitOrbit===2.4 && check.view.navigation().landscapePan===2.1"
     )
+    assert js("check.view.navigation().moveVertical==='tilt'")
     assert not errors, errors
     print(
         "Keyboard, overhead, frame, flight controls, reload and viewport layouts passed."

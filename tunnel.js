@@ -12,70 +12,135 @@ for (const [n, r, w] of [
   for (let i = 0; i < n; i++)
     sample.push([Math.cos((i * 2 * Math.PI) / n) * r, Math.sin((i * 2 * Math.PI) / n) * r, w])
 }
+// Walk the columns crossed by a real screen ray. Testing just the upward
+// triangles (plus liquid skins) avoids trees, props and narrow wall edges.
+// This uses the authorised spatial index rather than the previous frame's
+// clipped triangles, so removing a ceiling cannot change the next pick.
+function floorTrace(grid, origin, through, depth, opts, preferred) {
+  const dx = through.x - origin.x,
+    dy = through.y - origin.y,
+    dz = through.z - origin.z
+  if (dy >= -0.00001) return
+  const stepX = Math.sign(dx),
+    stepZ = Math.sign(dz)
+  const deltaX = dx ? Math.abs(1 / dx) : Infinity,
+    deltaZ = dz ? Math.abs(1 / dz) : Infinity
+  let x = Math.round(origin.x),
+    z = Math.round(origin.z)
+  let nextX = dx ? (x + stepX * 0.5 - origin.x) / dx : Infinity
+  let nextZ = dz ? (z + stepZ * 0.5 - origin.z) / dz : Infinity
+  const manual = opts.cutMode === 'above' && Number.isFinite(opts.floor)
+  const u = origin.x + 0.5,
+    v = origin.z + 0.5
+  let first
+  // Exact intersections with both triangles sharing the NW to SE diagonal.
+  let start = 0
+  for (let count = 0; count < 384 && start <= depth; count++) {
+    const end = Math.min(nextX, nextZ, depth)
+    const rooms = grid.at(x, z)
+    for (let j = rooms.length - 1; j >= 0; j--) {
+      const room = rooms[j],
+        c = room.c
+      if (c.cutCap || c.cover === 'roof' || c.cover === 'ceiling' || c.cover === 'awning') continue
+      const wet = c.liquid && !c.hideWater && opts.waterView !== 'under' && opts.waterView !== 'through'
+      const level = wet ? (c.level ?? c.y + 0.2) : c.y
+      if (manual && level > opts.floor + 0.65) continue
+      const r = c.corners
+      let t = (level - origin.y) / dy
+      if (r && !wet) {
+        t = Infinity
+        for (let i = 0; i < 2; i++) {
+          const ax = i ? r[2] - r[3] : r[1] - r[0]
+          const az = i ? r[3] - r[0] : r[2] - r[1]
+          const den = dy - dx * ax - dz * az
+          if (den >= -0.00001) continue
+          const q = (level - origin.y + r[0] + ax * (u - x) + az * (v - z)) / den
+          if (q < start - 0.00001 || q > end + 0.00001 || q > t) continue
+          const side = u - x + dx * q - (v - z + dz * q)
+          if (i ? side <= 0.00001 : side >= -0.00001) t = q
+        }
+      }
+      if (t < start - 0.00001 || t > end + 0.00001) continue
+      const y = origin.y + t * dy
+      const hit = { x: origin.x + dx * t, y, z: origin.z + dz * t, auto: true }
+      if (!first) first = hit
+      if (!Number.isFinite(preferred) || Math.abs(preferred - y) < 0.62) return hit
+    }
+    if (end >= depth) break
+    const stepA = nextX <= nextZ,
+      stepB = nextZ <= nextX
+    if (stepA) {
+      x += stepX
+      nextX += deltaX
+    }
+    if (stepB) {
+      z += stepZ
+      nextZ += deltaZ
+    }
+    start = end
+  }
+  return first
+}
+
 export function centreFocus(grid, nav, cam, opts, last, height, width) {
   const t = nav.target
-  const metresPerPixel = (2 * Math.tan((cam.fov * Math.PI) / 360) * cam.position.distanceTo(t)) / height
+  const distance = Math.max(0.001, cam.position.distanceTo(t))
+  const metresPerPixel = (2 * Math.tan((cam.fov * Math.PI) / 360) * distance) / Math.max(1, height)
   const radius = Math.min(
     opts.cutLimit ?? 4,
     (Math.min(height, width) * (opts.cutRadiusPct ?? 12) * metresPerPixel) / 100,
   )
   const size = radius / Math.max(metresPerPixel, 0.0001)
-  if (!grid.stacked) return { focus: t, size }
   const u = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 0).multiplyScalar(radius)
   const v = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 1).multiplyScalar(radius)
   const p = new T.Vector3()
-  // Vote for contiguous elevations first, then use the most central
-  // supporting floor of that band. Never feed the sampled point into the
-  // camera controller: a moving cutaway cannot shift the camera itself.
+  const manual = opts.cutMode === 'above' && Number.isFinite(opts.floor)
+  const aim = grid.find(t)
+  const prefer = manual
+    ? opts.floor
+    : opts.cutBias !== 'current'
+      ? null
+      : aim?.roof && Math.abs(aim.lo - t.y) < 1.2
+        ? aim.lo
+        : last && Math.abs(last.y - t.y) < 1.5
+          ? last.y
+          : null
   const candidates = []
-  for (const [x, y, w] of sample) {
+  const depth = Math.min(cam.far / distance, Math.max(3, 60 / distance))
+  const limit = opts.quality === 'ultra' ? 7 : sample.length
+  for (let i = 0; i < limit; i++) {
+    const [x, y, w] = sample[i]
     p.copy(t).addScaledVector(u, x).addScaledVector(v, y)
-    const rooms = grid.at(p.x, p.z)
-    if (!rooms.length) continue
-    const target = rooms.find((s) => s.lo <= p.y + 0.025 && s.hi > p.y)
-    let best,
-      low = Infinity
-    for (const s of rooms) {
-      if (s.c.cutCap) continue
-      let d = Math.abs(s.lo - p.y)
-      if (opts.cutBias === 'nearest') d = cam.position.distanceTo(new T.Vector3(s.c.x, s.lo, s.c.z))
-      else {
-        if (s === target) d *= 0.2
-        if (last && opts.cutBias === 'current' && Math.abs(last.y - s.lo) < 0.65) d -= 0.42
-      }
-      if (d < low) {
-        low = d
-        best = s
-      }
-    }
-    if (!best) continue
-    const weight = opts.cutBias === 'central' && w === 5 ? 40 : w
-    candidates.push({ s: best, w: weight, x: p.x, z: p.z })
+    const hit = floorTrace(grid, cam.position, p, depth, opts, prefer)
+    if (!hit) continue
+    const prior = prefer != null && Math.abs(hit.y - prefer) < 0.62
+    const weight = (i === 0 ? (opts.cutBias === 'central' ? 50 : 12) : w) * (prior ? 2 : 1)
+    candidates.push({ hit, w: weight })
   }
   let choice,
     score = 0
   for (const c of candidates) {
-    const strength = candidates.reduce((n, b) => n + (Math.abs(c.s.lo - b.s.lo) < 0.8 ? b.w : 0), c.w * 0.2)
+    const strength = candidates.reduce(
+      (n, b) => n + (Math.abs(c.hit.y - b.hit.y) < 0.72 ? b.w : 0),
+      c.w * 0.42,
+    )
     if (strength > score) {
-      choice = c
+      choice = c.hit
       score = strength
     }
   }
-  if (!choice) return { focus: t, size }
-  const s = choice.s
-  return {
-    focus: {
-      x: choice.x,
-      z: choice.z,
-      y: s.c.liquid && opts.waterView !== 'under' ? (s.c.level ?? s.lo) : s.lo,
-      auto: true,
-    },
-    size,
+  if (!choice) {
+    // A horizontal view may see no floor. Keep the effective room height
+    // without taking the focus away from the camera as it moves.
+    const floor = manual ? opts.floor : (aim?.lo ?? last?.y ?? t.y)
+    choice = { x: t.x, y: floor, z: t.z, auto: true }
   }
+  return { focus: choice, size }
 }
 
 export function cutTracker(canvas, invalidate) {
   let last = null,
+    mode,
     pending = null,
     worldId,
     guide,
@@ -86,12 +151,16 @@ export function cutTracker(canvas, invalidate) {
     if (guide) guide.hidden = true
   }
   function focus(world, nav, cam, o, explicit) {
-    if (!o.cut || world.id !== worldId) clear()
+    if (!o.cut || world.id !== worldId || o.cutMode !== mode) clear()
+    mode = o.cutMode
     worldId = world.id
     if (guide) guide.hidden = true
     if (!o.cut || !o.cutMode) return explicit || nav.target
     const grid = strata(world)
-    if (explicit || nav.mode === 'pin' || o.cutLock || o.cutMode === 'slice' || o.cutMode === 'layer') {
+    const manual = o.cutMode === 'above' && Number.isFinite(o.floor)
+    const locked = explicit || (nav.mode === 'pin' && nav.target)
+    const onLevel = !manual || (locked && locked.y >= o.floor - 0.6 && locked.y <= o.floor + 1.75)
+    if ((locked && onLevel) || o.cutLock || o.cutMode === 'slice' || o.cutMode === 'layer') {
       clear()
       return o.cutLock || explicit || nav.target
     }
@@ -106,7 +175,7 @@ export function cutTracker(canvas, invalidate) {
       guide.hidden = false
       guide.style.width = guide.style.height = 2 * size + 'px'
     }
-    if (last && Math.abs(focus.y - last.y) > 0.8 && o.cutDelay > 0) {
+    if (!manual && last && Math.abs(focus.y - last.y) > 0.8 && o.cutDelay > 0) {
       const now = performance.now()
       if (!pending || Math.abs(pending.y - focus.y) > 0.8) {
         pending = { time: now, y: focus.y }
@@ -135,7 +204,8 @@ export function actorOpacity(model, ray, direct, o) {
     top = p.y + scale * box.max.y
   const { origin, direction } = ray.ray
   const plane = direction.x ** 2 + direction.z ** 2
-  const u = plane > 0.0001 ? ((p.x - origin.x) * direction.x + (p.z - origin.z) * direction.z) / plane : ray.far
+  const u =
+    plane > 0.0001 ? ((p.x - origin.x) * direction.x + (p.z - origin.z) * direction.z) / plane : ray.far
   p.y = clamp(origin.y + direction.y * clamp(u, 0, ray.far), floor, top)
   const along = p.clone().sub(origin).dot(direction)
   if (!direct && (along < 0 || along > ray.far + 0.025)) return 1

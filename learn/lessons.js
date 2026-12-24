@@ -564,7 +564,7 @@ topic(
       'Look around',
       'screen',
       'screenRight',
-      'Slide two fingers together or right-drag. Move sideways to pan and up or down to tilt. A two-finger scroll does this on a trackpad.',
+      'In Move, slide two fingers sideways to pan. Slide up or down for camera height. Trackpad scrolling works the same way. A mouse right-drag still pans and tilts.',
       { angleCam: 0.25, panX: 1.3, panZ: -0.45, status: 'Free · Pan' },
       'orbit',
     ),
@@ -572,8 +572,8 @@ topic(
     step(
       'flight',
       'Fly and steer',
-      'Slide both fingers diagonally up and right as you spread them. You can start either motion first. Bring your fingers closer to fly back while steering.',
-      { range: 0.72, angleCam: 0.12, pitch: 0.61, panX: 1.9, panZ: -1.1, status: 'Free · Fly and steer' },
+      'Slide both fingers up and right while spreading them. Raise the camera, turn and fly at once. Bring your fingers together to fly back.',
+      { range: 0.72, angleCam: 0.12, panY: 1.2, panX: 1.9, panZ: -1.1, status: 'Free · Fly and steer' },
       { from: 'screen', steer: true },
     ),
     tap(
@@ -678,7 +678,7 @@ topic(
       'Scroll with two fingers',
       'screen',
       'screenRight',
-      'Scroll to look around. While pinned, the same gesture rolls and zooms. Use Reverse scroll if needed.',
+      'In Move, scroll to pan and change height. While pinned, the same gesture rolls and zooms. Use Reverse scroll if needed.',
       { angleCam: 0.21, panX: 1.45, panZ: -0.53, status: 'Free · Pan' },
       'orbit',
     ),
@@ -832,7 +832,7 @@ topic(
     ),
     press(
       'View settings',
-      'Choose Menu → Display. On the table screen, use Cutaway settings. Leave Cutaway on.',
+      'Hold Layers and leave Auto selected. You can also use Menu → Display.',
       'View settings',
     ),
     slide(
@@ -1010,6 +1010,91 @@ topic('detail-device', 'host dm player table', 'Choose a device detail level', '
   ),
 ])
 topic(
+  'move-height',
+  'host dm player table',
+  'Change camera height without tilting',
+  'camera',
+  'brook',
+  [
+    drag(
+      'Rise in Move',
+      'screen',
+      'screenUp',
+      'With Move showing, slide two fingers up or scroll a trackpad vertically. The camera and its aim rise together.',
+      { panY: 1.65, status: 'Move · Rise' },
+      'orbit',
+    ),
+    press('Move', 'Tap the camera button to switch to Look.', { status: 'Look · One finger' }),
+    drag(
+      'Tilt down',
+      'screen',
+      'screenUp',
+      'Drag one finger vertically to tilt. To keep the old Move gesture, choose Tilt in Full options under Move · two fingers up/down.',
+      { pitch: 1.04, status: 'Look · Tilt' },
+    ),
+    press('Look', 'Return to Move. Hold the camera button to change Camera height × under Touch movements.', {
+      status: 'Move · Two fingers for height',
+    }),
+  ],
+  { perspective: true },
+)
+topic(
+  'layers-key',
+  'host dm player table',
+  'Hide above, restore and find a floor',
+  'layers',
+  'chamber',
+  [
+    press(
+      'Auto',
+      'Tap the layers button below the camera. Hide above opens the floor slider. Its stops come from visible floors.',
+      { status: 'Hide above · Upper room', sampleHeight: 2.25 },
+    ),
+    slide(
+      'Hide above',
+      1,
+      0,
+      1,
+      'Drag down to hide the upper room. Small changes in stair height do not need their own stop.',
+      { sampleHeight: 0, status: 'Lower room' },
+    ),
+    press(
+      'Find floor',
+      'Use the focus icon beside the slider to centre a nearby floor. This is useful if the selected floor is outside the shot.',
+      { panY: 0.3, zoom: 0.9, status: 'Lower room in view' },
+    ),
+    press(
+      'Lock floor',
+      'Keep the selected height while you inspect another piece. Collapse the slider to save space.',
+      { status: 'Locked · Lower room' },
+    ),
+    press(
+      'Hold Layers',
+      'Hold for wall height, opening size, fading and Follow selected. Advanced options include Exact slice for DMs.',
+      panel('Layers', 'Low walls · Camera-facing section'),
+    ),
+    slide(
+      'Hide above',
+      0,
+      1,
+      1,
+      'Drag up to restore the upper floor. All at the top restores the complete permitted view.',
+      { sampleHeight: null, card: null, status: 'All floors' },
+    ),
+    press(
+      'Off',
+      'Tap the layers button again for Off. A player can only explore surfaces supplied by the host.',
+      { status: 'Layers off' },
+    ),
+    press(
+      'Auto again',
+      'Tap once more to return to Auto. You can also double-tap the slider value to switch straight to Auto.',
+      { focusFloor: true, localPick: 'two', status: 'Auto · Opening' },
+    ),
+  ],
+  { radius: 4, angleCam: 0.14, pitch: 1.1, zoom: 1.6, cutArea: 4 },
+)
+topic(
   'explore-depth',
   dm,
   'Explore a layer or slice through rock',
@@ -1024,15 +1109,19 @@ topic(
     ),
     press(
       'Cutaway settings',
-      'Use the settings button beside Cutaway. Set the centre detection radius and grid limit for free camera exploration.',
+      'Hold Layers and open Advanced options. Set the centre detection radius and grid limit for free camera exploration.',
       panel('Centre detection', '12% of the short edge · 4 grids'),
     ),
-    press('Slice', 'Select Slice and choose Loaded world. Switch from Snap to Free for exact heights.', {
-      card: null,
-      localPick: null,
-      focusFloor: false,
-      status: 'World slice · 3 grids',
-    }),
+    press(
+      'Slice',
+      'Select Exact slice and choose Loaded world. Switch from Snap to Free for exact heights.',
+      {
+        card: null,
+        localPick: null,
+        focusFloor: false,
+        status: 'World slice · 3 grids',
+      },
+    ),
     slide(
       'Slice',
       3,
@@ -2276,7 +2365,7 @@ topic(
       'Look into the gap',
       'screen',
       'screenRight',
-      'Use two fingers or right-drag. Look between the slab and the original floor.',
+      'Use Look and drag one finger, or right-drag with the mouse. Look between the slab and the original floor.',
       { pitch: 0.18, angleCam: 1.21, status: '1.5 grids clear' },
       'orbit',
     ),
@@ -3732,7 +3821,7 @@ topic(
       'Look around',
       'screen',
       'screenRight',
-      'Slide two fingers or right-drag to pan and tilt in free mode. A directing DM can also reframe this camera.',
+      'Slide two fingers to pan and change height in Move. Right-drag with a mouse to pan and tilt. A directing DM can also reframe this camera.',
       { angleCam: 0.21, panX: 1.45 },
       'orbit',
     ),
@@ -3750,10 +3839,14 @@ topic(
         status: 'Markers hidden',
       },
     ),
-    press('Cutaway', 'Hide a roof blocking the camera. Character sight still limits this display.', {
-      roof: false,
-      status: 'Cutaway on',
-    }),
+    press(
+      'Cutaway',
+      'Cycle Layers to Auto to lift an obstructing roof. Character sight still limits this display.',
+      {
+        roof: false,
+        status: 'Cutaway on',
+      },
+    ),
     press(
       'Disconnect',
       'Use the exit control to disconnect just this display.',

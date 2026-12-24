@@ -1,6 +1,6 @@
 # TableVeil
 
-**v2026.12.24.1** · 46 world templates · 2,794 catalogue entries · 22 building plans · 134 guided demonstrations
+**v2026.12.24.2** · 49 world templates · 2,794 catalogue entries · 22 building plans · 136 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice and rules. The optional Encounter organiser can track turn order.
 
@@ -92,7 +92,7 @@ Start in **Free**. In **Move** or **Play**, tap or click a visible piece or surf
 | Input | Free | Pinned |
 | --- | --- | --- |
 | One finger, left mouse drag or trackpad click-drag | Move sideways or walk at the current height | Orbit sideways or vertically |
-| Two fingers sliding together, or trackpad scrolling | Pan left or right and tilt up or down | Roll sideways. Slide up to zoom in or down to zoom out. |
+| Two fingers sliding together, or trackpad scrolling | Pan left or right and raise or lower the camera | Roll sideways. Slide up to zoom in or down to zoom out. |
 | Spread or pinch on touch or trackpad | Fly forwards or backwards along the viewing direction | Pinch is off |
 | Right mouse drag | Pan and tilt | Left zooms in, right zooms out. Drag vertically to change height. |
 | Mouse wheel | Roll | Roll |
@@ -100,7 +100,9 @@ Start in **Free**. In **Move** or **Play**, tap or click a visible piece or surf
 | Middle mouse drag, vertical | Raise or lower the camera | Raise or lower the camera |
 | **+ / −** | Fly forwards or backwards | Zoom in or out |
 
-**Fly and steer.** In free mode, slide both fingers diagonally while spreading them apart to fly forward, pan and tilt together. Bring them closer to fly back. You can start with either motion, change direction or stop one motion without lifting your fingers. With **Swap controls** on, two fingers move across the ground while pinching still controls flight.
+**Fly and steer.** In free mode, slide both fingers diagonally while spreading them apart to fly forward, turn and change height together. Bring them closer to fly back. You can start with either motion, change direction or stop one motion without lifting your fingers. With **Swap controls** on, two fingers move across the ground while pinching still controls flight.
+
+**Change camera height.** In Move, slide two fingers up to rise and down to descend. The aim moves the same distance, keeping the angle steady. Trackpad scrolling follows the same mapping. To tilt on touch, tap Move for Look and drag one finger vertically. Hold the camera button and adjust **Camera height ×** under Touch movements. Restore the earlier gesture in **Full options → Move · two fingers up/down → Tilt**. [Practise changing camera height](learn/#move-height).
 
 **Keyboard.** In free mode, use **WASD** to move and the arrow keys to look around. While pinned, both sets orbit. **E / Q** raise and lower the camera. **J / L** roll the view.
 
@@ -108,7 +110,7 @@ Start in **Free**. In **Move** or **Play**, tap or click a visible piece or surf
 
 **Tuning.** Camera rates use input distance and speed. Opening a panel or changing the lens leaves the movement rates alone. Adjust base speeds in **Camera controls**. **Swap** exchanges the one- and two-finger drag actions and the left and right mouse buttons. The 2D world editor and model previews have their own controls.
 
-Hold the camera button and choose **Frame** to recover the view. Tap the layers button on the right to toggle camera cutaway. The flag button hides or restores markers locally. These controls leave the character's actual sight unchanged.
+Hold the camera button and choose **Frame** to recover the view. Tap Layers on the right to cycle through Auto, Hide above and Off. The flag button hides or restores markers locally. These controls leave the character's actual sight unchanged.
 
 **Worlds** opens from the world name or menu. Choose **New world**, pick a grid size and select an arena or **Blank grid**. Set **Feet per grid** here. A blank grid needs a publicly placed hero before players can see it. Try the Sunken library, Lantern reef, Sky harbour or Goldrush tunnels. All their components remain editable. On slower phones, choose **Low** detail, turn on **Still effects** and start with a smaller grid.
 
@@ -120,7 +122,7 @@ Hold the camera button and choose **Frame** to recover the view. Tap the layers 
 - In **Play**, **Characters** lists visible heroes and NPCs. **Visible monsters** follows the current point of view. Players can inspect another character or monster, and selecting their own hero starts aiming. [Try the doorway example](learn/#visible-roster).
 - In **Build** or **Move**, DMs can set **In sight of** to one hero or **Whole party**, which includes only monsters everyone sees. **All monsters** includes creatures outside party sight. Co-DMs only see what the host shares. [Compare the lists](learn/#roster).
 - On an atlas, **All pieces** includes actors across the board and props in the loaded area. Select a **Distant** actor and use **Focus** to load the surrounding region. Apply or discard a draft before travelling. [Practise travelling to a character](learn/#distant).
-- **Menu → Display → Cutaway area** adjusts the opening around the active surface from **1×** to **16×**. The **4×** default doubles the original radius. On the shared screen, use **Cutaway settings**. Each device keeps its own setting. Clearing an obstruction never grants extra character sight. [Try different sizes](learn/#cut-area).
+- **Menu → Display → Cutaway area** adjusts the opening around the active surface from **1×** to **16×**. The **4×** default doubles the original radius. On the shared screen, hold **Layers**. Each device keeps its own setting. Clearing an obstruction never grants extra character sight. [Try different sizes](learn/#cut-area).
 
 ### Run an encounter
 
@@ -131,9 +133,25 @@ Hold the camera button and choose **Frame** to recover the view. Tap the layers 
 
 ### Find an underground room
 
-Open **Cutaway settings** beside the layers button. **Automatic** samples near the centre of the view in free movement. A pin or selected miniature takes priority. Adjust the sample radius, limit in grids and change delay. Use **Show sample area** to see where the camera is looking. Foreground creature fading has separate opacity, radius and tap-through settings.
+**Tap Layers** on the right to cycle through **Auto → Hide above → Off**. The button changes to show the active floor. Hold for wall height, opening size, creature fading and following a selected miniature. Right-click or use Shift + Enter on a desktop. [Practise with the floor slider](learn/#layers-key).
 
-As a DM in Build or Move, choose **Slice**, choose an extent and press **Show map & depth slider**. Drag lower to peel away upper floors and raise the slider to restore them. **Snap** uses inferred floor levels. **Free** permits fractional heights. **Isolate layer** limits the view to a connected floor. **Lock focus** and **Follow layer** help with ramps, shafts and branching passages where automatic detection can choose another floor. **Loaded world** covers the current region on an atlas. These are local camera tools. Player, shared-screen and View As sight remain restricted. [Try the depth slider](learn/#explore-depth).
+- **Auto** looks for a floor near the centre of the screen. A pin or selected piece takes priority. The opening follows the camera. The near walls lower as you look across a room. Far walls and door thresholds keep the perimeter visible. Green door marks show openings, amber ones indicate a closed door and blue identifies a window. Cut rock is shaded and has no usable grid.
+- **Hide above** uses connected flat areas, landing size, headroom and overlapping levels. Slide down to hide upper rooms, or back up to **All**. A ramp does not need a stop per square. A flying creature in a covered chamber stays with its room. Tap above or below the thumb for one step. During a drag a small plan marks the floor in green and water in blue. On Ultra Low and large maps the scene updates when you release.
+- Use **Find floor** beside the slider to centre a nearby part of the selected floor. Otherwise changing levels leaves the camera in place. Lock the floor to keep it while focusing a different creature. The chevrons fold the slider. Double-tap the height to return to Auto. In Build and Move a DM can tap the number once for a specific elevation.
+- **Off** restores the authorised scene without camera cutaway. Manually hidden covers and character sight remain in force. A player's floor list comes from that player's visible geometry. The shared screen has its own restricted list.
+
+**Advanced options** has automatic detection radius, delay, creature fading and a choice of vertical section. Use **Focus opening** for a narrow view, **Camera-facing** for a room or **Full cross section** for a wider vertical cut. In Build and Move, DMs can use **Isolate layer** for a connected space or **Exact slice** to cut through solids and airborne pieces at a chosen height. Use **Free** for fractional heights. On an atlas, **Loaded world** covers the current region. Continuous slopes, shafts and very small landings can need manual adjustment. [Try the advanced controls](learn/#explore-depth).
+
+### Try the layered worlds
+
+Choose a demo on Home. Each opens as a separate editable world with an encounter order. Use **Encounter → Focus** on a resident to visit their level.
+
+| World | Places to explore |
+| --- | --- |
+| The Foxglove Inn | Mouse in the cellar at −2, Fenn in the tavern at 0, Iris upstairs at +2 and Mallow in the loft at +4 |
+| Lanternfall | Tide by the quays at −6, Opal at the market at −3 and Beacon at the shrine at 0 |
+| Needlepass | Pearl in the flooded dig, Orrin at the junction and Echo flying over the upper gallery |
+| Deep Mountain | Skyrime in the +4 chamber and the Vault keeper on the floor at −4 beneath it |
 
 ### Try a larger map
 
@@ -199,7 +217,7 @@ A short encounter starts with Bryn by the front door. Find Pip the cat upstairs.
 
 - Select a square and open **Build → Sculpt → Block limits**. **Lower** is the underside and **Upper** is the top reference for slopes. **Apply bounds** changes selected solids. **Add layer** creates a separate solid in the same square. With unchanged heights it adds a quarter-grid slab three grids above the highest surface. **Layers at** lets you select the floor beneath it. Mixed fields stay unchanged unless edited.
 - Try a floor from −1 to 0 and a second solid from 2 to 2.5. Enable **Open below** on the floor and **Open above** on the ceiling to make an enclosed passage. An open end has no height limit. Numeric reference heights are retained for closing the block again. A finite top is needed for liquids. Intersecting spans are rejected together. The renderer uses finite geometry for open ends, while visibility and placement use the logical limits.
-- Tap the lower floor or select it from the layer list to focus the cutaway. The layers icon toggles the effect. This affects only your camera. Character sight still determines which pieces and surfaces are available.
+- Tap the lower floor or select it from the layer list to focus the cutaway. Tap Layers to change the cutaway mode. This affects only your camera. Character sight still determines which pieces and surfaces are available.
 
 - In **Build**, tap a surface once for one tile. Tap the same face again to select adjoining faces on that plane and enter **Multi**. Neighbours must share an edge. **Box** waits for two opposite corners. A gold label identifies the pending first pick. Use **Sculpt** to reach terrain behind scenery.
 - Drag **Lift** to move the whole block, including its underside. Use **Block limits** when you want to move just one face. Tap the adjacent direction handle to cycle between edges. Drag it right to extend a block or left to remove the outside layer. You can also drag a selected exposed side directly. **Pull** extends the selected block into the neighbouring square. A touching floor stays in place. One intersecting block can be replaced, but an edit that crosses multiple layers is rejected. Undo restores the earlier layout. Use **Sculpt → Gradient** for slopes.
@@ -287,6 +305,9 @@ python3 tests/camera.py
 python3 tests/camera_key.py
 python3 tests/mountain.py
 python3 tests/cut_depth.py
+python3 tests/hide_above.py
+python3 tests/layer_demos.py
+python3 tests/section.py
 python3 tests/encounter.py
 python3 tests/encounter_session.py
 python3 tests/cut_area.py

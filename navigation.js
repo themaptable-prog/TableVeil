@@ -15,6 +15,7 @@ export const defaults = Object.freeze({
   padGain: 1,
   profile: 'auto',
   tapAction: 'smart',
+  moveVertical: 'height',
   portraitPan: 1.6,
   portraitOrbit: 1.6,
   portraitTruck: 1.15,
@@ -58,7 +59,10 @@ export const tapChoices = [
   ['out', 'Fly / zoom out'],
 ]
 
-function touchResponse(p, id, source, pinned) {
+function touchResponse(p, id, source, pinned, pad) {
+  // Trackpad sensitivity stays independent of phone orientation and finger
+  // multipliers. Only the camera height control applies to both devices.
+  if (pad) return id === 'heightY' ? p.touchLift : 1
   const profile = activeProfile(p)
   const stroke = source === 'one' ? p.oneGain : source === 'two' ? p.twoGain : 1
   switch (id) {
@@ -70,6 +74,8 @@ function touchResponse(p, id, source, pinned) {
       return stroke * (pinned ? p.touchRoll : p[profile + 'Pan'])
     case 'twoY':
       return stroke * (pinned ? p.touchLens : p.touchTilt)
+    case 'heightY':
+      return stroke * p.touchLift
     case 'threeY':
       return p.touchLift
     case 'pinchIn':
@@ -102,6 +108,7 @@ const routes = {
     pinchOut: ['flight', 6, 0.78],
     twoX: ['yaw', 0.7],
     twoY: ['pitch', 0.49],
+    heightY: ['lift'],
     threeY: ['lift'],
     leftX: ['side'],
     leftY: ['forward'],
@@ -215,7 +222,7 @@ export class Navigation {
       if (!route || !value || !Number.isFinite(value)) return false
       const [action, scale = 1, rate = 0] = route
       const speed = (Math.abs(value) * 1000) / (Math.max(1, dt || 16) * p.refSpeed)
-      const response = !pad && touch.has(source) ? touchResponse(p, id, physical, this.mode === 'pin') : 1
+      const response = touch.has(source) ? touchResponse(p, id, physical, this.mode === 'pin', pad) : 1
       const v = value * scale * gain * response * clamp(Math.max(0.01, speed) ** rate, 0.125, 8)
       if (!v || !Number.isFinite(v)) return false
       const q = this.pending.get(id)
@@ -225,7 +232,10 @@ export class Navigation {
     }
     if (scalar.has(source)) return enqueue(source, amount * 210)
     const x = enqueue(source + 'X', dx)
-    return enqueue(source + 'Y', -dy) || x
+    // Look maps a single drag to 'two', and a trackpad click can do so too.
+    // Only a real two-contact Move gesture lifts both the eye and its target.
+    const lift = this.mode === 'free' && source === 'two' && physical === 'two' && p.moveVertical === 'height'
+    return enqueue(lift ? 'heightY' : source + 'Y', -dy) || x
   }
 
   tick(dtMs) {
