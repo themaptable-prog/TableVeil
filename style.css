@@ -1456,3 +1456,17 @@ input[type='range'] {
     white-space: normal;
   }
 }
+
+.map-bearings { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+#app.on-stage .map-bearings, #app:has(#curtain:not([hidden])) .map-bearings { display: none; }
+.map-bearing { position: absolute; left: 0; top: 0; color: #b4ded5; opacity: .87; }
+.map-bearing b { position: absolute; inset: -7px auto auto -7px; width: 14px; height: 14px;
+  display: grid; place-content: center; font: bold 16px/1 system-ui; border-radius: 50%; background: #163534df; }
+.map-bearing[data-styles~="turn"] { color: #ffd990; }
+.map-bearing[data-styles~="selection"] b { outline: 1px solid #f5e6b9; border-radius: 3px; }
+.map-bearing i { position: absolute; left: 0; top: -3px; width: 12px; height: 6px;
+  background: currentColor; clip-path: polygon(55% 0,100% 50%,55% 100%); transform-origin: left center; }
+.map-bearing small { position: absolute; left: 7px; top: -12px; color: #fff3cd; font: bold 13px/1 system-ui; text-shadow: 0 1px 3px #071818; }
+.map-bearing[data-extra]::after { content: attr(data-extra); position: absolute; left: 5px; top: 5px;
+  font: 600 10px/1 system-ui; color: #fff4d2; background: #173831; border-radius: 4px; padding: 1px 2px; }
+.moon-preview { display: flex; align-items: center; gap: 8px; color: #efe6ca; font-size: 13px; }

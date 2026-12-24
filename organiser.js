@@ -268,7 +268,7 @@ export class Organiser {
       indices.set(n, j)
       this.names.set(i.id, nameCounts.get(n) > 1 ? n + ' ' + j : n)
     }
-    if (c.mapId !== this.lastMap && this.rows.has(c.mapId)) this.choose(c.mapId)
+    if (c.mapId !== this.lastMap && this.rows.has(c.mapId)) this.choose(c.mapId, true)
     this.lastMap = c.mapId
     if (this.previousTurn !== f.current && f.running) {
       if (this.previousTurn && this.prefs.notify && session.assigned && session.assigned === f.current) {
@@ -302,7 +302,8 @@ export class Organiser {
       mine: shownId(session.assigned),
     }
   }
-  choose(id) {
+  choose(id, fromMap = false) {
+    this.chosenFromMap = fromMap
     if (this.chosen && this.chosen !== id)
       this.recent = [this.chosen, ...this.recent.filter((k) => k !== this.chosen)].slice(0, 8)
     this.chosen = id

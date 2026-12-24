@@ -1,6 +1,6 @@
 # TableVeil
 
-**v2026.12.24.7** · 49 world templates · 2,794 catalogue entries · 22 building plans · 135 guided demonstrations
+**v2026.12.24.8** · 49 world templates · 2,794 catalogue entries · 22 building plans · 135 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice and rules. The optional Encounter organiser can track turn order.
 
@@ -129,6 +129,14 @@ Hold the camera button and choose **Frame** to recover the view. Tap Layers on t
 - As a DM, expand **Manage**. Filter players, creatures or those already known. Add participants, rearrange them and press **Start**. Use **Turns** to hold or complete turns, set groups and change who can advance. The default lets the player signal **Ready** for DM approval. A saved order recalls participants, groups and initiative without rewinding the map. [Run a round](learn/#run-encounter).
 - In **Selected**, focus, follow or move a piece, adjust height and facing, set a pose or change visibility. **Snap down** finds the next support beneath a floating piece. **Floor ↑ / ↓** explicitly transfer between stacked levels. Check the destination and use **Apply** or **Cancel**. [Practise a landing](learn/#encounter-height).
 - Discovery and sight are separate. **Reveal** shares a name. **Conceal** removes an organiser entry and **Forget** clears the sighting until rediscovery. Older sightings can identify a creature without giving its live location. A private participant leaves no placeholder on a player's strip.
+
+### Orient the view
+
+In **Light & weather**, the Day, Dusk and Night presets set the shared sky. The sun or moon follows the direction and elevation of the map light. At night, use **Lunar day** to preview the phase and change moonlight strength. Each world keeps its own lunar day.
+
+In **Display → Background**, Auto uses the room or water around the focus. A cavern keeps its faint horizon when you peel back a floor. Daylight reaches open water and fades into connected flooded passages. You can also choose Above ground, Underground or Underwater on this device.
+
+**Active turn** and **Selected target** mark the edge of the available view. A small arrow indicates a floor above or below when appropriate. In **Pieces**, use the tracking button beside a player character to keep an indicator for them. DMs can enable indicators for creatures in the encounter or across the map. Indicators share a badge when close together and let touches pass through. Players only receive directions to currently visible pieces.
 
 ### Find an underground room
 

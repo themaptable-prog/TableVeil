@@ -329,7 +329,7 @@ export function difference(a, b) {
     }
     for (const [id, next] of rhs) out.push({ bucket, id, old: null, next })
   }
-  for (let id of ['weather', 'sun', 'ambient', 'azimuth', 'elevation', 'sunColor', 'unit', 'name', 'fog'])
+  for (let id of ['weather', 'sun', 'ambient', 'azimuth', 'elevation', 'sunColor', 'unit', 'name', 'fog', 'skyTime', 'moonDay'])
     if (a[id] !== b[id]) out.push({ bucket: 'settings', id, old: a[id], next: b[id] })
   return copy(out)
 }

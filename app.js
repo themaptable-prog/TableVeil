@@ -1,3 +1,5 @@
+import { bearingTargets } from './bearings.js'
+import { daylight, moonPreview, lunarDay } from './horizon.js'
 import { floorsFor, nearestFloor, roomHeight, hideAbove } from './floors.js'
 import { Organiser } from './organiser.js'
 import { captureSightings } from './encounter.js'
@@ -215,6 +217,11 @@ let opts = {
     waterClarity: 0.65,
     panFirst: true,
     showMarkers: true,
+    background: 'auto',
+    turnBearing: true,
+    selectionBearing: true,
+    creatureBearings: 'off',
+    watchedCharacters: {},
     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
     work: false,
     cursor: false,
@@ -3540,8 +3547,27 @@ function markerVisible(a) {
   return shown.items.some((i) => i.id === a.pc) && visiblePoint(shown, q)
 }
 function markOpts() {
+  const encounter = organiser.sync()
+  const available = !organiser.context.disabled
+  const dmMarkers = fullDirectory()
+  const bearings = available
+    ? bearingTargets(shown, {
+        actors: dmMarkers ? organiser.rows : organiser.visible,
+        current: dmMarkers ? organiser.e.current : encounter.current,
+        turn: opts.turnBearing && organiser.e.running,
+        group: dmMarkers ? opts.creatureBearings : 'off',
+        order: organiser.order,
+        watched: opts.watchedCharacters?.[shown.id] || [],
+        selection: opts.selectionBearing && !display,
+        pick: activePick,
+        selected: selected || (!organiser.chosenFromMap && (dmMarkers ? organiser.chosen : encounter.selected)),
+        name: nameOf,
+      })
+    : []
   return {
-    encounter: organiser.sync(),
+    encounter,
+    bearings,
+    orientationWorld: shown,
     cutLock: cutLocal() ? cutLock : null,
     cut: opts.cut && !allAbove,
     cutMode: cutScene() ? depthName() : opts.cutMode,
@@ -4582,6 +4608,14 @@ function contents(s) {
           hint(
             'Ultra Low favours older devices. Reduces resolution and pauses ambient animation. Edge smoothing changes on the next app launch.',
           ) +
+          sub('Orientation') +
+          select('background', 'Background', [['auto','Auto · local environment'],['surface','Above ground · world lighting'],
+            ['underground','Underground'],['water','Underwater']], opts.background) +
+          row(btn('turnBearing','chevron-right','Active turn',tag(opts.turnBearing)),
+              btn('selectionBearing','focus','Selected target',tag(opts.selectionBearing))) +
+          (fullDirectory() ? select('creatureBearings','DM creature indicators',
+            [['off','Off'],['encounter','Creatures in encounter'],['all','All creatures on map']],opts.creatureBearings) : '') +
+          hint('In Pieces, tap the compass beside a character to track them on this device.') +
           range('grid', 'Grid opacity', opts.grid, 0, 1, 0.05) +
           cutAreaControl() +
           full(
@@ -4663,11 +4697,12 @@ function contents(s) {
               scene.weather,
             ) +
             row(btn('day', 'sun', 'Day'), btn('dusk', 'sunset', 'Dusk'), btn('night', 'moon', 'Night')) +
+            (daylight(scene) === 'night' ? '<div class="moon-preview">' + moonPreview(scene) + '</div>' + range('moonDay', 'Lunar day', lunarDay(scene), 1, 30, 1) : '') +
             range('ambient', 'Ambient light', scene.ambient, 0, 1.6, 0.05) +
-            range('sun', 'Sun strength', scene.sun, 0, 2, 0.05) +
-            range('azimuth', 'Sun direction', scene.azimuth, 0, 360) +
-            range('elevation', 'Sun elevation', scene.elevation, 1, 90) +
-            field('sunColor', 'Sun colour', scene.sunColor, 'color') +
+            range('sun', (daylight(scene) === 'night' ? 'Moon' : 'Sun') + ' strength', scene.sun, 0, 2, 0.05) +
+            range('azimuth', (daylight(scene) === 'night' ? 'Moon' : 'Sun') + ' direction', scene.azimuth, 0, 360) +
+            range('elevation', (daylight(scene) === 'night' ? 'Moon' : 'Sun') + ' elevation', scene.elevation, 1, 90) +
+            field('sunColor', (daylight(scene) === 'night' ? 'Moon' : 'Sun') + ' colour', scene.sunColor, 'color') +
             range('fog', 'Haze', scene.fog || 0, 0, 1, 0.05) +
             sub('Builder only') +
             row(
@@ -5048,6 +5083,11 @@ function directoryBody() {
         '<small>' +
         esc(info) +
         '</small></span></button>' +
+        (i.role === 'pc'
+          ? ib('watchCharacter:' + i.id, 'compass',
+              ((opts.watchedCharacters?.[shown.id] || []).includes(i.id) ? 'Stop tracking ' : 'Track ') + nameOf(i),
+              tag((opts.watchedCharacters?.[shown.id] || []).includes(i.id)))
+          : '') +
         ib('focusPiece:' + i.id, 'focus', 'Focus camera on ' + nameOf(i)) +
         '</div>'
       )
@@ -5999,7 +6039,7 @@ function cueAction(a, id) {
     let name = prompt('Name the cue', 'Scene ' + (list.length + 1))
     if (!name) return
     let pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k] ?? null]))
-    let settings = pick(rendered, ['sun', 'azimuth', 'sunColor', 'elevation', 'weather', 'ambient', 'fog'])
+    let settings = { skyTime: daylight(rendered), moonDay: lunarDay(rendered), ...pick(rendered, ['sun', 'azimuth', 'sunColor', 'elevation', 'weather', 'ambient', 'fog']) }
     let states = rendered.items.map((i) =>
       pick(i, [
         'id',
@@ -6019,6 +6059,7 @@ function cueAction(a, id) {
   } else if (a === 'runcue' && c) {
     edit('Cue · ' + c.name, (w) => {
       Object.assign(w, c.settings)
+      if (!c.settings.skyTime) w.skyTime = daylight({ ...w, skyTime: null })
       for (let i of w.items) {
         let state = c.states.find((p) => p.id === i.id)
         if (state)
@@ -6130,6 +6171,22 @@ async function act(code) {
       ].includes(a)
     )
       return
+  }
+  if (a === 'watchCharacter' && sheet === 'roster') {
+    if ((fullDirectory() ? organiser.rows : organiser.visible)?.get(id)?.role !== 'pc') return
+    const ids = new Set(opts.watchedCharacters?.[shown.id] || [])
+    if (ids.has(id)) ids.delete(id)
+    else ids.add(id)
+    opts.watchedCharacters = { ...opts.watchedCharacters, [shown.id]: [...ids] }
+    prefs()
+    view.mark(markOpts())
+    return refreshDirectory()
+  }
+  if (a === 'turnBearing' || a === 'selectionBearing') {
+    opts[a] = !opts[a]
+    prefs()
+    view.mark(markOpts())
+    return reopen()
   }
   if (a === 'waterView') {
     changeWater(
@@ -6522,6 +6579,7 @@ async function act(code) {
     case 'night':
       if (can('build'))
         edit(title(a), (w) => {
+          w.skyTime = a
           ;[w.sun, w.ambient, w.elevation, w.sunColor] = {
             day: [1, 0.85, 47, '#ffedcf'],
             dusk: [0.65, 0.42, 15, '#ff9854'],
@@ -6962,6 +7020,12 @@ function change(el) {
     prefs()
     return
   }
+  if ((f === 'background' && ['auto','surface','water','underground'].includes(v)) ||
+      (f === 'creatureBearings' && fullDirectory() && ['off','all','encounter'].includes(v))) {
+    opts[f] = v
+    prefs()
+    return refresh()
+  }
   if (f === 'quality' && detailOptions.some(([k]) => k === v)) {
     opts.quality = v
     prefs()
@@ -7106,6 +7170,7 @@ function change(el) {
       break
     case 'sun':
     case 'ambient':
+    case 'moonDay':
     case 'sunColor':
     case 'azimuth':
     case 'elevation':
@@ -7118,6 +7183,7 @@ function change(el) {
       return
   }
   edit('Change ' + f, (w) => (w[f] = v))
+  if (f === 'moonDay') reopen()
 }
 $('app').addEventListener('input', (e) => {
   const el = e.target
@@ -7139,6 +7205,10 @@ $('app').addEventListener('input', (e) => {
     view.cutArea(areaFactor(el.value))
   }
   if (el.dataset.f === 'lift' && ghostMark) adjustLift(+el.value)
+  if (el.dataset.f === 'moonDay') {
+    const preview = panel.querySelector('.moon-preview')
+    if (preview) preview.innerHTML = moonPreview({ moonDay: +el.value })
+  }
   if (el.dataset.f === 'grid') view.grid(+el.value)
   if (el.dataset.f?.startsWith('nav.')) change(el)
 })

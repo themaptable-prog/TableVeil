@@ -1,4 +1,6 @@
 import { actorOpacity, fadeTo, cutTracker } from './tunnel.js'
+import { makeHorizon, environmentAt, daylight, lunarAngle } from './horizon.js'
+import { makeBearings } from './bearings.js'
 import { strata } from './strata.js'
 import { sectionPolicy, sectionMesh } from './section.js'
 import * as T from './vendor/three.js'
@@ -59,6 +61,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     mouse = new T.PointLight(0xffe8ad, 0, 5, 1.5),
     ray = new T.Raycaster()
   scene.add(pieces, sky, sun, fill, points, marks, mouse)
+  const paintHorizon = makeHorizon(scene)
   const dense = district(scene)
   const sectionDraw = sectionMesh(scene)
   let lastFocus = null
@@ -85,6 +88,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     browse = false,
     primaryEdit = false
   const keys = new Set()
+  const bearings = makeBearings(canvas, () => { dirty = true })
   const labels = document.getElementById('labels')
   const guide = new T.Group(),
     falling = new Map(),
@@ -652,6 +656,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   function clear() {
     tracker.clear()
     sectionDraw.clear()
+    bearings.clear()
     lastFocus = null
     fading.clear()
     liftDial?.show(null)
@@ -791,7 +796,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     sun.position.set(32 * Math.cos(t) * Math.sin(a), 32 * Math.sin(t), 32 * Math.cos(t) * Math.cos(a))
     sky.intensity = opt.work ? 2.5 : w.ambient * 1.92
     sun.color.set(w.sunColor)
-    sun.intensity = opt.work ? 1.65 : w.sun * 2.12
+    const moonlight = daylight(w) === 'night' ? 0.08 + 0.92 * (1 - Math.cos(lunarAngle(w))) / 2 : 1
+    sun.intensity = opt.work ? 1.65 : w.sun * 2.12 * moonlight
     fill.intensity = opt.work ? 0.45 : w.ambient * 0.52
     mouse.intensity = 0
     for (let l of lights(w, get).slice(
@@ -1284,6 +1290,11 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     let f = tracker.focus(w, nav, cam, opt, explicit)
     if (opt.cut && !explicit && opt.waterView === 'under') f = terrain.userData.diveTarget(f)
     lastFocus = { x: f.x, y: f.y, z: f.z }
+    const originalGrid = strata(opt.orientationWorld || w)
+    const environmentFocus = opt.floor == null ? f : { ...f, y: opt.floor }
+    const environment = environmentAt(w, originalGrid, environmentFocus, cam.position, opt, get)
+    paintHorizon(environment, w, sun)
+    canvas.dataset.environment = environment.kind
     const target = vec(f, f.cellId ? 0.02 : 0.35)
     const distance = cam.position.distanceTo(target)
     const r =
@@ -1452,6 +1463,9 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     prevFrame = ms
     if (dirty) {
       arrange()
+      const floorFocus = opt.floor == null ? nav.target : { ...lastFocus, y: opt.floor }
+      bearings.draw(opt.bearings, cam, strata(opt.orientationWorld || w), floorFocus, opt.floor,
+        itemsByID, cellsByID, (row) => cache.get(row.key)?.m.position)
       const overview = cam.position.distanceTo(nav.target) > 74 && w.items.length > 320
       if (!readDistance.hidden) {
         const v = project(readDistance.pos)

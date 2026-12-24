@@ -84,7 +84,7 @@ const blank = () => ({
   unit: 5,
   rev: 0,
 })
-const settings = ['ambient', 'sun', 'sunColor', 'azimuth', 'elevation', 'weather', 'fog', 'unit']
+const settings = ['ambient', 'sun', 'sunColor', 'azimuth', 'elevation', 'weather', 'fog', 'unit', 'skyTime', 'moonDay']
 const weather = ['clear', 'rain', 'storm', 'wind', 'snow', 'fog', 'lightning']
 const look = [
   'color',
@@ -1215,7 +1215,11 @@ export class Session {
       seen.add(bucket + ':' + id)
       if (bucket === 'settings') {
         if (!caps.build || !settings.includes(id) || src[id] !== old) return null
-        if (id === 'weather' || id === 'sunColor') {
+        if (id === 'skyTime') {
+          if (next != null && !['day','dusk','night'].includes(next)) return null
+        } else if (id === 'moonDay') {
+          if (next != null && (!Number.isInteger(next) || next < 1 || next > 30)) return null
+        } else if (id === 'weather' || id === 'sunColor') {
           if (
             !validName(next) ||
             (id === 'weather' &&
