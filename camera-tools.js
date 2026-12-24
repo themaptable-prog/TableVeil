@@ -1,30 +1,20 @@
 import { icon } from './icons.js'
-import { activeProfile, profileChoices, tapChoices } from './navigation.js'
+import { activeProfile, cameraControl, profileChoices, tapChoices } from './navigation.js'
 
 // The single key survives HUD rebuilds. The map's mode attribute drives
 // the icon even for a pin created by touch, a directory choice or a DM.
 export function cameraButton(c, moveFirst) {
-  const [glyph, label] =
-    {
-      quick: ['settings-2', 'Adjust'],
-      pin: ['pin', 'Pin'],
-      selection: ['focus', 'Focus'],
-      top: ['compass', 'Top'],
-      frame: ['frame', 'Frame'],
-      level: ['compass', 'Level'],
-      in: ['plus', 'In'],
-      out: ['minus', 'Out'],
-    }[c.tapAction] || (moveFirst ? ['camera', 'Move'] : ['eye', 'Look'])
-  const pinLabel = ['smart', 'cycle', 'pin', 'swap'].includes(c.tapAction)
-  const caption = tapChoices.find(([key]) => key === c.tapAction)?.[1] || 'Camera'
-  const cell = (type, name, text) =>
-    '<span class="' + type + '">' + icon(name, 19) + '<small>' + text + '</small></span>'
+  // A custom tap changes what the key does, never which mode it displays.
+  const action = tapChoices.find(([key]) => key === c.tapAction)?.[1] || 'Camera controls'
+  const cell = (type, control) =>
+    '<span class="' + type + '" title="Camera · ' + control.label + ' · ' + control.hint + '">' +
+    icon(control.icon, 20) + '<small>' + control.label + '</small></span>'
   return (
-    '<button type="button" class="camera-key icon" data-a="cameraKey" aria-haspopup="dialog" title="Camera · ' +
-    caption +
-    ' · Hold or right-click for controls"><span class="cam-sr">Camera · </span>' +
-    cell('pin-alt', glyph, label) +
-    cell('release-pin', pinLabel ? 'pin' : glyph, pinLabel ? (moveFirst ? 'Orbit' : 'Lens') : label) +
+    '<button type="button" class="camera-key icon" data-a="cameraKey" aria-haspopup="dialog" ' +
+    'aria-description="Tap for ' + action + '. Hold or right-click for camera controls.">' +
+    '<span class="cam-sr">Camera · </span>' +
+    cell('pin-alt', cameraControl(moveFirst)) +
+    cell('release-pin', cameraControl(moveFirst, true)) +
     '</button>'
   )
 }
@@ -135,19 +125,14 @@ export function cameraTools(c, moveFirst, ui, quick = false) {
     button('out', 'minus', 'Further') +
     btn(quick ? 'camera' : 'cameraQuick', 'settings-2', quick ? 'Full options' : 'Shortcuts', 'green') +
     '</div>'
+  const free = cameraControl(moveFirst)
+  const pinned = cameraControl(moveFirst, true)
   const state =
-    '<div class="cam-summary">' +
-    '<b class="pin-alt">' +
-    (moveFirst ? 'Move' : 'Look') +
-    ' first</b>' +
-    '<b class="release-pin">' +
-    (moveFirst ? 'Orbit' : 'Roll & zoom') +
-    ' first</b>' +
-    '<span>' +
-    label +
-    ' · ' +
-    (c.profile === 'auto' ? 'Auto' : 'Fixed') +
-    '</span></div>'
+    '<div class="cam-summary"><b class="pin-alt">' + free.label +
+    '</b><b class="release-pin">' + pinned.label +
+    '</b><span>' + label + ' · ' + (c.profile === 'auto' ? 'Auto' : 'Fixed') + '</span></div>' +
+    '<div class="pin-alt">' + hint(free.hint) + '</div>' +
+    '<div class="release-pin">' + hint(pinned.hint) + '</div>'
   const horizontal =
     select('nav.profile', 'Touch preset', profileChoices, c.profile) +
     slider(profile + 'Pan', label + ' · Pan ×') +
@@ -196,7 +181,7 @@ export function cameraTools(c, moveFirst, ui, quick = false) {
     actions +
     assignment +
     hint(
-      'Tap the camera key to use this action. Hold, right-click or press Shift + Enter for shortcuts. In Cycle, three taps switch between Move, Look and Orbit around the centre.',
+      'The right-hand icon shows the active camera mode. This setting only changes what a tap does. Hold, right-click or press Shift + Enter for shortcuts.',
     ) +
     sub('Horizontal touch rates') +
     horizontal +

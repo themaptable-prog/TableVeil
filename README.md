@@ -1,6 +1,6 @@
 # TableVeil
 
-**v2026.12.24.3** · 49 world templates · 2,794 catalogue entries · 22 building plans · 136 guided demonstrations
+**v2026.12.24.4** · 49 world templates · 2,794 catalogue entries · 22 building plans · 136 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice and rules. The optional Encounter organiser can track turn order.
 
@@ -82,33 +82,43 @@ Choose **Deep Mountain** on Home for a ready-made encounter. Follow the entrance
 
 ### Move the 3D camera
 
-One camera button on the right shows the active gesture. Tap it to swap **Move** and **Look**, or release a pin. Hold for about half a second, right-click or use **Shift + Enter** for shortcuts, sliders and **Full options**. Set **Camera tap** to **Move → Look → Orbit** to cycle, or choose a single action. [Practise the camera button](learn/#camera-key).
+**Read the camera button on the right.** The icon and label show the controls that are active now. The separate **Move** tab at the top is for pieces. Switching the camera leaves that tab alone.
+
+| Camera button | One finger on the touchscreen | Two fingers sliding together |
+| --- | --- | --- |
+| **Move** · four arrows | Travel sideways, forwards or backwards | Slide sideways to pan. Slide up or down to raise or lower the camera without tilting. |
+| **View** · eye | Pan or tilt from the same spot | Travel at the same height. |
+| **Orbit** · pin | Orbit the pin | Roll or zoom. |
+| **Lens** · pin | Roll or zoom | Orbit the pin. |
+
+By default, tap the camera button to switch between **Move** and **View** or release a pin. Hold it for half a second, right-click or press **Shift + Enter** for shortcuts, sliders and **Full options**. Set **Camera tap** to **Move → View → Orbit** to cycle, or assign a shortcut. Changing the tap action keeps the current mode visible. [Practise the camera button](learn/#camera-key).
 
 **Sideways sensitivity** has two saved touch presets. **Auto** uses device orientation. Pan and orbit start at 1.6× in portrait and 1.25× in landscape. Sideways travel starts at 1.15× and 1.10× respectively. Adjust each preset separately or fix one across orientations. Changing a menu, zoom or detail level leaves these rates alone.
 
 
 Start in **Free**. In **Move** or **Play**, tap or click a visible piece or surface to select it and pin the camera. Drag on empty space to orbit your selection. Hold for just over half a second to inspect it. Double-tap or double-click to return to free movement and restore the free lens. Building, moving selected pieces and aiming markers keep their own gestures. [Practise free and pinned movement](learn/#camera).
 
-| Input | Free | Pinned |
+| Other controls | Free camera | Pinned camera |
 | --- | --- | --- |
-| One finger, left mouse drag or trackpad click-drag | Move sideways or walk at the current height | Orbit sideways or vertically |
-| Two fingers sliding on the touchscreen | Pan left or right and raise or lower the camera | Roll sideways. Slide up to zoom in or down to zoom out. |
+| Left mouse drag or trackpad click-drag | Move travels. View pans and tilts. | Orbit circles the pin. Lens uses the secondary controls below. |
+| Right mouse drag or trackpad scroll | Move pans and tilts. View travels. | Orbit uses the secondary controls below. Lens circles the pin. |
 | Spread or pinch on touch or trackpad | Fly forwards or backwards along the viewing direction | Pinch is off |
-| Right mouse drag or trackpad scrolling | Pan and tilt | Left zooms in, right zooms out. Drag vertically to change height. |
 | Mouse wheel | Roll | Roll |
-| Three fingers, vertical drag on touch | Raise or lower the camera | No action |
+| Three fingers, vertical drag on touch | Raise or lower in Move only | No action |
 | Middle mouse drag, vertical | Raise or lower the camera | Raise or lower the camera |
 | **+ / −** | Fly forwards or backwards | Zoom in or out |
 
-**Fly and steer.** In free mode, slide both fingers diagonally while spreading them apart to fly forward, turn and change height together. Bring them closer to fly back. You can start with either motion, change direction or stop one motion without lifting your fingers. With **Swap controls** on, two fingers move across the ground while pinching still controls flight.
+When pinned, the secondary mouse drag adjusts zoom horizontally and camera height vertically. The secondary trackpad gesture rolls and zooms.
 
-**Change camera height.** In Move, slide two fingers up to rise and down to descend. The aim moves the same distance, keeping the angle steady. Trackpad scrolling still pans and tilts. To tilt on touch, tap Move for Look and drag one finger vertically. Hold the camera button and adjust **Camera height ×** under Touch movements. [Practise changing camera height](learn/#move-height).
+**Fly and steer.** In Move, slide both fingers diagonally while spreading them to fly forward, turn and change height together. Bring them closer to fly back. You can change direction or stop either motion without lifting your fingers. In View, two fingers travel across the ground while pinching still controls flight.
+
+**Change camera height.** With the four arrows visible, slide two fingers up to rise and down to descend. Keep the spacing between them steady. The aim moves the same distance, keeping the angle steady. To tilt, switch to the eye and drag one finger vertically. Hold the camera button and adjust **Camera height ×** under Touch movements. [Practise changing camera height](learn/#move-height).
 
 **Keyboard.** In free mode, use **WASD** to move and the arrow keys to look around. While pinned, both sets orbit. **E / Q** raise and lower the camera. **J / L** roll the view.
 
 **Trackpads.** Use **Menu → Display → Camera controls → Desktop input**. Try **Auto** first. Choose **Trackpad** if two-finger scrolling rolls the view, or **Mouse** if the wheel moves it. Use **Reverse scroll** if needed. Browsers provide pointer and scroll events, so one-finger movement needs a click-drag. Pinch depends on the browser and operating system passing that gesture to TableVeil. Hold the camera button and choose **Closer** or **Further** if pinch is unavailable. [Practise trackpad controls](learn/#swap).
 
-**Tuning.** Camera rates use input distance and speed. Opening a panel or changing the lens leaves the movement rates alone. Adjust base speeds in **Camera controls**. **Swap** exchanges the one- and two-finger drag actions and the left and right mouse buttons. The 2D world editor and model previews have their own controls.
+**Tuning.** Camera rates use input distance and speed. Opening a panel or changing the lens leaves the movement rates alone. Adjust base speeds in **Camera controls**. **Swap** switches between Move and View, or between Orbit and Lens while pinned. It also exchanges the left and right mouse buttons. The 2D world editor and model previews have their own controls.
 
 Hold the camera button and choose **Frame** to recover the view. Tap Layers on the right to cycle through Auto, Hide above and Off. The flag button hides or restores markers locally. These controls leave the character's actual sight unchanged.
 

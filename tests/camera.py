@@ -128,6 +128,13 @@ def run(browser):
     def reset(camera=legacy):
         js("v => check.view.setCam(v)", camera)
 
+    key = p.locator('#hud .camera-key')
+
+    def active(label):
+        assert key.locator("small:visible").all_inner_texts() == [label]
+        assert p.locator("#map").get_attribute("data-camera") == label
+        assert "Camera · " + label + "." in p.locator("#map").get_attribute("aria-label")
+
     def device(name):
         js("check.act('camera')")
         p.select_option('select[data-f="nav.device"]', name)
@@ -185,6 +192,7 @@ def run(browser):
 
     reset()
     free = dict(legacy, mode="free", lens=36, roll=0)
+    active("Move")
     check_pose(pose(), free)
     near(translation(drag(dx=50)), [3 * 1.15, 0, 0])
     reset()
@@ -218,12 +226,20 @@ def run(browser):
     lift_gain(1)
     near(translation(drag(dy=50, fingers=2)), [0, -0.5, 0])
     reset()
-    js("check.act('cameraKey')")
+    # Use the same visible key as a player, then check camera coordinates.
+    # The piece tool at the top stays on Move throughout this sequence.
+    key.tap()
+    active("View")
+    assert p.locator('#hud [data-a="mode:Move"].sel').is_visible()
     turned(drag(50, -50), free, 22 * 0.7 * 1.6 / 2, 22 * 0.49 / 2)
     reset()
     near(translation(drag(dy=-40, fingers=2)), [0, 0, -2.4])
-    js("check.act('cameraKey')")
-    print("Move height, Look tilt, swap, menu stability and saved height multiplier passed")
+    reset()
+    check_pose(drag(dy=-50, fingers=3), free)
+    key.tap()
+    active("Move")
+    near(translation(drag(dy=-50, fingers=2)), [0, 0.5, 0])
+    print("Visible Move and View keys, Move-only lift, View tilt, menu stability and saved height multiplier passed")
 
     # Both signals arrive in a single sample. Exercise both pinch directions
     # and cases where either the span or the midpoint moves farther.
@@ -250,6 +266,7 @@ def run(browser):
     p.touchscreen.tap(195, 422)
     pinned = pose()
     assert pinned["mode"] == "pin", pinned
+    active("Orbit")
     near(pinned["pos"], free["pos"])
     near(pinned["at"], free["at"], 0.06)
     touch("Start", [(145, 300)])
@@ -270,6 +287,7 @@ def run(browser):
         touch("End", [])
     released = pose()
     assert released["mode"] == "free", released
+    active("Move")
     near(released["lens"], 36)
     near(released["pos"], zoomed_orbit["pos"])
     near(list(angles(released)), list(angles(zoomed_orbit)))

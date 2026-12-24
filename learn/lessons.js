@@ -42,6 +42,10 @@ function step(type, label, help, effect, extras = {}) {
 }
 const press = (label, help, effect, ...alts) => step('button', label, help, effect, { alts })
 const pressIcon = (icon, ...args) => ({ ...press(...args), icon })
+const cameraSwitch = (current, help, status, ...alts) => ({
+  ...pressIcon(current === 'Move' ? 'move' : 'eye', current, help, status, ...alts),
+  cameraAfter: current === 'Move' ? 'View' : 'Move',
+})
 const tap = (label, from, help, effect) => step('tap', label, help, effect, { from })
 const drag = (label, from, to, help, effect, type = 'drag') => step(type, label, help, effect, { from, to })
 const slide = (label, from, to, max, help, effect, inc = 1, min = 0) =>
@@ -685,8 +689,8 @@ topic(
     flyIn({ range: 0.72, status: 'Free · Flight' }),
     press(
       'Swap',
-      'Hold the camera button and choose Swap to exchange the one- and two-finger drags and the left and right mouse buttons. Pinch and wheel actions stay the same.',
-      'One finger · Look',
+      'Hold the camera button and choose Swap to enter View. The eye shows that View is active. The mouse buttons switch too.',
+      'One finger · View',
       'Cutaway',
     ),
     drag(
@@ -936,22 +940,20 @@ topic(
   'camera',
   'brook',
   [
-    press(
+    cameraSwitch(
       'Move',
-      'Tap the camera key to switch from Move to Look. The label follows the active gesture.',
-      { status: 'Look · One finger' },
+      'Four arrows mean Move is active. Tap this camera button on the right to enter View. The Move tab at the top controls pieces.',
+      'View · One finger to look',
       'Cutaway',
     ),
     drag(
       'Look right',
       'screen',
       'screenRight',
-      'Drag with one finger. You can still steer diagonally with two fingers and pinch in Move.',
-      { angleCam: 0.95, status: 'Look first' },
+      'The eye means View is active. Drag with one finger to turn. Two fingers travel at the same height.',
+      { angleCam: 0.95, status: 'View · Pan' },
     ),
-    press('Look', 'Tap again to return to movement. The default tap also releases a pin.', {
-      status: 'Move first',
-    }),
+    cameraSwitch('View', 'Tap the eye to return to Move. The button changes to four arrows.', 'Move · One finger to travel'),
     press(
       'Hold camera',
       'Hold the camera button for shortcuts. On desktop, right-click it or use Shift + Enter.',
@@ -984,8 +986,8 @@ topic(
     ),
     press(
       'Full options',
-      'Open the complete camera settings. Choose Cycle for Move, Look and Orbit on successive taps.',
-      panel('Camera tap', 'Cycle · Move, Look, Orbit', 'Personal controls', 'settings-2'),
+      'Open the complete camera settings. Choose Cycle for Move, View and Orbit on successive taps.',
+      panel('Camera tap', 'Cycle · Move, View, Orbit', 'Personal controls', 'settings-2'),
     ),
   ],
   { perspective: true },
@@ -1020,21 +1022,19 @@ topic(
       'Rise in Move',
       'screen',
       'screenUp',
-      'With Move showing, slide two fingers up on the touchscreen. The camera and its aim rise together.',
+      'Check for the four arrows on the right. Slide two fingers up together. The camera and its aim rise without tilting.',
       { panY: 1.65, status: 'Move · Rise' },
-      'orbit',
+      'lift',
     ),
-    press('Move', 'Tap the camera button to switch to Look.', { status: 'Look · One finger' }),
+    cameraSwitch('Move', 'Tap the four arrows to enter View. The eye appears.', 'View · One finger to look'),
     drag(
-      'Tilt down',
+      'Tilt the camera',
       'screen',
       'screenUp',
-      'Drag one finger vertically to tilt. Switch back to Move to adjust height with two fingers.',
-      { pitch: 1.04, status: 'Look · Tilt' },
+      'In View, drag one finger vertically to tilt from the same spot. Two fingers travel across the ground.',
+      { pitch: 1.04, status: 'View · Tilt' },
     ),
-    press('Look', 'Return to Move. Hold the camera button to change Camera height × under Touch movements.', {
-      status: 'Move · Two fingers for height',
-    }),
+    cameraSwitch('View', 'Tap the eye to return to Move. Slide two fingers down together to descend.', 'Move · Two fingers for height'),
   ],
   { perspective: true },
 )
@@ -2365,7 +2365,7 @@ topic(
       'Look into the gap',
       'screen',
       'screenRight',
-      'Use Look and drag one finger, or right-drag with the mouse. Look between the slab and the original floor.',
+      'In View, drag one finger or the left mouse button. Look between the slab and the original floor.',
       { pitch: 0.18, angleCam: 1.21, status: '1.5 grids clear' },
       'orbit',
     ),
@@ -3826,10 +3826,10 @@ topic(
       'orbit',
     ),
     flyIn({ zoom: 0.78, status: 'Free · Flight' }),
-    press(
-      'Swap camera controls',
-      'Tap Move on the camera button to switch one-finger and two-finger controls. Mouse buttons switch too.',
-      'One finger · Look',
+    cameraSwitch(
+      'Move',
+      'Tap the four arrows on the right to enter View. The eye appears. Mouse buttons switch too.',
+      'One finger · View',
     ),
     press(
       'Toggle markers',

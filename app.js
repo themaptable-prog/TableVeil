@@ -190,8 +190,7 @@ let mode = 'Move',
   family = '',
   page = 0,
   who = null
-let pan = true,
-  live = true,
+let live = true,
   undo = [],
   redo = [],
   draftUndo = [],
@@ -297,8 +296,11 @@ const view = createView(
     hover: traceTarget,
   },
 )
-pan = opts.panFirst !== false
-view.pan(pan)
+// Keep the old preference key so an upgrade preserves the camera controls.
+function setCameraControls(moveFirst) {
+  view.moveFirst = opts.panFirst = moveFirst
+}
+setCameraControls(opts.panFirst !== false)
 opts.camera = view.navigation(opts.camera)
 const session = new Session(registry, {
   world: () => local,
@@ -801,7 +803,7 @@ function frozenHud() {
     ib('backstage', 'house', 'Home') +
     '</div>' +
     '<div class="rightbar float">' +
-    cameraButton(opts.camera, pan) +
+    cameraButton(opts.camera, view.moveFirst) +
     layerButton() +
     waterAction() +
     ib('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Toggle markers', tag(!opts.showMarkers)) +
@@ -3688,7 +3690,7 @@ function updateHud() {
             ) +
             layerButton() +
             waterAction() +
-            cameraButton(opts.camera, pan) +
+            cameraButton(opts.camera, view.moveFirst) +
             '<a href="./learn/?role=table" target="_blank" rel="noopener" class="icon" aria-label="Table walkthrough">' +
             I('circle-play') +
             '</a></div>'
@@ -3786,7 +3788,7 @@ function updateHud() {
       ib('settings', 'settings-2', 'View settings') +
       '</div>' +
       '<div class="rightbar float">' +
-      cameraButton(opts.camera, pan) +
+      cameraButton(opts.camera, view.moveFirst) +
       sep +
       coverShortcut() +
       layerButton() +
@@ -4225,12 +4227,11 @@ function cameraAction(action) {
   if (action === 'cycle') {
     if (pinned) {
       view.release()
-      if (!pan) action = 'swap'
+      if (!view.moveFirst) action = 'swap'
       else return
-    } else if (!pan) {
-      // Orbit on one finger after Look, irrespective of the previous swap.
-      opts.panFirst = pan = true
-      view.pan(pan)
+    } else if (!view.moveFirst) {
+      // Orbit on one finger after View, irrespective of the previous swap.
+      setCameraControls(true)
       prefs()
       updateHud()
       action = 'pin'
@@ -4238,19 +4239,10 @@ function cameraAction(action) {
   }
   if (action === 'quick') return openSheet('cameraQuick')
   if (action === 'swap') {
-    opts.panFirst = pan = !pan
-    view.pan(pan)
+    setCameraControls(!view.moveFirst)
     prefs()
     if (!cameraSheet()) {
-      const label =
-        $('map').dataset.mode === 'pin'
-          ? pan
-            ? 'Drag to orbit'
-            : 'Drag to roll and zoom'
-          : pan
-            ? 'Drag to move'
-            : 'Drag to look'
-      note(label + ' · Hold camera for controls')
+      note(view.control.toast)
       const toast = notice
       setTimeout(() => {
         if (notice === toast) $('notice').textContent = ''
@@ -4285,17 +4277,18 @@ function cameraPanel() {
   const speed = (key, label, min = 0.1, max = 3, step = 0.05) =>
     range('nav.' + key, label, c[key], min, max, step)
   const picked = activePick && !display && role() !== 'table' && !locked
-  const one = pan ? 'One finger' : 'Two fingers',
-    two = pan ? 'Two fingers' : 'One finger'
-  const left = pan ? 'Left' : 'Right',
-    right = pan ? 'Right' : 'Left'
+  const { moveFirst } = view
+  const one = moveFirst ? 'One finger' : 'Two fingers',
+    two = moveFirst ? 'Two fingers' : 'One finger'
+  const left = moveFirst ? 'Left' : 'Right',
+    right = moveFirst ? 'Right' : 'Left'
   return (
     (picked
       ? sub('Selection') +
         hint(pickText()) +
         (canInteract() && mode === 'Play' && ownHero() ? row(btn('markLast', 'map-pin', 'Mark here')) : '')
       : '') +
-    cameraTools(c, pan, cameraUI) +
+    cameraTools(c, moveFirst, cameraUI) +
     hint(
       'Tap a surface or piece to pin it. Double-tap to release and reset the lens. Hold a piece for selection controls. Hold the camera key for quick controls, even while building or aiming.',
     ) +
@@ -4338,10 +4331,7 @@ function cameraPanel() {
     ) +
     sub('Phone and trackpad') +
     hint(
-      (pan
-        ? 'Move · Drag one finger to travel. On the touchscreen, slide two fingers sideways to pan or vertically to raise and lower the camera.'
-        : 'Look · Drag one finger to pan and tilt. Drag two fingers to travel across the ground.') +
-        ' Pinch or spread as you slide to fly at the same time. Three fingers always adjust height in free view. In Move, trackpad scrolling pans and tilts.',
+      'In Move, slide two fingers up or down to change height. Three fingers also work in Move. In View, one finger tilts and two fingers travel at a fixed height. Pinch to fly in either mode. Trackpad scrolling pans and tilts in Move and travels in View.',
     ) +
     hint(
       'Pinned · ' +
@@ -4461,7 +4451,7 @@ function contents(s) {
         guideLink() +
           sub('Explore') +
           hint(
-            'In Move, drag to travel. Slide two fingers sideways to pan and up or down to change camera height. Pinch to fly. Tap Move to switch to Look, then drag one finger to pan and tilt. Tap a piece or surface to pin it, then drag to orbit. Double-tap to release. Use the mouse wheel to roll. Hold the camera button to adjust speeds.',
+            'Check the camera icon on the right. Four arrows mean Move. Drag one finger to travel and slide two fingers to pan or change height. The eye means View. Drag one finger to pan and tilt, or two fingers to travel. Pinch to fly. Tap a piece or surface to pin it. Double-tap to release. Hold the camera button for controls.',
           ) +
           sub('Build') +
           hint(
@@ -4554,7 +4544,7 @@ function contents(s) {
           arenas.map(([n, m, t], idx) => full('arena:' + idx, 'mountain', n, t)).join(''),
       ]
     case 'cameraQuick':
-      return ['Camera', cameraTools(opts.camera, pan, cameraUI, true)]
+      return ['Camera', cameraTools(opts.camera, view.moveFirst, cameraUI, true)]
     case 'camera':
       return ['Camera controls', cameraPanel()]
     case 'cutSettings':
@@ -4607,11 +4597,7 @@ function contents(s) {
             btn('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Markers', tag(opts.showMarkers)),
             btn('reducedMotion', 'wind', 'Still effects', tag(opts.reducedMotion)),
           ]) +
-          hint(
-            pan
-              ? 'Drag to move. Slide two fingers sideways to pan or vertically to change height. Right-drag to look. Tap to pin, then drag to orbit.'
-              : 'Swapped. Drag to look. Two fingers or right-drag to move. Tap to pin, then use two fingers or right-drag to orbit.',
-          ) +
+          hint('Camera · ' + view.control.label + '. ' + view.control.hint) +
           (dm()
             ? sub('Highlight') +
               grid(
@@ -6054,8 +6040,7 @@ async function act(code) {
       if (a === 'cameraLevel') return view.level()
       if (a === 'cameraReset' || a === 'cameraReverse') {
         if (a === 'cameraReset') {
-          opts.panFirst = pan = true
-          view.pan(pan)
+          setCameraControls(true)
           opts.camera = view.navigation(null)
           view.level()
           view.release()
@@ -6082,9 +6067,7 @@ async function act(code) {
     !session.blackout
   ) {
     if (a === 'pan') {
-      pan = !pan
-      opts.panFirst = pan
-      view.pan(pan)
+      setCameraControls(!view.moveFirst)
     } else {
       const key = a === 'cut' ? 'cut' : 'showMarkers'
       opts[key] = !opts[key]
@@ -6154,8 +6137,7 @@ async function act(code) {
     if (['in', 'out'].includes(a)) return view.zoom(a === 'in' ? 0.8 : 1.25)
     if (['top', 'home'].includes(a)) return frameLocal(a === 'top')
     if (a === 'pan') {
-      opts.panFirst = pan = !pan
-      view.pan(pan)
+      setCameraControls(!view.moveFirst)
     } else if (a === 'cut') opts.cut = !opts.cut
     else if (a === 'markersVisible') opts.showMarkers = !opts.showMarkers
     else return
@@ -6467,10 +6449,8 @@ async function act(code) {
     case 'out':
       return view.zoom(a === 'in' ? 0.8 : 1.25)
     case 'pan':
-      pan = !pan
-      opts.panFirst = pan
+      setCameraControls(!view.moveFirst)
       prefs()
-      view.pan(pan)
       return reopen()
     case 'grid':
       opts.grid = opts.grid > 0 ? 0 : 0.27

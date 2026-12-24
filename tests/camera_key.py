@@ -1,6 +1,8 @@
 """Camera key, input profiles and new shortcuts on touch and desktop."""
 
 import os
+import re
+from playwright.sync_api import expect
 from camera import seam, legacy, near
 from testbase import launch, load, sync_playwright
 
@@ -30,6 +32,27 @@ def run(browser):
 
     def tap(action):
         p.locator(f'button[data-a="{action}"]:visible').first.tap()
+
+    def current(name):
+        # All three signals must describe the active state, even when the
+        # user assigns a different shortcut to tapping the camera key.
+        assert key.locator("small:visible").all_inner_texts() == [name]
+        expect(key).to_have_accessible_name(
+            re.compile(rf"^(?:Camera(?: mode)?\W+)?{name}\b", re.I)
+        )
+        expected_mode = "pin" if name in ("Orbit", "Lens") else "free"
+        assert js("check.view.snap().mode") == expected_mode
+        glyph = {"Move": "move", "View": "eye"}.get(name)
+        if glyph:
+            assert key.locator("svg:visible").evaluate(
+                """async (svg, glyph) => {
+                    const {icon} = await import('./icons.js')
+                    const expected = document.createElement('div')
+                    expected.innerHTML = icon(glyph)
+                    return svg.innerHTML === expected.firstElementChild.innerHTML
+                }""",
+                glyph,
+            ), name
 
     def shot(name):
         if os.getenv("SHOTS"):
@@ -89,26 +112,26 @@ def run(browser):
         (390, 844),
     ]:
         check_layout(*size)
-    assert key.locator("span:visible:not(.cam-sr)").inner_text().strip() == "Move"
+    current("Move")
     key.tap()
-    assert key.locator("span:visible:not(.cam-sr)").inner_text().strip() == "Look"
+    current("View")
     key.tap()
-    assert key.locator("span:visible:not(.cam-sr)").inner_text().strip() == "Move"
+    current("Move")
     controls()
-    assert p.locator(".cam-summary").inner_text().startswith("Move first")
+    assert p.locator(".cam-summary").inner_text().startswith("Move")
     tap("camDo:pin")
-    assert key.locator("span:visible:not(.cam-sr)").inner_text().strip() == "Orbit"
-    assert js("check.view.snap().mode==='pin'")
+    current("Orbit")
     shot("pinned")
     key.tap()
-    assert js("check.view.snap().mode==='free'")
+    current("Move")
     print(
-        "The camera key toggles Move and Look, opens on hold, centres and releases a pin."
+        "The camera key toggles Move and View, opens on hold, centres and releases a pin."
     )
     key.click(button="right")
     tap("camDo:swap")
-    assert p.locator(".cam-summary").inner_text().startswith("Look first")
+    assert p.locator(".cam-summary").inner_text().startswith("View")
     tap("camDo:swap")
+    assert p.locator(".cam-summary").inner_text().startswith("Move")
     p.select_option('[data-f="nav.profile"]', "landscape")
     p.locator('[data-f="nav.landscapePan"]').fill("2.1")
     p.select_option('[data-f="nav.profile"]', "portrait")
@@ -127,12 +150,9 @@ def run(browser):
     shot("full")
     p.select_option('[data-f="nav.tapAction"]', "cycle")
     tap("close")
-    for name in ["Look", "Orbit", "Move"]:
+    for name in ["View", "Orbit", "Move"]:
         key.tap()
-        assert key.locator("span:visible:not(.cam-sr)").inner_text().strip() == name, (
-            name,
-            key.locator("span:visible:not(.cam-sr)").inner_text(),
-        )
+        current(name)
     print(
         "Auto orientation, independent profiles, right-click, full options and user-defined cycle passed."
     )
@@ -155,9 +175,29 @@ def run(browser):
         and c["portraitOrbit"] == 2.4
         and c["landscapePan"] == 2.1
     )
+    assignment = p.locator('select[data-f="nav.tapAction"]')
+    for action in ("quick", "selection", "top", "frame", "level", "in", "out", "pin"):
+        key.click(button="right")
+        assignment.select_option(action)
+        tap("close")
+        current("Move")
+    key.tap()
+    current("Orbit")
+    key.tap()
+    current("Move")
+    controls()
+    tap("camDo:swap")
+    tap("close")
+    current("View")
+    key.tap()
+    current("Lens")
+    key.tap()
+    current("View")
     p.reload()
     p.locator('#lobby [data-a="continue"]').tap()
     key.wait_for()
+    current("View")
+    assert js("check.view.navigation().tapAction==='pin'")
     assert js(
         "check.view.navigation().portraitOrbit===2.4 && check.view.navigation().landscapePan===2.1"
     )

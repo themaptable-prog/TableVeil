@@ -267,10 +267,21 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     clearTimeout(pinTimer)
     keys.clear()
   }
+  function describeControls() {
+    const { label, hint } = nav.control
+    if (canvas.dataset.camera === label) return
+    canvas.dataset.camera = label
+    canvas.setAttribute(
+      'aria-label',
+      '3D battle map. Camera · ' + label + '. ' + hint +
+        (nav.mode === 'pin' ? ' Double-tap to release.' : ' Pinch to fly. Tap to pin.') + ' Wheel rolls.',
+    )
+  }
   function changed(notify = true) {
     arranged = false
     dirty = true
     canvas.dataset.mode = nav.mode
+    describeControls()
     if (notify) {
       interactions = 0
       sendCam(snap())
@@ -444,8 +455,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     )
     return p ? { x: Math.round(p.x), z: Math.round(p.z), y: p.y, point: p, face: 'top' } : null
   }
-  let panning = true,
-    capturing = null,
+  let capturing = null,
     hoverEvent = null,
     hoverFrame = 0,
     aimStart = null,
@@ -584,10 +594,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       cancel()
     },
     onInput: (message) => {
-      let { source } = message
-      if (primaryEdit && ['left', 'one', 'ctrl', 'shift', 'alt'].includes(source)) return
-      if (!panning) source = { one: 'two', two: 'one', left: 'right', right: 'left' }[source] || source
-      if (nav.input({ ...message, source, physical: message.source })) {
+      if (primaryEdit && ['left', 'one', 'ctrl', 'shift', 'alt'].includes(message.source)) return
+      if (nav.input(message)) {
         clearTimeout(pinTimer)
         framed = false
       }
@@ -1565,17 +1573,17 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       terrain?.userData.setGrid?.(v)
       dirty = true
     },
-    pan(v) {
-      canvas.setAttribute(
-        'aria-label',
-        '3D battle map. ' +
-          (v
-            ? 'Drag to move. Slide two fingers sideways to pan or vertically to change height. Right-drag to look.'
-            : 'Drag to look. Two fingers or right-drag to move.') +
-          ' Tap to pin, double-tap to release. Wheel rolls.',
-      )
-      if (panning !== v) settle()
-      panning = v
+    get control() {
+      return nav.control
+    },
+    get moveFirst() {
+      return nav.moveFirst
+    },
+    set moveFirst(value) {
+      if (nav.moveFirst === value) return
+      settle()
+      nav.moveFirst = value
+      describeControls()
     },
     shot() {
       arrange()

@@ -150,6 +150,19 @@ with sync_playwright() as pw:
     assert page.inner_text("#status") != "Free · Fly and steer"
     steer(28, -28, 23)
     status("Free · Fly and steer")
+    practise("move-height", 0)
+    start = page.locator("#start").bounding_box()
+    end = page.locator("#destination").bounding_box()
+    x = start["x"] + start["width"] / 2 + 30
+    y = start["y"] + start["height"] / 2
+    steer(0, end["y"] - start["y"], 0)
+    status("Move · Rise")
+    for index, before, after in [(1, "Move", "View"), (3, "View", "Move")]:
+        page.locator("#scrub button").nth(index).tap()
+        button = page.locator("#sim .lit")
+        assert button.inner_text() == before
+        button.tap()
+        assert button.inner_text() == after
     touch.detach()
     practise("drag-mode", 0)
     drag_trail()
