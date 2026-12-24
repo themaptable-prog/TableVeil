@@ -13,7 +13,7 @@ with sync_playwright() as pw:
     ctx=b.new_context(viewport={"width":390,"height":844},device_scale_factor=.55,is_mobile=True,has_touch=True,service_workers='block')
     ctx.route('**/*',serve)
     p=load(ctx)
-    p.set_default_timeout(30000)
+    p.set_default_timeout(12000)
     errors=[]
     p.on('pageerror',lambda e: errors.append(e.stack))
     js=p.evaluate
@@ -55,8 +55,7 @@ with sync_playwright() as pw:
       check(actorOpacity(model,ray,false,cutDefaults)===1,'No fade behind focus')
     }""")
     js('cutQA.lookAtPiece(cutQA.world.items.find(i=>i.id==="dm-guardian"))')
-    p.locator('#hud .layer-key').click(button='right')
-    p.tap('[data-a="depth:advanced"]')
+    p.tap('#hud [data-a=cutSettings]')
     p.tap('[data-a="depth:slice"]')
     assert js('cutQA.level===-4'),js('cutQA.level')
     p.select_option('[data-f=cutScope]','world')
@@ -67,16 +66,14 @@ with sync_playwright() as pw:
     assert js('cutQA.level > -4')
     rail.locator('[data-a=lowerfloor]').tap()
     assert js('cutQA.level === -4')
-    p.locator('#hud .layer-key').click(button='right')
-    p.tap('[data-a="depth:advanced"]')
+    rail.locator('[data-a=cutSettings]').tap()
     p.tap('[data-a="depth:layer"]')
     assert js('cutQA.view.stats().tiles<cutQA.world.cells.length')
     p.tap('[data-a="depth:auto"]')
     p.tap('#panel [data-a=close]')
     assert not rail.is_visible() and js('cutQA.level===null')
     p.tap('[data-a="mode:Play"]')
-    p.locator('#hud .layer-key').click(button='right')
-    p.tap('[data-a="depth:advanced"]')
+    p.tap('#hud [data-a=cutSettings]')
     assert p.locator('[data-a="depth:slice"]').count()==0
     assert not errors,errors
     b.close()

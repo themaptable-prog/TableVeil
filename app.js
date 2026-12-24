@@ -1,4 +1,3 @@
-import { floorsFor, nearestFloor, roomHeight, hideAbove } from './floors.js'
 import { Organiser } from './organiser.js'
 import { captureSightings } from './encounter.js'
 import { cutDefaults, layerStops, sliceWorld, strata } from './strata.js'
@@ -190,7 +189,8 @@ let mode = 'Move',
   family = '',
   page = 0,
   who = null
-let live = true,
+let pan = true,
+  live = true,
   undo = [],
   redo = [],
   draftUndo = [],
@@ -296,11 +296,8 @@ const view = createView(
     hover: traceTarget,
   },
 )
-// Keep the old preference key so an upgrade preserves the camera controls.
-function setCameraControls(moveFirst) {
-  view.moveFirst = opts.panFirst = moveFirst
-}
-setCameraControls(opts.panFirst !== false)
+pan = opts.panFirst !== false
+view.pan(pan)
 opts.camera = view.navigation(opts.camera)
 const session = new Session(registry, {
   world: () => local,
@@ -421,10 +418,7 @@ function drawLobby() {
 }
 function stageVisible(state) {
   if (state) organiser.reset()
-  if (state) {
-    clearDepth()
-    floorPeek.hidden = depthRail.hidden = true
-  }
+  if (state) depthRail.hidden = true
   onStage = state
   $('app').classList.toggle('on-stage', state)
   lobby.hidden = !state
@@ -803,8 +797,8 @@ function frozenHud() {
     ib('backstage', 'house', 'Home') +
     '</div>' +
     '<div class="rightbar float">' +
-    cameraButton(opts.camera, view.moveFirst) +
-    layerButton() +
+    cameraButton(opts.camera, pan) +
+    ib('cut', 'layers', 'Toggle cutaway', tag(opts.cut)) +
     waterAction() +
     ib('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Toggle markers', tag(!opts.showMarkers)) +
     '</div>' +
@@ -1122,7 +1116,7 @@ function selectBlockLayers(rows) {
   face = target.openTop ? (target.openBottom ? 'n' : 'bottom') : 'top'
   if (directions[face]) edge = face
   rememberPick({ cell: target, face, y: target.y })
-  if (!cuttingAbove && viewFloor !== null && rows.some((c) => c.y > viewFloor + 0.1)) {
+  if (viewFloor !== null && rows.some((c) => c.y > viewFloor + 0.1)) {
     viewFloor = null
     refresh()
   } else markAndShow()
@@ -2414,114 +2408,63 @@ const pointerActions = {
   },
 }
 const areaFactor = (v) => Math.max(1, Math.min(16, Math.round(Number(v)) || 4))
-// Layer settings only operate on the current seat's projection.
-let railDrag = null,
-  cutPoint = null,
+// Camera-only state deliberately lives outside the world, party and save.
+let cutPoint = null,
   cutFollow = '',
   cutScope = 'local',
   cutSolo = false,
   cutSnap = true,
-  cutLock = null,
-  cuttingAbove = false,
-  allAbove = false,
-  foldedRail = false,
-  cutFrame = 0,
-  depthOwner = '',
-  valueTimer = 0
+  cutLock = null
 const cutDM = () => mayEdit() && dm() && mode !== 'Play'
 const cutLocal = () => !onStage && !display && !locked && !(role() === 'table' && session.blackout)
-const cutScene = () => (cuttingAbove ? cutLocal() : cutDM()) && opts.cut && viewFloor !== null
-const depthName = () =>
-  !opts.cut ? 'off' : cutScene() ? (cuttingAbove ? 'above' : cutSolo ? 'layer' : 'slice') : opts.cutMode
-const layerNames = {
-  auto: 'Auto',
-  surface: 'Surface',
-  above: 'Hide above',
-  layer: 'Isolate',
-  slice: 'Slice',
-  off: 'Off',
-}
-const floorLabel = (n) => (n > 0 ? '+' + num(n) : String(num(n)).replace('-', '−'))
-const cutSheet = () => ['cutSettings', 'cutAdvanced', 'floorEntry'].includes(sheet)
-const lockedDepth = () => cutLock && cuttingAbove
+const cutScene = () => cutDM() && opts.cut && viewFloor !== null
 function cutOrigin() {
-  const cam = view.cutFocus?.(),
-    [x, y, z] = view.snap().at
-  return cutLock || ($('map').dataset.mode === 'pin' && cam) || coverFocus(shown) || cam || { x, y, z }
+  const [x, y, z] = view.snap().at
+  return cutLock || coverFocus(shown) || { x, y, z }
 }
 function cutSteps() {
-  if (cuttingAbove) return floorsFor(shown)
   return layerStops(shown, cutPoint || cutOrigin(), cutScope, cutRadius(opts.cutArea))
 }
 function clearDepth() {
-  if (cutFrame) cancelAnimationFrame(cutFrame)
-  clearTimeout(valueTimer)
-  cutFrame = valueTimer = 0
-  railDrag = null
   cutPoint = cutLock = null
   cutFollow = ''
-  cuttingAbove = allAbove = cutSolo = foldedRail = false
+  cutSolo = false
   viewFloor = null
 }
-function startDepth(solo = false, above = false) {
-  if (!cutLocal() || (!above && !cutDM())) return
-  const p = cutScene() ? { ...(cutPoint || cutOrigin()), y: viewFloor } : cutOrigin()
-  clearDepth()
-  cutPoint = pos(p)
+function startDepth(solo = false) {
+  if (!cutDM()) return
+  const p = cutOrigin()
+  cutPoint = { ...pos(p) }
   opts.cut = true
   cutSolo = solo
-  cuttingAbove = above
+  cutLock = null
   const room = strata(shown).find(p, true)
-  const floor = room?.lo ?? p.y
-  if (above) {
-    const stops = cutSteps()
-    if (!stops.length) {
-      clearDepth()
-      opts.cutMode = 'auto'
-      return note('No visible floor to select.')
-    }
-    const y = roomHeight(shown, p) ?? floor
-    viewFloor = nearestFloor(stops, y).y
-  } else viewFloor = floor
-}
-function chooseRoom(i) {
-  cutPoint = pos(i)
-  const floor = roomHeight(shown, i) ?? i.y
-  if (cuttingAbove) {
-    allAbove = false
-    viewFloor = nearestFloor(cutSteps(), floor)?.y ?? floor
-  } else viewFloor = cutSolo ? floor : Math.max(i.y, floor)
+  viewFloor = room?.lo ?? p.y
 }
 function revealLayer(i) {
-  if (!i || !cutLocal() || (!cutLock && !cutScene() && !cutFollow) || lockedDepth()) return
+  if (!cutDM() || !i) return
+  if (!cutLock && !cutScene() && !cutFollow) return
   if (cutLock && !cutScene()) {
     cutLock = pos(i)
     refresh()
     return
   }
-  if (!cutScene()) return
   cutLock = null
+  cutPoint = pos(i)
   cutFollow = ''
-  chooseRoom(i)
+  viewFloor = strata(rendered).find(i, true)?.lo ?? i.y
+  if (!cutSolo) viewFloor = Math.max(i.y, viewFloor)
   refresh()
 }
 function depthMap(map) {
   if (!cutScene()) return map
   if (cutFollow) {
     const i = shown.items.find((i) => i.id === cutFollow)
-    if (i) chooseRoom(i)
-    else cutFollow = ''
-  }
-  if (cuttingAbove) {
-    const stops = cutSteps()
-    if (!stops.length) {
-      clearDepth()
-      return map
-    }
-    // Changing a seat, travelling, or losing sight can't retain a private
-    // elevation as an option in the public slider.
-    if (!cutDM()) viewFloor = nearestFloor(stops, viewFloor).y
-    return allAbove ? map : hideAbove(map, viewFloor, new Set(layers.forced))
+    if (i) {
+      cutPoint = pos(i)
+      const floor = strata(shown).find(i, true)?.lo ?? i.y
+      viewFloor = cutSolo ? floor : Math.max(i.y, floor)
+    } else cutFollow = ''
   }
   return sliceWorld(map, cutPoint || cutOrigin(), {
     mode: cutSolo ? 'layer' : 'slice',
@@ -2531,172 +2474,77 @@ function depthMap(map) {
     forced: new Set(layers.forced),
   })
 }
-function depthSetting() {
-  const stops = cutSteps()
-  const snapped = (cutSnap || cuttingAbove) && !!stops.length
-  const lo = stops[0]?.y ?? viewFloor,
-    hi = stops.at(-1)?.y ?? viewFloor
-  const value = allAbove ? stops.length : snapped ? stops.indexOf(nearestFloor(stops, viewFloor)) : viewFloor
-  const spec = snapped
-    ? [0, Math.max(1, stops.length - (cuttingAbove ? 0 : 1)), 1]
-    : [Math.min(lo - 1, viewFloor), Math.max(hi + 2, viewFloor), 0.125]
-  return { value, spec, stops, snapped }
-}
-function depthControl(rail = false) {
+function depthControl() {
   if (!cutScene()) return ''
-  const { value, spec } = depthSetting()
-  const text = allAbove ? 'All' : floorLabel(viewFloor)
-  const label = layerNames[depthName()]
-  const valueButton = rail
-    ? '<button type="button" class="depth-label" data-a="depth:value" title="Set height · Double-tap for Auto" aria-label="Floor ' +
-      text +
-      ' · double-tap for Auto">' +
-      text +
-      '</button>'
-    : ''
+  const stops = cutSteps()
+  const snapped = cutSnap && stops.length > 0
+  let lo = stops[0]?.y ?? viewFloor,
+    hi = stops.at(-1)?.y ?? viewFloor
+  const value = snapped
+    ? stops.reduce((i, s, j) => (Math.abs(s.y - viewFloor) < Math.abs(stops[i].y - viewFloor) ? j : i), 0)
+    : viewFloor
+  const spec = snapped
+    ? [0, Math.max(1, stops.length - 1), 1]
+    : [Math.min(lo - 1, viewFloor), Math.max(hi + 2, viewFloor), 0.125]
   return (
     '<div class="cut-slider">' +
-    valueButton +
-    range('cutDepth', label, value, ...spec)
-      .replace('<output>' + num(value) + '</output>', '<output>' + text + '</output>')
-      .replace('type="range"', 'type="range" aria-label="' + label + '" aria-valuetext="' + text + '"') +
-    '</div>'
-  )
-}
-function findFloor() {
-  if (!cutScene() || !cuttingAbove || allAbove) return
-  const [x, , z] = view.snap().at
-  const stop = nearestFloor(cutSteps(), viewFloor)
-  if (!stop) return
-  let best = null,
-    distance = Infinity
-  for (const { c } of stop.tiles.values()) {
-    const d = (x - c.x) ** 2 + (z - c.z) ** 2
-    if (d < distance) {
-      best = c
-      distance = d
-    }
-  }
-  if (!best) return
-  cutPoint = { x: best.x, y: stop.y, z: best.z }
-  if (cutLock) cutLock = { ...cutPoint }
-  if (sheet) closeSheet()
-  view.look(cutPoint, Math.max(8, Math.min(20, Math.sqrt(stop.tiles.size) * 1.25)), true)
-  refresh()
-}
-function layerButton() {
-  const mode = depthName(),
-    manual = cutScene()
-  const title =
-    'Layers · ' +
-    layerNames[mode] +
-    (manual ? ' ' + (allAbove ? 'All' : floorLabel(viewFloor)) : '') +
-    ' · Hold for controls'
-  const caption = manual
-    ? allAbove
-      ? 'All'
-      : floorLabel(viewFloor)
-    : mode === 'surface'
-      ? 'Top'
-      : layerNames[mode]
-  return (
-    '<button type="button" aria-haspopup="dialog" data-a="layerKey" class="layer-key icon ' +
-    (manual ? 'on' : opts.cut ? 'auto' : '') +
-    '" title="' +
-    title +
-    '" aria-label="' +
-    title +
-    '"><span>' +
-    I('layers', 18) +
-    '<small>' +
-    esc(caption) +
-    '</small></span></button>'
-  )
-}
-const cutChoice = (name, label) => btn('depth:' + name, 'layers', label, tag(depthName() === name))
-const avatarForCut = () =>
-  shown.items.find((i) => i.id === (activePick?.itemId || selected || session.assigned || organiser.chosen))
-const cutB = (key, icon, label) => btn('depth:' + key, icon, label, tag(opts[key]))
-function cutPanel() {
-  const avatar = avatarForCut()
-  const follow = avatar && cutFollow === avatar.id
-  return (
-    '<div class="layer-quick">' +
-    grid([cutChoice('auto', 'Auto'), cutChoice('above', 'Hide above'), cutChoice('off', 'Off')], 3) +
-    (cutScene()
-      ? depthControl() +
-        row(
-          cuttingAbove && !allAbove ? btn('depth:find', 'focus', 'Find floor') : '',
-          btn('depth:lock', cutLock ? 'lock' : 'pin', cutLock ? 'Unlock' : 'Lock', tag(!!cutLock)),
-          btn('depth:done', 'check', 'Show slider', 'gold'),
-        )
-      : hint('Tap Layers to cycle through Auto, Hide above and Off. Hold for these controls.')) +
-    select(
-      'wallHeight',
-      'Foreground walls',
-      [
-        ['full', 'Full height'],
-        ['reduced', 'Reduced · 1 grid'],
-        ['low', 'Low · ¼ grid'],
-        ['foundation', 'Foundation · 0.08'],
-        ['hidden', 'Hidden'],
-      ],
-      opts.wallHeight,
+    range('cutDepth', cutSolo ? 'Layer' : 'Slice', value, ...spec).replace(
+      '<output>' + num(value) + '</output>',
+      '<output>' + num(viewFloor) + '</output>',
     ) +
-    range('cutArea', 'Opening size', areaFactor(opts.cutArea), 1, 16).replace('</output>', '×</output>') +
-    grid([
-      cutB('actorFade', 'eye', 'Fade creatures'),
-      avatar
-        ? btn('depth:follow', 'focus', follow ? 'Following' : 'Follow selected', tag(follow))
-        : '<button disabled>Select to follow</button>',
-    ]) +
-    btn('depth:advanced', 'settings-2', 'Advanced options') +
     '</div>'
   )
 }
-function cutAdvanced() {
+function cutPanel() {
+  const b = (key, icon, label) => btn('depth:' + key, icon, label, tag(opts[key]))
+  const choice = (name, title) => btn('depth:' + name, 'layers', title, tag(name === mode))
+  const mode = !opts.cut ? 'off' : cutScene() ? (cutSolo ? 'layer' : 'slice') : opts.cutMode
+  const avatar = cutDM() && (item() || shown.items.find((i) => i.id === activePick?.itemId))
   return (
-    btn('cutSettings', 'layers', 'Quick controls') +
     grid([
-      cutChoice('auto', 'Auto'),
-      cutChoice('surface', 'Surface'),
-      ...(cutDM() ? [cutChoice('layer', 'Isolate layer'), cutChoice('slice', 'Exact slice')] : []),
+      choice('auto', 'Automatic'),
+      choice('surface', 'Surface'),
+      ...(cutDM() ? [choice('layer', 'Isolate layer'), choice('slice', 'Slice')] : []),
+      choice('off', 'All · cut off'),
       btn('depth:reset', 'undo-2', 'Reset'),
     ]) +
-    (cutDM() && cutScene() && !cuttingAbove
-      ? depthControl() +
+    (cutDM()
+      ? (cutScene()
+          ? depthControl() +
+            row(
+              btn('lowerfloor', 'minus', 'Lower'),
+              btn('depth:snap', 'layers', cutSnap ? 'Snap' : 'Free', tag(cutSnap)),
+              btn('upperfloor', 'plus', 'Raise'),
+            ) +
+            select(
+              'cutScope',
+              'Extent',
+              [
+                ['local', 'Local'],
+                ['connected', 'Connected'],
+                ['world', 'Loaded world'],
+              ],
+              cutScope,
+            ) +
+            hint(
+              cutSolo
+                ? 'Only the connected floor and its occupants are visible.'
+                : 'Slide down to remove higher floors. Slide up to restore them. The top arrow restores the whole map.',
+            )
+          : '') +
         row(
-          btn('lowerfloor', 'minus', 'Lower'),
-          btn('depth:snap', 'layers', cutSnap ? 'Snap' : 'Free', tag(cutSnap)),
-          btn('upperfloor', 'plus', 'Raise'),
+          btn('depth:lock', 'lock', cutLock ? 'Unlock' : 'Lock focus', tag(!!cutLock)),
+          avatar
+            ? btn(
+                'depth:follow',
+                'focus',
+                cutFollow === avatar.id ? 'Unfollow' : 'Follow layer',
+                tag(cutFollow === avatar.id),
+              )
+            : '',
         ) +
-        select(
-          'cutScope',
-          'Extent',
-          [
-            ['local', 'Local'],
-            ['connected', 'Connected'],
-            ['world', 'Loaded world'],
-          ],
-          cutScope,
-        ) +
-        hint(
-          cutSolo
-            ? 'Only the connected floor and its occupants are visible.'
-            : 'Exact slice cuts at a fixed height. Switch to Free for fractional heights.',
-        ) +
-        btn('depth:done', 'check', 'Show map & depth slider', 'gold')
+        (cutScene() ? btn('depth:done', 'check', 'Show map & depth slider', 'gold') : '')
       : '') +
-    select(
-      'section',
-      'Vertical section',
-      [
-        ['camera', 'Camera-facing'],
-        ['focus', 'Focus opening'],
-        ['full', 'Full cross section'],
-      ],
-      opts.section,
-    ) +
     cutAreaControl() +
     select(
       'cutSense',
@@ -2721,12 +2569,12 @@ function cutAdvanced() {
     range('cutRadiusPct', 'Radius · % of short edge', opts.cutRadiusPct, 2, 40) +
     range('cutLimit', 'Radius limit · grids', opts.cutLimit, 1, 30) +
     range('cutDelay', 'Change delay · ms', opts.cutDelay, 0, 1500, 50) +
-    cutB('cutGuide', 'focus', 'Show sample area') +
+    b('cutGuide', 'focus', 'Show sample area') +
     sub('Foreground creatures') +
     grid([
-      cutB('actorFade', 'eye', 'Fade'),
-      cutB('actorRing', 'circle', 'Base ring'),
-      cutB('actorPass', 'hand', 'Tap through'),
+      b('actorFade', 'eye', 'Fade'),
+      b('actorRing', 'circle', 'Base ring'),
+      b('actorPass', 'hand', 'Tap through'),
     ]) +
     range('actorOpacity', 'Minimum opacity · %', opts.actorOpacity, 5, 95, 5) +
     range('actorRadius', 'Fade radius · grids', opts.actorRadius, 0.25, 5, 0.25) +
@@ -2736,199 +2584,82 @@ function cutAdvanced() {
 }
 function depthAction(id) {
   if (!cutLocal()) return
-  if (id === 'done') {
-    foldedRail = false
-    return closeSheet()
-  }
-  if (id === 'advanced') return openSheet('cutAdvanced')
-  if (id === 'fold') {
-    foldedRail = !foldedRail
-    return depthHUD()
-  }
-  if (id === 'find') return findFloor()
-  if (id === 'value') {
-    if (valueTimer) {
-      clearTimeout(valueTimer)
-      valueTimer = 0
-      return depthAction('auto')
-    }
-    valueTimer = setTimeout(() => {
-      valueTimer = 0
-      if (!cutScene()) return
-      if (!cutDM()) return openSheet('cutSettings')
-      openSheet('floorEntry')
-      const entry = $('depth-number')
-      entry.focus()
-      entry.select()
-    }, 290)
-    return
-  }
-  if (id === 'set' && cutScene() && cutDM()) {
-    const v = $('depth-number')?.valueAsNumber
-    if (!Number.isFinite(v) || Math.abs(v) > 5000) return note('Enter a height from −5000 to 5000.')
-    cutFollow = ''
-    viewFloor = v
-    allAbove = false
-    if (cutLock) cutLock.y = v
-    if (!cuttingAbove) cutSnap = false
-    closeSheet()
-  } else if (id === 'above') startDepth(false, true)
-  else if (['auto', 'surface', 'off', 'reset'].includes(id)) {
+  if (['auto', 'surface', 'off', 'reset'].includes(id)) {
     clearDepth()
-    if (id === 'reset') {
-      Object.assign(opts, cutDefaults, { cutArea: 4 })
-      cutScope = 'local'
-      cutSnap = true
-    }
+    if (id === 'reset') Object.assign(opts, cutDefaults, { cutArea: 4 })
     opts.cut = id !== 'off'
-    opts.cutMode = id === 'surface' ? 'surface' : 'auto'
+    if (id !== 'off') opts.cutMode = id === 'surface' ? 'surface' : 'auto'
   } else if (['actorFade', 'actorRing', 'actorPass', 'cutGuide'].includes(id)) opts[id] = !opts[id]
-  else if (id === 'lock') {
-    if (cutLock) cutLock = null
-    else {
-      cutFollow = ''
-      const p = cutScene() ? { ...(cutPoint || cutOrigin()), y: viewFloor } : cutOrigin()
-      cutLock = pos(p)
-      opts.cut = true
-    }
-  } else if (id === 'follow') {
-    const avatar = avatarForCut()
-    if (avatar) {
-      if (!cutScene()) startDepth(false, true)
-      cutFollow = cutFollow === avatar.id ? '' : avatar.id
-      cutLock = null
-    }
-  } else if (cutDM()) {
+  else if (cutDM()) {
+    if (id === 'done') return closeSheet()
     if (id === 'snap') cutSnap = !cutSnap
     if (id === 'slice' || id === 'layer') {
-      if (cutScene() && !cuttingAbove) cutSolo = id === 'layer'
+      if (cutScene()) cutSolo = id === 'layer'
       else startDepth(id === 'layer')
+    }
+    if (id === 'lock') {
+      if (cutLock) cutLock = null
+      else {
+        cutFollow = ''
+        const p = cutScene() ? { ...(cutPoint || cutOrigin()), y: viewFloor } : cutOrigin()
+        cutLock = { ...pos(p) }
+        opts.cut = true
+      }
+    }
+    if (id === 'follow') {
+      const avatar = item() || shown.items.find((i) => i.id === activePick?.itemId)
+      if (avatar) {
+        if (!cutScene()) startDepth(true)
+        cutFollow = cutFollow === avatar.id ? '' : avatar.id
+        cutLock = null
+      }
     }
   }
   prefs()
   refresh()
   reopen()
 }
-function stepFloor(up) {
-  if (!cutLocal() || (!cutScene() && !cutDM())) return
-  if (!cutScene()) startDepth()
-  const stops = cutSteps()
-  cutFollow = ''
-  if (allAbove) {
-    if (up) return
-    allAbove = false
-    viewFloor = stops.at(-1)?.y ?? viewFloor
-  } else if (!cutSnap && !cuttingAbove) viewFloor += up ? 1 : -1
-  else {
-    const next = up
-      ? stops.find((r) => r.y > viewFloor + 0.001)
-      : stops
-          .slice()
-          .reverse()
-          .find((r) => r.y < viewFloor - 0.001)
-    if (next) viewFloor = next.y
-    else if (up) {
-      if (cuttingAbove) allAbove = true
-      else {
-        clearDepth()
-        opts.cut = false
-        prefs()
-      }
-    }
-  }
-  if (cutLock) cutLock.y = viewFloor
-  refresh()
-  reopen()
-}
+let cutFrame = 0
 function depthValue(el, live = false) {
   if (!cutScene()) return
   cutFollow = ''
-  const { stops, snapped } = depthSetting(),
-    n = +el.value
-  allAbove = cuttingAbove && n >= stops.length
-  viewFloor = snapped ? stops[Math.max(0, Math.min(stops.length - 1, Math.round(n)))].y : n
+  const stops = cutSteps()
+  const n = +el.value
+  viewFloor = cutSnap && stops.length ? stops[Math.min(stops.length - 1, Math.round(n))].y : n
   if (cutLock) cutLock.y = viewFloor
-  const text = allAbove ? 'All' : floorLabel(viewFloor)
-  el.previousElementSibling.value = text
-  el.setAttribute('aria-valuetext', text)
-  const badge = el.closest('.cut-slider')?.querySelector('.depth-label')
-  if (badge) badge.textContent = text
+  el.previousElementSibling.value = num(viewFloor)
   if (cutFrame) cancelAnimationFrame(cutFrame)
-  cutFrame = 0
-  // Scrubbing does not change focus or reset the camera. Coalesce input,
-  // showing the resulting plan while slower devices wait for release.
-  if (live) {
-    if (cuttingAbove) previewFloor()
-    if (shown.cells.length > 2500 || opts.quality === 'ultra') return
+  if (live)
     cutFrame = requestAnimationFrame(() => {
       cutFrame = 0
       refresh()
     })
-  } else {
-    floorPeek.hidden = true
+  else {
+    cutFrame = 0
     refresh()
-    depthHUD()
   }
 }
-const depthRail = document.createElement('aside'),
-  floorPeek = document.createElement('div')
+const depthRail = document.createElement('aside')
 depthRail.className = 'cut-depth float'
-depthRail.hidden = floorPeek.hidden = true
-floorPeek.className = 'floor-peek float'
-floorPeek.innerHTML = '<canvas width="136" height="136"></canvas><strong></strong>'
-$('app').append(depthRail, floorPeek)
-function previewFloor() {
-  const { stops } = depthSetting()
-  const row = nearestFloor(stops, viewFloor)
-  if (!row || !row.tiles.size || sheet) return
-  const canvas = floorPeek.firstElementChild,
-    ctx = canvas.getContext('2d')
-  floorPeek.hidden = false
-  floorPeek.lastElementChild.textContent = allAbove ? 'All floors' : 'Floor ' + floorLabel(viewFloor)
-  canvas.hidden = allAbove
-  if (allAbove) return
-  ctx.clearRect(0, 0, 136, 136)
-  let minX = Infinity,
-    maxX = -Infinity,
-    minZ = Infinity,
-    maxZ = -Infinity
-  for (const { c } of row.tiles.values()) {
-    minX = Math.min(minX, c.x)
-    maxX = Math.max(maxX, c.x)
-    minZ = Math.min(minZ, c.z)
-    maxZ = Math.max(maxZ, c.z)
-  }
-  const scale = 128 / Math.max(maxX - minX + 1, maxZ - minZ + 1)
-  const x = (n) => 68 + (n - (minX + maxX) / 2) * scale,
-    z = (n) => 68 + (n - (minZ + maxZ) / 2) * scale
-  for (const { c } of row.tiles.values()) {
-    ctx.fillStyle = c.liquid ? '#60b8de' : '#9ad6bc'
-    ctx.fillRect(x(c.x) - scale / 2, z(c.z) - scale / 2, Math.ceil(scale), Math.ceil(scale))
-  }
-}
+depthRail.hidden = true
+$('app').append(depthRail)
 function depthHUD() {
   depthRail.hidden = !cutScene() || hiddenHud || !!editor
   if (depthRail.hidden) {
-    floorPeek.hidden = true
     depthRail.replaceChildren()
     return
   }
-  if (railDrag || depthRail.querySelector('input:active')) return
-  const html = foldedRail
-    ? ib('depth:fold', 'chevrons-up-down', 'Show floor slider')
-    : ib('upperfloor', 'plus', 'Raise depth') +
-      depthControl(true) +
-      ib('lowerfloor', 'minus', 'Lower depth') +
-      ib('depth:lock', cutLock ? 'lock' : 'pin', cutLock ? 'Unlock floor' : 'Lock floor', tag(!!cutLock)) +
-      ib('depth:fold', 'chevrons-up-down', 'Collapse floor slider') +
-      (cuttingAbove && !allAbove ? ib('depth:find', 'focus', 'Find floor', 'find-level') : '')
-  depthRail.classList.toggle('folded', foldedRail)
-  if (depthRail.dataset.content !== html || !depthRail.firstChild) {
-    const restore = document.activeElement?.closest('.cut-depth') && document.activeElement?.type === 'range'
+  if (depthRail.matches(':active') || depthRail.querySelector('input:active')) return
+  const html =
+    ib('upperfloor', 'plus', 'Raise depth') +
+    depthControl() +
+    ib('lowerfloor', 'minus', 'Lower depth') +
+    ib('cutSettings', 'settings-2', 'Adjust cutaway') +
+    ib('depth:auto', 'x', 'Return to automatic')
+  if (depthRail.dataset.content !== html) {
     depthRail.dataset.content = html
     depthRail.innerHTML = html
-    if (restore) depthRail.querySelector('input')?.focus({ preventScroll: true })
-  }
+  } else if (!depthRail.firstChild) depthRail.innerHTML = html
 }
 function cutAreaControl() {
   return (
@@ -3544,9 +3275,8 @@ function markerVisible(a) {
 function markOpts() {
   return {
     encounter: organiser.sync(),
-    cutLock: cutLocal() ? cutLock : null,
-    cut: opts.cut && !allAbove,
-    cutMode: cutScene() ? depthName() : opts.cutMode,
+    cutLock: cutDM() ? cutLock : null,
+    cutMode: cutScene() ? (cutSolo ? 'layer' : 'slice') : opts.cutMode,
     activePick: display ? null : activePick,
     tinyTargets: !display && !painting && !['place', 'move', 'paste', 'sequence'].includes(tool),
     footprint: mayEdit() && mode !== 'Play' ? fitTiles() : [],
@@ -3603,21 +3333,7 @@ function refresh() {
     ghostMark = null
     closeSheet()
   }
-  if (cutSheet() && ((role() === 'table' && session.blackout) || display || locked)) closeSheet()
-  const owner = [
-    shown.id,
-    role(),
-    restricted ? party : '',
-    session.assigned,
-    cutDM(),
-    !!display,
-    !!locked,
-  ].join('|')
-  if (depthOwner && depthOwner !== owner) {
-    clearDepth()
-    if (cutSheet()) closeSheet()
-  }
-  depthOwner = owner
+  if (sheet === 'cutSettings' && ((role() === 'table' && session.blackout) || display || locked)) closeSheet()
   if (display && session.blackout) shown = { ...shown, cells: [], items: [] }
   if (editor) {
     if (worldSource !== rendered || !worldReady()) {
@@ -3632,7 +3348,7 @@ function refresh() {
   view.show(depthMap(coverMap(shown)), get, {
     ...opts,
     ...markOpts(),
-    floor: cutScene() && !allAbove ? viewFloor : null,
+    floor: cutScene() ? viewFloor : null,
     work: mayEdit() && opts.work && mode === 'Build',
     cursor: mayEdit() && opts.cursor && mode === 'Build',
     epoch: epoch + (session.assetEpoch || 0),
@@ -3688,9 +3404,10 @@ function updateHud() {
               'Toggle markers',
               tag(!opts.showMarkers),
             ) +
-            layerButton() +
+            ib('cut', 'layers', 'Cutaway', tag(opts.cut)) +
             waterAction() +
-            cameraButton(opts.camera, view.moveFirst) +
+            ib('cutSettings', 'settings-2', 'Cutaway settings') +
+            cameraButton(opts.camera, pan) +
             '<a href="./learn/?role=table" target="_blank" rel="noopener" class="icon" aria-label="Table walkthrough">' +
             I('circle-play') +
             '</a></div>'
@@ -3788,10 +3505,11 @@ function updateHud() {
       ib('settings', 'settings-2', 'View settings') +
       '</div>' +
       '<div class="rightbar float">' +
-      cameraButton(opts.camera, view.moveFirst) +
+      cameraButton(opts.camera, pan) +
       sep +
       coverShortcut() +
-      layerButton() +
+      ib('cut', 'layers', opts.cut ? 'Disable cutaway' : 'Enable cutaway', tag(opts.cut)) +
+      ib('cutSettings', 'settings-2', 'Cutaway settings') +
       waterAction() +
       ib(
         'markersVisible',
@@ -3871,8 +3589,7 @@ function lessonButton(name) {
     cast: 'display',
     inspect: 'details',
     roster: mode === 'Play' ? 'visible-roster' : 'roster',
-    cutSettings: 'layers-key',
-    cutAdvanced: cutDM() ? 'explore-depth' : 'cut-area',
+    cutSettings: cutDM() ? 'explore-depth' : 'cut-area',
     place: 'catalogue',
     pc: dm() ? 'focus' : 'aim',
     aim: 'targets',
@@ -4227,11 +3944,12 @@ function cameraAction(action) {
   if (action === 'cycle') {
     if (pinned) {
       view.release()
-      if (!view.moveFirst) action = 'swap'
+      if (!pan) action = 'swap'
       else return
-    } else if (!view.moveFirst) {
-      // Orbit on one finger after View, irrespective of the previous swap.
-      setCameraControls(true)
+    } else if (!pan) {
+      // Orbit on one finger after Look, irrespective of the previous swap.
+      opts.panFirst = pan = true
+      view.pan(pan)
       prefs()
       updateHud()
       action = 'pin'
@@ -4239,10 +3957,19 @@ function cameraAction(action) {
   }
   if (action === 'quick') return openSheet('cameraQuick')
   if (action === 'swap') {
-    setCameraControls(!view.moveFirst)
+    opts.panFirst = pan = !pan
+    view.pan(pan)
     prefs()
     if (!cameraSheet()) {
-      note(view.control.toast)
+      const label =
+        $('map').dataset.mode === 'pin'
+          ? pan
+            ? 'Drag to orbit'
+            : 'Drag to roll and zoom'
+          : pan
+            ? 'Drag to move'
+            : 'Drag to look'
+      note(label + ' · Hold camera for controls')
       const toast = notice
       setTimeout(() => {
         if (notice === toast) $('notice').textContent = ''
@@ -4277,18 +4004,17 @@ function cameraPanel() {
   const speed = (key, label, min = 0.1, max = 3, step = 0.05) =>
     range('nav.' + key, label, c[key], min, max, step)
   const picked = activePick && !display && role() !== 'table' && !locked
-  const { moveFirst } = view
-  const one = moveFirst ? 'One finger' : 'Two fingers',
-    two = moveFirst ? 'Two fingers' : 'One finger'
-  const left = moveFirst ? 'Left' : 'Right',
-    right = moveFirst ? 'Right' : 'Left'
+  const one = pan ? 'One finger' : 'Two fingers',
+    two = pan ? 'Two fingers' : 'One finger'
+  const left = pan ? 'Left' : 'Right',
+    right = pan ? 'Right' : 'Left'
   return (
     (picked
       ? sub('Selection') +
         hint(pickText()) +
         (canInteract() && mode === 'Play' && ownHero() ? row(btn('markLast', 'map-pin', 'Mark here')) : '')
       : '') +
-    cameraTools(c, moveFirst, cameraUI) +
+    cameraTools(c, pan, cameraUI) +
     hint(
       'Tap a surface or piece to pin it. Double-tap to release and reset the lens. Hold a piece for selection controls. Hold the camera key for quick controls, even while building or aiming.',
     ) +
@@ -4331,7 +4057,10 @@ function cameraPanel() {
     ) +
     sub('Phone and trackpad') +
     hint(
-      'In Move, slide two fingers up or down to change height. Three fingers also work in Move. In View, one finger tilts and two fingers travel at a fixed height. Pinch to fly in either mode. Trackpad scrolling pans and tilts in Move and travels in View.',
+      (pan
+        ? 'In Move, one finger travels. Slide two fingers sideways to pan or vertically to raise and lower the camera. On a portrait phone this height gesture has 8× response. Trackpad scrolling pans and tilts.'
+        : 'In Look, one finger pans and tilts. Two fingers or trackpad scrolling travel across the ground.') +
+        ' Spread or pinch while dragging to fly. A vertical three-finger drag adjusts height in either free-camera layout.',
     ) +
     hint(
       'Pinned · ' +
@@ -4451,7 +4180,7 @@ function contents(s) {
         guideLink() +
           sub('Explore') +
           hint(
-            'Check the camera icon on the right. Four arrows mean Move. Drag one finger to travel and slide two fingers to pan or change height. The eye means View. Drag one finger to pan and tilt, or two fingers to travel. Pinch to fly. Tap a piece or surface to pin it. Double-tap to release. Hold the camera button for controls.',
+            'Drag to walk and truck. In Move, slide two fingers sideways to pan or vertically to change height. Right-drag to look around. Pinch to fly. Tap a piece or surface to pin it, then drag to orbit. Double-tap to release. Scroll the mouse wheel to roll. Adjust speeds in View settings → Camera controls.',
           ) +
           sub('Build') +
           hint(
@@ -4544,26 +4273,11 @@ function contents(s) {
           arenas.map(([n, m, t], idx) => full('arena:' + idx, 'mountain', n, t)).join(''),
       ]
     case 'cameraQuick':
-      return ['Camera', cameraTools(opts.camera, view.moveFirst, cameraUI, true)]
+      return ['Camera', cameraTools(opts.camera, pan, cameraUI, true)]
     case 'camera':
       return ['Camera controls', cameraPanel()]
     case 'cutSettings':
-      return ['Layers', cutPanel()]
-    case 'cutAdvanced':
-      return ['Advanced layers', cutAdvanced()]
-    case 'floorEntry':
-      return cutDM() && cutScene()
-        ? [
-            'Floor height',
-            '<label class="field">Height in grids<input id="depth-number" type="number" step="any" min="-5000" max="5000" value="' +
-              viewFloor +
-              '"></label>' +
-              hint(
-                'Choose the highest floor to show. Use Advanced → Exact slice to cut through the geometry itself.',
-              ) +
-              btn('depth:set', 'check', 'Apply height', 'gold'),
-          ]
-        : ['', '']
+      return ['Cutaway settings', cutPanel()]
     case 'settings':
       return [
         'View settings',
@@ -4597,7 +4311,11 @@ function contents(s) {
             btn('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Markers', tag(opts.showMarkers)),
             btn('reducedMotion', 'wind', 'Still effects', tag(opts.reducedMotion)),
           ]) +
-          hint('Camera · ' + view.control.label + '. ' + view.control.hint) +
+          hint(
+            pan
+              ? 'Drag to move. Slide two fingers sideways to pan or vertically to change height. Right-drag to look. Tap to pin, then drag to orbit.'
+              : 'Swapped. Drag to look. Two fingers or right-drag to move. Tap to pin, then use two fingers or right-drag to orbit.',
+          ) +
           (dm()
             ? sub('Highlight') +
               grid(
@@ -5142,7 +4860,7 @@ function directoryAction(a, id) {
   }
 }
 function activateLocal(i, focus) {
-  if (!cuttingAbove && !focus && viewFloor !== null && i.y > viewFloor + 0.1) {
+  if (!focus && viewFloor !== null && i.y > viewFloor + 0.1) {
     clearDepth()
     refresh()
   }
@@ -6040,7 +5758,8 @@ async function act(code) {
       if (a === 'cameraLevel') return view.level()
       if (a === 'cameraReset' || a === 'cameraReverse') {
         if (a === 'cameraReset') {
-          setCameraControls(true)
+          opts.panFirst = pan = true
+          view.pan(pan)
           opts.camera = view.navigation(null)
           view.level()
           view.release()
@@ -6050,14 +5769,12 @@ async function act(code) {
       }
     }
   }
-  if (cutLocal()) {
-    if (a === 'layerKey') return depthAction(!opts.cut ? 'auto' : cutScene() ? 'off' : 'above')
+  if (cutLocal() && !frozen() && a === 'cutSettings') return openSheet('cutSettings')
+  if (cutLocal() && a === 'depth') return depthAction(id)
+  if (role() === 'table' && mayEdit() && session.remote && !session.blackout) {
     if (a === 'cutSettings') return openSheet('cutSettings')
-    if (a === 'depth') return depthAction(id)
-    if (cutSheet() && a === 'close') return closeSheet()
-    if (cutSheet() && a === 'expand') return panel.classList.toggle('big')
-    if (a === 'upperfloor' || a === 'lowerfloor') return stepFloor(a === 'upperfloor')
-    if (a === 'cut') return depthAction(opts.cut ? 'off' : 'auto')
+    if (sheet === 'cutSettings' && a === 'close') return closeSheet()
+    if (sheet === 'cutSettings' && a === 'expand') return panel.classList.toggle('big')
   }
   if (
     !frozen() &&
@@ -6067,7 +5784,9 @@ async function act(code) {
     !session.blackout
   ) {
     if (a === 'pan') {
-      setCameraControls(!view.moveFirst)
+      pan = !pan
+      opts.panFirst = pan
+      view.pan(pan)
     } else {
       const key = a === 'cut' ? 'cut' : 'showMarkers'
       opts[key] = !opts[key]
@@ -6137,7 +5856,8 @@ async function act(code) {
     if (['in', 'out'].includes(a)) return view.zoom(a === 'in' ? 0.8 : 1.25)
     if (['top', 'home'].includes(a)) return frameLocal(a === 'top')
     if (a === 'pan') {
-      setCameraControls(!view.moveFirst)
+      opts.panFirst = pan = !pan
+      view.pan(pan)
     } else if (a === 'cut') opts.cut = !opts.cut
     else if (a === 'markersVisible') opts.showMarkers = !opts.showMarkers
     else return
@@ -6449,8 +6169,10 @@ async function act(code) {
     case 'out':
       return view.zoom(a === 'in' ? 0.8 : 1.25)
     case 'pan':
-      setCameraControls(!view.moveFirst)
+      pan = !pan
+      opts.panFirst = pan
       prefs()
+      view.pan(pan)
       return reopen()
     case 'grid':
       opts.grid = opts.grid > 0 ? 0 : 0.27
@@ -6474,13 +6196,33 @@ async function act(code) {
       prefs()
       refresh()
       return reopen()
+    case 'lowerfloor':
+    case 'upperfloor':
     case 'allfloors':
-      if (cutDM()) {
-        clearDepth()
-        refresh()
-        reopen()
+      if (!cutDM()) return
+      if (a === 'allfloors') clearDepth()
+      else {
+        if (!cutScene()) startDepth()
+        const stops = cutSteps()
+        const next =
+          a === 'lowerfloor'
+            ? stops
+                .slice()
+                .reverse()
+                .find((r) => r.y < viewFloor - 0.001)
+            : stops.find((r) => r.y > viewFloor + 0.001)
+        cutFollow = ''
+        if (!cutSnap) viewFloor += a === 'lowerfloor' ? -1 : 1
+        else if (next) viewFloor = next.y
+        else if (a === 'upperfloor') {
+          clearDepth()
+          opts.cut = false
+          prefs()
+        }
+        if (cutLock) cutLock.y = viewFloor
       }
-      return
+      refresh()
+      return reopen()
     case 'ui':
       hiddenHud = !hiddenHud
       closeSheet()
@@ -6635,7 +6377,7 @@ async function act(code) {
       if (multi) return pickPiece(rendered.items.find((i) => i.id === id))
       selected = id
       tool = 'select'
-      if (!cuttingAbove && viewFloor !== null && item()?.y > viewFloor + 0.1) viewFloor = null
+      if (viewFloor !== null && item()?.y > viewFloor + 0.1) viewFloor = null
       refresh()
       view.look(item(), 8, true)
       view.mark(markOpts())
@@ -6916,8 +6658,6 @@ function change(el) {
       [
         'cutSense',
         'cutBias',
-        'wallHeight',
-        'section',
         'cutRadiusPct',
         'cutLimit',
         'cutDelay',
@@ -6932,7 +6672,7 @@ function change(el) {
       return
     }
   }
-  if (f === 'cutArea' && cutLocal()) {
+  if (f === 'cutArea' && mayEdit()) {
     opts.cutArea = areaFactor(v)
     view.cutArea(opts.cutArea)
     if (cutScene()) {
@@ -7114,7 +6854,7 @@ $('app').addEventListener('input', (e) => {
   if (el.type !== 'range') return
   el.previousElementSibling.value = num(+el.value)
   if (el.dataset.f === 'cutDepth') return depthValue(el, true)
-  if (el.dataset.f === 'cutArea' && cutLocal()) {
+  if (el.dataset.f === 'cutArea' && mayEdit()) {
     el.previousElementSibling.value = el.value + '×'
     view.cutArea(areaFactor(el.value))
   }
@@ -7129,73 +6869,6 @@ const run = (a) =>
     note(e.message || 'Action unavailable.')
   })
 bindCameraKey(hud, () => run('cameraQuick'))
-bindCameraKey(hud, () => run('cutSettings'), '.layer-key')
-// A tap on the track advances by one landing. Only an actual drag
-// scrubs directly to the touched height. Leave native keyboard input intact.
-
-function thumbBounds(input) {
-  const rect = input.getBoundingClientRect()
-  const min = +input.min,
-    max = +input.max,
-    travel = Math.max(1, rect.height - 16)
-  const centre = rect.bottom - 8 - ((+input.value - min) * travel) / (max - min || 1)
-  return { min, max, travel, centre, bottom: rect.bottom - 8 }
-}
-// Android's range control otherwise performs a second absolute seek on
-// touchstart, even after a cancelled pointerdown.
-depthRail.addEventListener(
-  'touchstart',
-  (e) => {
-    if (cuttingAbove && e.target.closest('input[data-f="cutDepth"]') && e.cancelable) e.preventDefault()
-  },
-  { passive: false },
-)
-depthRail.addEventListener('pointerdown', (e) => {
-  const input = e.target.closest('input[data-f="cutDepth"]')
-  if (!input || !cutScene() || !cuttingAbove || e.button !== 0 || railDrag) return
-  e.preventDefault()
-  const bounds = thumbBounds(input)
-  const offset = e.clientY - bounds.centre
-  railDrag = {
-    id: e.pointerId,
-    input,
-    from: e.clientY,
-    moved: false,
-    offset: Math.abs(offset) < 10 ? offset : 0,
-    bounds,
-  }
-  input.setPointerCapture(e.pointerId)
-  input.focus({ preventScroll: true })
-})
-depthRail.addEventListener('pointermove', (e) => {
-  const d = railDrag
-  if (!d || e.pointerId !== d.id) return
-  if (!d.moved && Math.abs(e.clientY - d.from) < 4) return
-  d.moved = true
-  const { min, max, bottom, travel } = d.bounds
-  const next = Math.round(min + ((bottom - e.clientY + d.offset) * (max - min)) / travel)
-  const old = d.input.value
-  d.input.value = next
-  if (old !== d.input.value) depthValue(d.input, true)
-})
-function endFloorDrag(e) {
-  const d = railDrag
-  if (!d || d.id !== e.pointerId) return
-  railDrag = null
-  floorPeek.hidden = true
-  if (!cutScene() || !d.input.isConnected) return
-  if (d.moved) return depthValue(d.input)
-  if (e.type === 'pointerup' && Math.abs(d.from - d.bounds.centre) > 5) stepFloor(d.from < d.bounds.centre)
-}
-for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
-  depthRail.addEventListener(type, endFloorDrag)
-
-panel.addEventListener('keydown', (e) => {
-  if (e.target.id === 'depth-number' && e.key === 'Enter') {
-    e.preventDefault()
-    run('depth:set')
-  }
-})
 verticalScreen?.addEventListener('change', () => {
   if (cameraSheet() && opts.camera.profile === 'auto') reopen()
 })

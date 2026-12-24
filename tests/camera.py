@@ -69,23 +69,21 @@ def turned(v, before, yaw, pitch):
     near(v["roll"], before["roll"], 0.002)
 
 
-def check_flying_turn(v, dx, dy, forward=True, pan=1.6, tilt=False):
-    """Check flight separately from simultaneous yaw and vertical motion."""
+def check_flying_turn(v, dx, dy, forward=True, pan=1.6, pedestal_gain=8):
+    """Check both look axes and flight independently of the easing order."""
     assert v["mode"] == "free", v
     near(v["lens"], 36)
     near(v["roll"], 0)
     yaw, pitch = subtract(angles(v), angles(legacy))
     near(yaw, -dx * 22 * 0.7 * pan / 100, 0.08)
-    near(pitch, dy * 22 * 0.49 / 100 if tilt else 0, 0.08)
-    x, y, dz = subtract(v["pos"], legacy["pos"])
+    near(pitch, 0 if pedestal_gain else dy * 22 * 0.49 / 100, 0.08)
+    if pedestal_gain:
+        x, y, z = subtract(v["pos"], legacy["pos"])
+        flight_height = math.copysign(math.hypot(x, z) * 0.6, z)
+        tolerance = abs(flight_height) * (1 / math.cos(math.radians(yaw / 2)) - 1)
+        near(y - flight_height, -dy * pedestal_gain / 100, 0.025 + tolerance)
+    dz = v["pos"][2] - legacy["pos"][2]
     assert (dz < -0.05 if forward else dz > 0.05), v
-    if not tilt:
-        # With pitch fixed, flight accounts for 0.6 grids of vertical travel
-        # per horizontal grid. A moving heading can shorten the horizontal
-        # chord by at most the cosine of half the total angle.
-        vertical = math.copysign(math.hypot(x, dz) * 0.6, dz)
-        tolerance = abs(vertical) * (1 / math.cos(math.radians(yaw / 2)) - 1)
-        near(y - vertical, -dy / 100, 0.025 + tolerance)
     near(math.dist(v["pos"], v["at"]), math.dist(legacy["pos"], legacy["at"]))
 
 
@@ -93,6 +91,7 @@ def run(browser):
     c = browser.new_context(
         viewport={"width": 390, "height": 844},
         device_scale_factor=0.5,
+        user_agent="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
         is_mobile=True,
         has_touch=True,
         service_workers="block",
@@ -100,7 +99,7 @@ def run(browser):
     c.route("**/*", seam)
     c.add_init_script(
         "localStorage.setItem('tableveil.prefs',"
-        "JSON.stringify({opts:{quality:'low',reducedMotion:true,camera:{moveVertical:'tilt'}}}))"
+        "JSON.stringify({opts:{quality:'low',reducedMotion:true}}))"
     )
     p = load(c)
     errors = []
@@ -128,24 +127,10 @@ def run(browser):
     def reset(camera=legacy):
         js("v => check.view.setCam(v)", camera)
 
-    key = p.locator('#hud .camera-key')
-
-    def active(label):
-        assert key.locator("small:visible").all_inner_texts() == [label]
-        assert p.locator("#map").get_attribute("data-camera") == label
-        assert "Camera · " + label + "." in p.locator("#map").get_attribute("aria-label")
-
     def device(name):
         js("check.act('camera')")
         p.select_option('select[data-f="nav.device"]', name)
         assert js("JSON.parse(localStorage.getItem('tableveil.prefs')).opts.camera.device") == name
-        js("check.act('close')")
-
-    def lift_gain(gain):
-        js("check.act('camera')")
-        p.locator('input[data-f="nav.touchLift"]').fill(str(gain))
-        stored = js("JSON.parse(localStorage.getItem('tableveil.prefs')).opts.camera")
-        assert stored["touchLift"] == gain
         js("check.act('close')")
 
     def touch(kind, points, when=None):
@@ -192,7 +177,6 @@ def run(browser):
 
     reset()
     free = dict(legacy, mode="free", lens=36, roll=0)
-    active("Move")
     check_pose(pose(), free)
     near(translation(drag(dx=50)), [3 * 1.15, 0, 0])
     reset()
@@ -216,30 +200,24 @@ def run(browser):
         ratio = scale * 210 / (0.16 * 250)
         near(math.hypot(dx, dy, dz), scale * 21 * ratio ** (0.78 if gap > 0 else 0.63))
     reset()
-    near(translation(drag(dy=-50, fingers=2)), [0, 0.5, 0])
-    raised = pose()
-    turned(drag(50, 0, 2), raised, 22 * 0.7 * 1.6 / 2, 0)
+    key = p.locator("#hud .camera-key")
+    assert key.locator("small:visible").inner_text() == "Move"
+    for dy in [-50, 50]:
+        reset()
+        near(translation(drag(dy=dy, fingers=2)), [0, -dy * 8 / 100, 0])
     reset()
-    lift_gain(2)
-    near(translation(drag(dy=50, fingers=2)), [0, -1, 0])
-    reset()
-    lift_gain(1)
-    near(translation(drag(dy=50, fingers=2)), [0, -0.5, 0])
-    reset()
-    # Use the same visible key as a player, then check camera coordinates.
-    # The piece tool at the top stays on Move throughout this sequence.
+    turned(drag(50, 0, 2), free, 22 * 0.7 * 1.6 / 2, 0)
     key.tap()
-    active("View")
-    assert p.locator('#hud [data-a="mode:Move"].sel').is_visible()
-    turned(drag(50, -50), free, 22 * 0.7 * 1.6 / 2, 22 * 0.49 / 2)
+    assert key.locator("small:visible").inner_text() == "Look"
+    reset()
+    turned(drag(0, -50), free, 0, 22 * 0.49 / 2)
     reset()
     near(translation(drag(dy=-40, fingers=2)), [0, 0, -2.4])
     reset()
-    check_pose(drag(dy=-50, fingers=3), free)
+    near(translation(drag(dy=-50, fingers=3)), [0, .5, 0])
     key.tap()
-    active("Move")
-    near(translation(drag(dy=-50, fingers=2)), [0, 0.5, 0])
-    print("Visible Move and View keys, Move-only lift, View tilt, menu stability and saved height multiplier passed")
+    assert key.locator("small:visible").inner_text() == "Move"
+    print("Portrait Move pedestal in both directions, original Look gestures and three-finger height passed")
 
     # Both signals arrive in a single sample. Exercise both pinch directions
     # and cases where either the span or the midpoint moves farther.
@@ -260,13 +238,12 @@ def run(browser):
             js("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         touch("End", [])
         check_flying_turn(pose(), 40, -30)
-    print("Simultaneous pan, lift and flight plus mid-gesture changes in both directions passed")
+    print("Simultaneous pan, pedestal and flight plus mid-gesture changes in both directions passed")
 
     reset()
     p.touchscreen.tap(195, 422)
     pinned = pose()
     assert pinned["mode"] == "pin", pinned
-    active("Orbit")
     near(pinned["pos"], free["pos"])
     near(pinned["at"], free["at"], 0.06)
     touch("Start", [(145, 300)])
@@ -287,7 +264,6 @@ def run(browser):
         touch("End", [])
     released = pose()
     assert released["mode"] == "free", released
-    active("Move")
     near(released["lens"], 36)
     near(released["pos"], zoomed_orbit["pos"])
     near(list(angles(released)), list(angles(zoomed_orbit)))
@@ -301,6 +277,8 @@ def run(browser):
     check_pose(pose(), banked)
     reset()
     near(translation(drag(dx=50)), [3 * 1.1, 0, 0])
+    reset()
+    near(translation(drag(dy=-50, fingers=2)), [0, 0.5, 0])
     reset()
     device("mouse")
     near(translation(mouse("left", 50, -50)), [0.5, 0, -0.5])
@@ -331,15 +309,7 @@ def run(browser):
     device("trackpad")
     near(translation(mouse("left", 50, 0)), [3, 0, 0])
     reset()
-    lift_gain(1.5)
     turned(wheel(-50, 50), free, 22 * 0.7 / 2, 22 * 0.49 / 2)
-    lift_gain(1)
-    reset()
-    js("check.act('cameraKey')")
-    turned(mouse("left", 50, -50), free, 22 * 0.7 / 2, 22 * 0.49 / 2)
-    reset()
-    near(translation(wheel(-50, 0)), [3, 0, 0])
-    js("check.act('cameraKey')")
     reset()
     dx, dy, dz = translation(wheel(0, -5, ctrl=True))
     assert dz < 0
@@ -353,12 +323,12 @@ def run(browser):
             "Input.dispatchMouseEvent",
             dict(type="mouseWheel", x=500, y=320, deltaX=x * dpr, deltaY=y * dpr, modifiers=modifiers),
         )
-    check_flying_turn(pose(), 40, -30, pan=1, tilt=True)
+    check_flying_turn(pose(), 40, -30, pan=1, pedestal_gain=0)
     reset(focus)
     check_pose(wheel(-50, 50), dict(focus, lens=zoom, roll=math.radians(11)))
     reset(focus)
     turned(mouse("left", 50, -50), focus, 11, 11)
-    print("Trackpad drag, pan, tilt, swap and flight plus pinned orbit, roll and zoom passed")
+    print("Trackpad drag, pan, tilt and flight plus pinned orbit, roll and zoom passed")
 
     # An ordinary wheel notch and horizontal trackpad scroll should still
     # work in the default mode. Leave ambiguous devices to the manual choice.

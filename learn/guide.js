@@ -43,7 +43,7 @@ let prevState,
   ready = false
 const result = (step) => step.effect?.status || step.label
 const isSpread = (s) => s.type === 'pinch' || s.type === 'flight'
-const pairedDrag = (s) => ['orbit', 'roll', 'lens', 'lift'].includes(s.type)
+const pairedDrag = (s) => ['orbit', 'roll', 'lens'].includes(s.type)
 const isPress = (s) => ['tap', 'hold', 'double'].includes(s.type)
 const sliderValue = (s, value) => String(value) + (s.effect.cutArea ? '×' : '')
 function card(state) {
@@ -337,7 +337,6 @@ function promptFor(s) {
   if (s.type === 'roll') return 'Slide two fingers or turn the wheel'
   if (s.type === 'lens') return 'Slide two fingers up or right-drag left'
   if (s.type === 'pinch') return 'Spread two fingers or scroll'
-  if (s.type === 'lift') return 'Slide two fingers up together or drag up with the middle mouse button'
   if (s.type === 'orbit') return 'Two fingers or right-drag'
   return 'Drag along the trail'
 }
@@ -347,9 +346,6 @@ function apply() {
   stage?.set(topic.scene, preview ? { ...prevState, ...preview } : prevState, state)
   card(state)
   $('status').textContent = result(step)
-  if (tracked && step.cameraAfter) {
-    iconButton(tracked, step.cameraAfter, step.cameraAfter === 'Move' ? 'move' : 'eye')
-  }
   if (step.type === 'slide') {
     input.value = step.to
     input.nextElementSibling.textContent = sliderValue(step, step.to)
@@ -451,7 +447,7 @@ function paths() {
   const side = isSpread(step)
     ? [w - a[0], a[1]]
     : pairedDrag(step)
-      ? step.type === 'lens' || step.type === 'lift'
+      ? step.type === 'lens'
         ? [a[0] + 40, a[1]]
         : [a[0] + 8, a[1] - 37]
       : null
@@ -600,7 +596,6 @@ surface.addEventListener('pointerup', (e) => {
   if (isSpread(step)) ok = false
   if (pairedDrag(step)) {
     ok = dragStart.peak >= 2 && drag
-    if (step.type === 'lift') ok = (dragStart.peak === 2 || dragStart.button === 1) && drag
     if (dragStart.button === 2) {
       if (step.type === 'orbit') ok = drag
       if (step.type === 'lens') ok = distance(dragStart.pos, a) < 50 && dragStart.pos[0] - p[0] > 26

@@ -42,10 +42,6 @@ function step(type, label, help, effect, extras = {}) {
 }
 const press = (label, help, effect, ...alts) => step('button', label, help, effect, { alts })
 const pressIcon = (icon, ...args) => ({ ...press(...args), icon })
-const cameraSwitch = (current, help, status, ...alts) => ({
-  ...pressIcon(current === 'Move' ? 'move' : 'eye', current, help, status, ...alts),
-  cameraAfter: current === 'Move' ? 'View' : 'Move',
-})
 const tap = (label, from, help, effect) => step('tap', label, help, effect, { from })
 const drag = (label, from, to, help, effect, type = 'drag') => step(type, label, help, effect, { from, to })
 const slide = (label, from, to, max, help, effect, inc = 1, min = 0) =>
@@ -568,7 +564,7 @@ topic(
       'Look around',
       'screen',
       'screenRight',
-      'In Move, slide two fingers sideways to pan. Slide up or down for camera height. Trackpad scrolling and right mouse drags pan and tilt.',
+      'In Move, slide two fingers sideways to pan or vertically to raise and lower the camera. Right-drag or scroll on a trackpad to pan and tilt.',
       { angleCam: 0.25, panX: 1.3, panZ: -0.45, status: 'Free · Pan' },
       'orbit',
     ),
@@ -576,7 +572,7 @@ topic(
     step(
       'flight',
       'Fly and steer',
-      'Slide both fingers up and right while spreading them. Raise the camera, turn and fly at once. Bring your fingers together to fly back.',
+      'Slide both fingers diagonally up and right as you spread them. The camera rises and turns as it flies. Bring your fingers closer to fly back while steering.',
       { range: 0.72, angleCam: 0.12, panY: 1.2, panX: 1.9, panZ: -1.1, status: 'Free · Fly and steer' },
       { from: 'screen', steer: true },
     ),
@@ -682,15 +678,15 @@ topic(
       'Scroll with two fingers',
       'screen',
       'screenRight',
-      'In Move, scroll to pan and tilt. While pinned, the same gesture rolls and zooms. Use Reverse scroll if needed.',
+      'Scroll to look around. While pinned, the same gesture rolls and zooms. Use Reverse scroll if needed.',
       { angleCam: 0.21, panX: 1.45, panZ: -0.53, status: 'Free · Pan' },
       'orbit',
     ),
     flyIn({ range: 0.72, status: 'Free · Flight' }),
     press(
       'Swap',
-      'Hold the camera button and choose Swap to enter View. The eye shows that View is active. The mouse buttons switch too.',
-      'One finger · View',
+      'Hold the camera button and choose Swap to exchange the one- and two-finger drags and the left and right mouse buttons. Pinch and wheel actions stay the same.',
+      'One finger · Look',
       'Cutaway',
     ),
     drag(
@@ -836,7 +832,7 @@ topic(
     ),
     press(
       'View settings',
-      'Hold Layers and leave Auto selected. You can also use Menu → Display.',
+      'Choose Menu → Display. On the table screen, use Cutaway settings. Leave Cutaway on.',
       'View settings',
     ),
     slide(
@@ -940,20 +936,22 @@ topic(
   'camera',
   'brook',
   [
-    cameraSwitch(
+    press(
       'Move',
-      'Four arrows mean Move is active. Tap this camera button on the right to enter View. The Move tab at the top controls pieces.',
-      'View · One finger to look',
+      'Tap the camera key to switch from Move to Look. The label follows the active gesture.',
+      { status: 'Look · One finger' },
       'Cutaway',
     ),
     drag(
       'Look right',
       'screen',
       'screenRight',
-      'The eye means View is active. Drag with one finger to turn. Two fingers travel at the same height.',
-      { angleCam: 0.95, status: 'View · Pan' },
+      'Drag with one finger. You can still steer diagonally with two fingers and pinch in Move.',
+      { angleCam: 0.95, status: 'Look first' },
     ),
-    cameraSwitch('View', 'Tap the eye to return to Move. The button changes to four arrows.', 'Move · One finger to travel'),
+    press('Look', 'Tap again to return to movement. The default tap also releases a pin.', {
+      status: 'Move first',
+    }),
     press(
       'Hold camera',
       'Hold the camera button for shortcuts. On desktop, right-click it or use Shift + Enter.',
@@ -986,8 +984,8 @@ topic(
     ),
     press(
       'Full options',
-      'Open the complete camera settings. Choose Cycle for Move, View and Orbit on successive taps.',
-      panel('Camera tap', 'Cycle · Move, View, Orbit', 'Personal controls', 'settings-2'),
+      'Open the complete camera settings. Choose Cycle for Move, Look and Orbit on successive taps.',
+      panel('Camera tap', 'Cycle · Move, Look, Orbit', 'Personal controls', 'settings-2'),
     ),
   ],
   { perspective: true },
@@ -1012,89 +1010,6 @@ topic('detail-device', 'host dm player table', 'Choose a device detail level', '
   ),
 ])
 topic(
-  'move-height',
-  'host dm player table',
-  'Change camera height without tilting',
-  'camera',
-  'brook',
-  [
-    drag(
-      'Rise in Move',
-      'screen',
-      'screenUp',
-      'Check for the four arrows on the right. Slide two fingers up together. The camera and its aim rise without tilting.',
-      { panY: 1.65, status: 'Move · Rise' },
-      'lift',
-    ),
-    cameraSwitch('Move', 'Tap the four arrows to enter View. The eye appears.', 'View · One finger to look'),
-    drag(
-      'Tilt the camera',
-      'screen',
-      'screenUp',
-      'In View, drag one finger vertically to tilt from the same spot. Two fingers travel across the ground.',
-      { pitch: 1.04, status: 'View · Tilt' },
-    ),
-    cameraSwitch('View', 'Tap the eye to return to Move. Slide two fingers down together to descend.', 'Move · Two fingers for height'),
-  ],
-  { perspective: true },
-)
-topic(
-  'layers-key',
-  'host dm player table',
-  'Hide above, restore and find a floor',
-  'layers',
-  'chamber',
-  [
-    press(
-      'Auto',
-      'Tap the layers button below the camera. Hide above opens the floor slider. Its stops come from visible floors.',
-      { status: 'Hide above · Upper room', sampleHeight: 2.25 },
-    ),
-    slide(
-      'Hide above',
-      1,
-      0,
-      1,
-      'Drag down to hide the upper room. Small changes in stair height do not need their own stop.',
-      { sampleHeight: 0, status: 'Lower room' },
-    ),
-    press(
-      'Find floor',
-      'Use the focus icon beside the slider to centre a nearby floor. This is useful if the selected floor is outside the shot.',
-      { panY: 0.3, zoom: 0.9, status: 'Lower room in view' },
-    ),
-    press(
-      'Lock floor',
-      'Keep the selected height while you inspect another piece. Collapse the slider to save space.',
-      { status: 'Locked · Lower room' },
-    ),
-    press(
-      'Hold Layers',
-      'Hold for wall height, opening size, fading and Follow selected. Advanced options include Exact slice for DMs.',
-      panel('Layers', 'Low walls · Camera-facing section'),
-    ),
-    slide(
-      'Hide above',
-      0,
-      1,
-      1,
-      'Drag up to restore the upper floor. All at the top restores the complete permitted view.',
-      { sampleHeight: null, card: null, status: 'All floors' },
-    ),
-    press(
-      'Off',
-      'Tap the layers button again for Off. A player can only explore surfaces supplied by the host.',
-      { status: 'Layers off' },
-    ),
-    press(
-      'Auto again',
-      'Tap once more to return to Auto. You can also double-tap the slider value to switch straight to Auto.',
-      { focusFloor: true, localPick: 'two', status: 'Auto · Opening' },
-    ),
-  ],
-  { radius: 4, angleCam: 0.14, pitch: 1.1, zoom: 1.6, cutArea: 4 },
-)
-topic(
   'explore-depth',
   dm,
   'Explore a layer or slice through rock',
@@ -1109,19 +1024,15 @@ topic(
     ),
     press(
       'Cutaway settings',
-      'Hold Layers and open Advanced options. Set the centre detection radius and grid limit for free camera exploration.',
+      'Use the settings button beside Cutaway. Set the centre detection radius and grid limit for free camera exploration.',
       panel('Centre detection', '12% of the short edge · 4 grids'),
     ),
-    press(
-      'Slice',
-      'Select Exact slice and choose Loaded world. Switch from Snap to Free for exact heights.',
-      {
-        card: null,
-        localPick: null,
-        focusFloor: false,
-        status: 'World slice · 3 grids',
-      },
-    ),
+    press('Slice', 'Select Slice and choose Loaded world. Switch from Snap to Free for exact heights.', {
+      card: null,
+      localPick: null,
+      focusFloor: false,
+      status: 'World slice · 3 grids',
+    }),
     slide(
       'Slice',
       3,
@@ -2365,7 +2276,7 @@ topic(
       'Look into the gap',
       'screen',
       'screenRight',
-      'In View, drag one finger or the left mouse button. Look between the slab and the original floor.',
+      'Use two fingers or right-drag. Look between the slab and the original floor.',
       { pitch: 0.18, angleCam: 1.21, status: '1.5 grids clear' },
       'orbit',
     ),
@@ -3821,15 +3732,15 @@ topic(
       'Look around',
       'screen',
       'screenRight',
-      'Slide two fingers to pan and change height in Move. Right-drag with a mouse to pan and tilt. A directing DM can also reframe this camera.',
+      'In Move, two fingers pan sideways and change height vertically. Right-drag to pan and tilt. A directing DM can also reframe this camera.',
       { angleCam: 0.21, panX: 1.45 },
       'orbit',
     ),
     flyIn({ zoom: 0.78, status: 'Free · Flight' }),
-    cameraSwitch(
-      'Move',
-      'Tap the four arrows on the right to enter View. The eye appears. Mouse buttons switch too.',
-      'One finger · View',
+    press(
+      'Swap camera controls',
+      'Tap Move on the camera button to switch one-finger and two-finger controls. Mouse buttons switch too.',
+      'One finger · Look',
     ),
     press(
       'Toggle markers',
@@ -3839,14 +3750,10 @@ topic(
         status: 'Markers hidden',
       },
     ),
-    press(
-      'Cutaway',
-      'Cycle Layers to Auto to lift an obstructing roof. Character sight still limits this display.',
-      {
-        roof: false,
-        status: 'Cutaway on',
-      },
-    ),
+    press('Cutaway', 'Hide a roof blocking the camera. Character sight still limits this display.', {
+      roof: false,
+      status: 'Cutaway on',
+    }),
     press(
       'Disconnect',
       'Use the exit control to disconnect just this display.',

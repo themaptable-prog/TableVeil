@@ -180,7 +180,7 @@ function terrainMaterial(uniforms, liquid, ultra = false) {
           '#include <begin_vertex>',
           `
           #include <begin_vertex>
-          tvOffset=vec3(position.xz-tvCell.xz,tvStyle.x>0.?1.:tvStyle.x==0.?-1.:0.);
+          tvOffset=vec3(position.xz-tvCell.xz,tvStyle.x>0.?1.:0.);
           if(tvStyle.z>.5 && tvStyle.y>position.y && tvWaterView<.5) tvOffset.z=0.;`,
         )
       s.fragmentShader =
@@ -192,11 +192,7 @@ function terrainMaterial(uniforms, liquid, ultra = false) {
         vec2 px=max(fwidth(tvOffset.xy),vec2(.0001));
         vec2 e=(vec2(.5)-abs(tvOffset.xy))/px;
         float edge=(1.-smoothstep(.05,1.15,min(e.x,e.y)))*(1.-smoothstep(.09,.28,max(px.x,px.y)));
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.99,.93,.71),tvGrid*.66*edge*max(0.,tvOffset.z));
-        if(tvOffset.z<-.5){
-          float hatched=(1.-smoothstep(.1,.24,abs(fract(dot(tvOffset.xy,vec2(5.,3.)))-.5)));
-          diffuseColor.rgb*=.58-.14*hatched*(1.-smoothstep(.03,.08,max(px.x,px.y)));
-        }
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.99,.93,.71),tvGrid*.66*edge*tvOffset.z);
         ${liquid ? 'diffuseColor.a=tvWaterView>.5?.17:mix(.9,.52,tvClarity);' : ''}`,
         )
     }
@@ -493,16 +489,6 @@ function terrainMaterial(uniforms, liquid, ultra = false) {
       }
       `
       }
-      if(tvKind.x==0.){
-        // A clipped solid is never a walkable floor. Mark it with a
-        // continuous diagonal grain, no grid and only an exterior trim.
-        float phase=dot(tvPos.xz,vec2(4.7,3.3));
-        float stroke=1.-smoothstep(.07,.18,abs(fract(phase)-.5));
-        vec4 rim=mod(floor(tvKind.y/vec4(1.,2.,4.,8.)),2.);
-        vec4 dist=vec4(.5+delta.y,.5-delta.x,.5-delta.y,.5+delta.x);
-        float trim=dot(rim,vec4(1.)-smoothstep(vec4(.02),vec4(.05),dist));
-        diffuseColor.rgb*=.55-.13*stroke*detail-.19*min(1.,trim);
-      }
       if(tvKind.x>0.)diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.99,.93,.71),tvGrid*.6*cellLine);
     `,
       )
@@ -695,7 +681,6 @@ function cutaway(batches, pitch, occluded, at) {
   return (pt, radius = 4, camera, shown, policy) => {
     if (!pt && !current.size) return
     next.clear()
-    const section = policy?.section
     if (pt && radius > 0) {
       const { x, z } = pt
       let y = pt.y
@@ -720,28 +705,9 @@ function cutaway(batches, pitch, occluded, at) {
         const ox = sector.x - x,
           oz = sector.z - z
         const t = span > 1e-8 ? clamp((ox * dx + oz * dz) / span, 0, 1) : 0
-        if (!section?.wide && (ox - t * dx) ** 2 + (oz - t * dz) ** 2 > margin * margin) continue
+        if ((ox - t * dx) ** 2 + (oz - t * dz) ** 2 > margin * margin) continue
         for (const b of sector.blocks) {
-          if ((active != null && b.cell.id === active) || shown?.has(b.cell.id)) continue
-          if (section) {
-            // Retain ramps and minor changes in floor elevation. A suspended
-            // slab is a roof. Rock rising from the floor is a boundary.
-            const base = b.cell.cutFloor ?? section.ground
-            if (b.max <= base + (b.cell.cutCap ? 0.01 : policy.protect)) continue
-            if (b.min <= base + 0.1 || b.cell.cutCap) {
-              const gate = base + section.height
-              if (b.max <= gate + 0.01 || !section.front(b.x, b.z, b.max, 0.71)) continue
-              if (!b.cell.cutCap && b.cell.corners && Math.min(...b.heights) <= base + 0.61) continue
-              next.add(b)
-              section.draw.rock(b, gate)
-              continue
-            }
-            if (section.roof(b.x, b.z, b.min) || (section.wide && section.front(b.x, b.z, b.max))) {
-              next.add(b)
-              continue
-            }
-          }
-          if (b.cell.cutCap) continue
+          if ((active != null && b.cell.id === active) || shown?.has(b.cell.id) || b.cell.cutCap) continue
           if (policy && b.max <= y + policy.protect && !b.cell.openTop) continue
           const bx = b.x - x,
             bz = b.z - z
@@ -784,29 +750,6 @@ function cutaway(batches, pitch, occluded, at) {
             else reach = radius * (1 - t) + padding
           } else if (!policy?.surface && b.max > y + 0.75 && along > 0) reach += (padding - 0.71) * (1 - t)
           if ((bx - t * dx) ** 2 + (bz - t * dz) ** 2 <= reach * reach) next.add(b)
-        }
-      }
-    }
-    // A newly exposed interior cut needs a narrow reveal where the old
-    // chunk had culled a hidden face. Fill only the previous shared height.
-    if (section) {
-      for (const b of next) {
-        section.lifted.add(b.cell.id)
-        const base = b.cell.cutFloor ?? section.ground
-        const top = b.min <= base + 0.1 || b.cell.cutCap ? base + section.height : b.base
-        for (let i = 0; i < 4; i++) {
-          const [dx, dz] = directions[i]
-          for (const n of at(b.x + dx, b.z + dz)) {
-            if (next.has(n)) continue
-            const lo = Math.max(n.base, top, b.base)
-            const hi = Math.min(
-              n.heights[(i + 2) % 4],
-              n.heights[(i + 3) % 4],
-              b.heights[i],
-              b.heights[(i + 1) % 4],
-            )
-            if (hi > lo + 0.001) section.draw.seam(n, i, lo, hi)
-          }
         }
       }
     }
@@ -944,7 +887,7 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
         const natural = (t) => t <= 3 || t === 6 || (t >= 16 && t <= 30) || t >= 46
         ground.accent = surf.accent
         const edgeStyles =
-          short || large || cell.cutCap
+          short || large
             ? null
             : near.map((stack, i) => {
                 let closest,
@@ -995,18 +938,8 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
           return a.color.clone().lerp(b.color, 0.5)
         }
         const surfaceInfo = [
-          cell.cutCap ? 0 : surf.type,
-          cell.cutCap
-            ? near.reduce(
-                (mask, rows, n) =>
-                  rows.some((b) => b.cell.cutCap && Math.abs(b.y - y) < 0.025) ? mask : mask | (1 << n),
-                0,
-              )
-            : liquid
-              ? level
-              : surf.liquid
-                ? Math.max(...heights) + 0.02
-                : 0,
+          surf.type,
+          liquid ? level : surf.liquid ? Math.max(...heights) + 0.02 : 0,
           !cell.hideWater && (liquid || surf.liquid) ? 1 : 0,
           surf.rough,
         ]
@@ -1150,7 +1083,7 @@ export function buildTerrain(world, getDef = () => null, options = {}) {
           }
       }
       // Preserve clean grid edges and flat liquid surfaces.
-      if (!cell.openTop && !cell.cutCap && !short && !large && !liquid && !surf.liquid) {
+      if (!cell.openTop && !short && !large && !liquid && !surf.liquid) {
         ground.accent = surf.accent
         dressCell(ground, cell, surf, source, meta, options.quality === 'high')
       }

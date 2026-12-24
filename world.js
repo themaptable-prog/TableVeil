@@ -1,4 +1,3 @@
-import { layerDemos } from './layer-demos.js'
 import { composeMountain } from './deep-mountain.js'
 import { layerTest, visibleSkin } from './strata.js'
 import {
@@ -31,9 +30,8 @@ export const arenas = [
     '100 × 100 · 10,000 blocks and 5,200 pieces, with a village, orchard and river crossings',
   ],
   ['Deep Mountain', 'granite', 'Two sloping passages, a flooded vault and a dragon above the lake'],
-  ...layerDemos.map(({ name, mat, description }) => [name, mat, description]),
 ]
-export const largeWorldIndex = 2 + landscapes.length
+export const largeWorldIndex = arenas.length - 2
 function rand(seed) {
   return () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
 }
@@ -60,8 +58,6 @@ export function createWorld(index = 0, size = 17, name, depth = size) {
     }
   if (index === largeWorldIndex) return composeValley(w, r)
   if (index === largeWorldIndex + 1) return composeMountain(w, r)
-  const demo = layerDemos[index - largeWorldIndex - 2]
-  if (demo) return demo.compose(w, r)
   const used = new Set()
   function add(asset, x, z, scale = 1, rot = 0, more = {}) {
     if (Math.max(Math.abs(x), Math.abs(z)) > half + 0.3) return

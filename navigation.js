@@ -37,6 +37,8 @@ export const defaults = Object.freeze({
 // The window orientation chooses one saved set of rates. Panels, zoom,
 // backing-store resolution and the dimensions of the canvas play no part.
 export const verticalScreen = globalThis.matchMedia?.('(orientation: portrait)')
+const phone = globalThis.navigator?.userAgentData?.mobile ||
+  /iPhone|iPod|Android.*Mobile|Windows Phone/i.test(globalThis.navigator?.userAgent || '')
 export const activeProfile = (c) =>
   c.profile === 'auto' ? (verticalScreen?.matches ? 'portrait' : 'landscape') : c.profile
 export const profileChoices = [
@@ -46,7 +48,7 @@ export const profileChoices = [
 ]
 export const tapChoices = [
   ['smart', 'Swap or release pin'],
-  ['cycle', 'Move → View → Orbit'],
+  ['cycle', 'Move → Look → Orbit'],
   ['quick', 'Open shortcuts'],
   ['swap', 'Swap controls'],
   ['pin', 'Pin / release centre'],
@@ -57,34 +59,6 @@ export const tapChoices = [
   ['in', 'Fly / zoom in'],
   ['out', 'Fly / zoom out'],
 ]
-
-// The right-hand camera key describes these controls. The top toolbar's
-// piece tool and the user's tap shortcut are independent of this choice.
-const move = {
-  label: 'Move', icon: 'move',
-  hint: 'One finger travels. Slide two fingers sideways to pan or up and down to change height.',
-  toast: 'Move · Two fingers up or down for height',
-}
-const view = {
-  label: 'View', icon: 'eye',
-  hint: 'One finger pans and tilts. Two fingers travel across the ground at the same height.',
-  toast: 'View · One finger to pan and tilt',
-}
-const orbit = {
-  label: 'Orbit', icon: 'pin',
-  hint: 'One finger orbits the pin. Two fingers roll and zoom.',
-  toast: 'Orbit · One finger to circle the pin',
-}
-const lens = {
-  label: 'Lens', icon: 'pin',
-  hint: 'One finger rolls and zooms. Two fingers orbit the pin.',
-  toast: 'Lens · One finger to roll and zoom',
-}
-export function cameraControl(moveFirst, pinned = false) {
-  if (pinned) return moveFirst ? orbit : lens
-  return moveFirst ? move : view
-}
-const swapped = { one: 'two', two: 'one', left: 'right', right: 'left' }
 
 function touchResponse(p, id, source, pinned) {
   const profile = activeProfile(p)
@@ -98,8 +72,10 @@ function touchResponse(p, id, source, pinned) {
       return stroke * (pinned ? p.touchRoll : p[profile + 'Pan'])
     case 'twoY':
       return stroke * (pinned ? p.touchLens : p.touchTilt)
-    case 'heightY':
-      return stroke * p.touchLift
+    case 'pedestalY':
+      return stroke * p.touchLift * (phone && verticalScreen?.matches ? 8 : 1)
+    case 'threeY':
+      return p.touchLift
     case 'pinchIn':
       return p.pinchGain * p.touchIn
     case 'pinchOut':
@@ -130,7 +106,8 @@ const routes = {
     pinchOut: ['flight', 6, 0.78],
     twoX: ['yaw', 0.7],
     twoY: ['pitch', 0.49],
-    heightY: ['lift'],
+    pedestalY: ['lift'],
+    threeY: ['lift'],
     leftX: ['side'],
     leftY: ['forward'],
     rightX: ['yaw'],
@@ -170,7 +147,6 @@ const touch = new Set(['one', 'two', 'three', 'pinchIn', 'pinchOut'])
 export class Navigation {
   constructor(cam, prefs = { ...defaults }) {
     this.cam = cam
-    this.moveFirst = true
     this.prefs = prefs
     for (const [key, value] of Object.entries(defaults)) prefs[key] ??= value
     this.target = new Vector3()
@@ -183,9 +159,6 @@ export class Navigation {
 
   get busy() {
     return this.pending.size > 0
-  }
-  get control() {
-    return cameraControl(this.moveFirst, this.mode === 'pin')
   }
   get yaw() {
     const eye = this.cam.position
@@ -233,9 +206,7 @@ export class Navigation {
 
   // Use raw event speed before easing so changing the frame rate, panel
   // layout, or a device's gain cannot change the response curve.
-  input({ source, dx = 0, dy = 0, amount = 0, dt = 16, pad = false }) {
-    const physical = source
-    if (!this.moveFirst) source = swapped[physical] || physical
+  input({ source, dx = 0, dy = 0, amount = 0, dt = 16, pad = false, physical = source }) {
     if (source === 'trackpad') {
       pad = true
       source = amount > 0 ? 'pinchOut' : 'pinchIn'
@@ -259,10 +230,10 @@ export class Navigation {
     }
     if (scalar.has(source)) return enqueue(source, amount * 210)
     const x = enqueue(source + 'X', dx)
-    // Only the Move key permits touchscreen lift. Check actual contacts,
-    // before any swap, so a View drag or trackpad scroll can't trigger it.
-    const lift = !pad && this.control === move && (physical === 'two' || physical === 'three')
-    return enqueue(lift ? 'heightY' : source + 'Y', -dy) || x
+    // Look swaps the one- and two-finger inputs. Check the physical contacts
+    // as well as their assigned action so only a Move touchscreen drag lifts.
+    const pedestal = this.mode === 'free' && !pad && physical === 'two' && source === 'two'
+    return enqueue(pedestal ? 'pedestalY' : source + 'Y', -dy) || x
   }
 
   tick(dtMs) {

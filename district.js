@@ -193,14 +193,7 @@ function makeGroup(root, d, instance, resolve, quality) {
   }
   const sphere = bounds.getBoundingSphere(new T.Sphere())
   const low = !instance.parts?.length && grove(d, bounds, instance.color)
-  return {
-    definition: d,
-    rows: [],
-    sphere,
-    bounds,
-    near: new Batch(root, parts),
-    far: low ? new Batch(root, low) : null,
-  }
+  return { rows: [], sphere, bounds, near: new Batch(root, parts), far: low ? new Batch(root, low) : null }
 }
 
 function castRow(row, ray, results) {
@@ -288,7 +281,7 @@ export function district(scene) {
   }
   let visible = 0,
     detail = 0
-  function frame(cam, viewport, opt, cutRay, inWindow, section) {
+  function frame(cam, viewport, opt, cutRay, inWindow) {
     if (!groups.size) {
       visible = detail = 0
       return
@@ -312,13 +305,9 @@ export function district(scene) {
         const range = nearGrid ? Math.max(9, nearGrid * row.scale * Math.min(1.5, g.sphere.radius * 1.7)) : 0
         row.batch = g.far && !chosen && d2 > range * range ? g.far : g.near
         if (cutRay && !chosen && !opt.shownSet?.has(id) && row.item.role !== 'pc') {
-          const clipped = section?.piece(row.item, row.pos, row.scale, g.bounds, g.definition)
-          if (clipped) continue
-          if (clipped !== false) {
-            if (inWindow?.(row.item, row.pos, row.scale, g.bounds)) continue
-            scratch.length = 0
-            if (castRow(row, cutRay, scratch)) continue
-          }
+          if (inWindow?.(row.item, row.pos, row.scale, g.bounds)) continue
+          scratch.length = 0
+          if (castRow(row, cutRay, scratch)) continue
         }
         row.visible = true
         visible++

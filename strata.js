@@ -34,8 +34,7 @@ export function strata(world, publicOnly = false) {
     prior.publicOnly === publicOnly &&
     (!publicOnly ||
       cells.every(
-        (c, i) =>
-          c === prior.references[i] && upperBound(c) === prior.top[i] && lowerBound(c) === prior.low[i],
+        (c, i) => c === prior.references[i] && upperBound(c) === prior.top[i] && lowerBound(c) === prior.low[i],
       ))
   )
     return prior
@@ -97,8 +96,7 @@ export function strata(world, publicOnly = false) {
         { x, z } = a.c
       for (const [dx, dz] of edges) {
         const k = key(x + dx, z + dz)
-        if (seen.has(k) || Math.abs(x + dx - from.c.x) > limit || Math.abs(z + dz - from.c.z) > limit)
-          continue
+        if (seen.has(k) || Math.abs(x + dx - from.c.x) > limit || Math.abs(z + dz - from.c.z) > limit) continue
         let best,
           gap = Infinity
         const h = upperBound(a.c, x + dx * 0.5, z + dz * 0.5)
@@ -222,9 +220,7 @@ export const cutDefaults = {
   cutSense: 'auto',
   cutRadiusPct: 12,
   cutLimit: 4,
-  cutDelay: 300,
-  section: 'camera',
-  wallHeight: 'low',
+  cutDelay: 250,
   cutBias: 'current',
   cutGuide: false,
   actorFade: true,

@@ -96,9 +96,6 @@ export function lobbyMarkup(world, worlds, previous, reason, largeIndex, quality
  <div class="saved">${[world, ...recent].map((v, n) => `<button data-a="load:${esc(v.id)}"><i class="swatch theme${n}">${icon(['castle', 'trees', 'tent-tree'][n], 25)}</i><span>${esc(v.name)}<small>${metrics(v)}</small></span>${icon('chevron-right', 19)}</button>`).join('')}
  <button class="valley" data-a="arena:${largeIndex}"><i class="swatch">${icon('mountain-snow', 26)}</i><span>Copperleaf Valley<small>100 × 100 · 5,200 pieces</small></span><em>Demo</em></button>
  <button class="deep-demo" data-a="arena:${largeIndex + 1}"><i class="swatch">${icon('layers', 26)}</i><span>Deep Mountain<small>Split tunnels and a sunken vault</small></span><em>Demo</em></button>
- <button class="inn-demo" data-a="arena:${largeIndex + 2}"><i class="swatch">${icon('house', 26)}</i><span>The Foxglove Inn<small>From the cellar to the loft</small></span><em>Demo</em></button>
- <button class="city-demo" data-a="arena:${largeIndex + 3}"><i class="swatch">${icon('castle', 26)}</i><span>Lanternfall<small>A city on underground terraces</small></span><em>Demo</em></button>
- <button class="pass-demo" data-a="arena:${largeIndex + 4}"><i class="swatch">${icon('mountain-snow', 26)}</i><span>Needlepass<small>Crossing tunnels and a flooded dig</small></span><em>Demo</em></button>
  <button class="mill" data-a="mill"><i class="swatch">${icon('waves', 26)}</i><span>The Flooded Mill<small>Interiors and flooded caves</small></span><em>Demo</em></button>
  <button class="reach" data-a="atlas:1000"><i class="swatch">${icon('trees', 26)}</i><span>The Verdant Reach<small>1,000 × 1,000 · 520,000 pieces</small></span><em>Atlas</em></button></div>
  <footer><a href="./studio/" target="_blank" rel="noopener">${icon('boxes', 18)} Studio ${icon('arrow-up-right', 15)}</a><button data-a="registry">${icon('package-open', 17)} Designs</button><button data-a="install">${VERSION}</button></footer>
