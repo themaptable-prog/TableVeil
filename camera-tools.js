@@ -160,12 +160,12 @@ export function cameraTools(c, moveFirst, ui, quick = false) {
     slider('pinchGain', 'Pinch ×') +
     (quick ? slider('padGain', 'Trackpad ×') + slider('mouseGain', 'Mouse ×') : '')
   const motion =
-    slider('touchLift', 'Camera height ×') +
     slider('touchTilt', 'Tilt ×') +
     slider('touchArc', 'Vertical orbit ×') +
     slider('touchWalk', 'Walk ×') +
     slider('touchIn', 'Pinch together · fly ×') +
     slider('touchOut', 'Pinch apart · fly ×') +
+    slider('touchLift', 'Camera height ×') +
     slider('touchRoll', 'Pinned roll ×') +
     slider('touchLens', 'Pinned zoom ×')
   const assignment = select('nav.tapAction', 'Camera tap', tapChoices, c.tapAction)
@@ -204,18 +204,6 @@ export function cameraTools(c, moveFirst, ui, quick = false) {
       'Auto follows device orientation. Changes apply to the named preset. Fix a preset to keep the same rates when you rotate the device. Menus and zoom never scale the gestures.',
     ) +
     sub('Touch inputs') +
-    select(
-      'nav.moveVertical',
-      'Move · two fingers up/down',
-      [
-        ['height', 'Camera height'],
-        ['tilt', 'Tilt'],
-      ],
-      c.moveVertical,
-    ) +
-    hint(
-      'Camera height lifts or lowers the view without changing its angle. This also applies to trackpad scrolling. In Look, drag one finger to pan and tilt.',
-    ) +
     gestures +
     sub('Touch movements') +
     motion

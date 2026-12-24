@@ -1,6 +1,6 @@
 # TableVeil
 
-**v2026.12.24.2** · 49 world templates · 2,794 catalogue entries · 22 building plans · 136 guided demonstrations
+**v2026.12.24.3** · 49 world templates · 2,794 catalogue entries · 22 building plans · 136 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice and rules. The optional Encounter organiser can track turn order.
 
@@ -92,9 +92,9 @@ Start in **Free**. In **Move** or **Play**, tap or click a visible piece or surf
 | Input | Free | Pinned |
 | --- | --- | --- |
 | One finger, left mouse drag or trackpad click-drag | Move sideways or walk at the current height | Orbit sideways or vertically |
-| Two fingers sliding together, or trackpad scrolling | Pan left or right and raise or lower the camera | Roll sideways. Slide up to zoom in or down to zoom out. |
+| Two fingers sliding on the touchscreen | Pan left or right and raise or lower the camera | Roll sideways. Slide up to zoom in or down to zoom out. |
 | Spread or pinch on touch or trackpad | Fly forwards or backwards along the viewing direction | Pinch is off |
-| Right mouse drag | Pan and tilt | Left zooms in, right zooms out. Drag vertically to change height. |
+| Right mouse drag or trackpad scrolling | Pan and tilt | Left zooms in, right zooms out. Drag vertically to change height. |
 | Mouse wheel | Roll | Roll |
 | Three fingers, vertical drag on touch | Raise or lower the camera | No action |
 | Middle mouse drag, vertical | Raise or lower the camera | Raise or lower the camera |
@@ -102,7 +102,7 @@ Start in **Free**. In **Move** or **Play**, tap or click a visible piece or surf
 
 **Fly and steer.** In free mode, slide both fingers diagonally while spreading them apart to fly forward, turn and change height together. Bring them closer to fly back. You can start with either motion, change direction or stop one motion without lifting your fingers. With **Swap controls** on, two fingers move across the ground while pinching still controls flight.
 
-**Change camera height.** In Move, slide two fingers up to rise and down to descend. The aim moves the same distance, keeping the angle steady. Trackpad scrolling follows the same mapping. To tilt on touch, tap Move for Look and drag one finger vertically. Hold the camera button and adjust **Camera height ×** under Touch movements. Restore the earlier gesture in **Full options → Move · two fingers up/down → Tilt**. [Practise changing camera height](learn/#move-height).
+**Change camera height.** In Move, slide two fingers up to rise and down to descend. The aim moves the same distance, keeping the angle steady. Trackpad scrolling still pans and tilts. To tilt on touch, tap Move for Look and drag one finger vertically. Hold the camera button and adjust **Camera height ×** under Touch movements. [Practise changing camera height](learn/#move-height).
 
 **Keyboard.** In free mode, use **WASD** to move and the arrow keys to look around. While pinned, both sets orbit. **E / Q** raise and lower the camera. **J / L** roll the view.
 

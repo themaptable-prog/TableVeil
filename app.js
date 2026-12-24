@@ -4339,9 +4339,9 @@ function cameraPanel() {
     sub('Phone and trackpad') +
     hint(
       (pan
-        ? 'Move · Drag one finger to travel. Slide two fingers sideways to pan and vertically for your selected height or tilt control.'
+        ? 'Move · Drag one finger to travel. On the touchscreen, slide two fingers sideways to pan or vertically to raise and lower the camera.'
         : 'Look · Drag one finger to pan and tilt. Drag two fingers to travel across the ground.') +
-        ' Pinch or spread as you slide to fly at the same time. Three fingers always adjust height in free view. On a trackpad, click-drag for one finger and scroll for two.',
+        ' Pinch or spread as you slide to fly at the same time. Three fingers always adjust height in free view. In Move, trackpad scrolling pans and tilts.',
     ) +
     hint(
       'Pinned · ' +
@@ -4461,7 +4461,7 @@ function contents(s) {
         guideLink() +
           sub('Explore') +
           hint(
-            'In Move, drag to travel. Slide two fingers sideways to pan and up or down to change camera height by default. Pinch to fly. Tap Move to switch to Look, then drag one finger to pan and tilt. Tap a piece or surface to pin it, then drag to orbit. Double-tap to release. Use the mouse wheel to roll. Hold the camera button to adjust speeds.',
+            'In Move, drag to travel. Slide two fingers sideways to pan and up or down to change camera height. Pinch to fly. Tap Move to switch to Look, then drag one finger to pan and tilt. Tap a piece or surface to pin it, then drag to orbit. Double-tap to release. Use the mouse wheel to roll. Hold the camera button to adjust speeds.',
           ) +
           sub('Build') +
           hint(
@@ -4609,9 +4609,7 @@ function contents(s) {
           ]) +
           hint(
             pan
-              ? 'Drag to move. Slide two fingers sideways to pan and vertically to ' +
-                  (opts.camera.moveVertical === 'tilt' ? 'tilt' : 'change height') +
-                  '. Right-drag to look. Tap to pin, then drag to orbit.'
+              ? 'Drag to move. Slide two fingers sideways to pan or vertically to change height. Right-drag to look. Tap to pin, then drag to orbit.'
               : 'Swapped. Drag to look. Two fingers or right-drag to move. Tap to pin, then use two fingers or right-drag to orbit.',
           ) +
           (dm()

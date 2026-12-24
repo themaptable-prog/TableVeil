@@ -100,7 +100,7 @@ def run(browser):
     c.route("**/*", seam)
     c.add_init_script(
         "localStorage.setItem('tableveil.prefs',"
-        "JSON.stringify({opts:{quality:'low',reducedMotion:true}}))"
+        "JSON.stringify({opts:{quality:'low',reducedMotion:true,camera:{moveVertical:'tilt'}}}))"
     )
     p = load(c)
     errors = []
@@ -134,12 +134,11 @@ def run(browser):
         assert js("JSON.parse(localStorage.getItem('tableveil.prefs')).opts.camera.device") == name
         js("check.act('close')")
 
-    def vertical(name, gain=1):
+    def lift_gain(gain):
         js("check.act('camera')")
-        p.select_option('select[data-f="nav.moveVertical"]', name)
         p.locator('input[data-f="nav.touchLift"]').fill(str(gain))
         stored = js("JSON.parse(localStorage.getItem('tableveil.prefs')).opts.camera")
-        assert stored["moveVertical"] == name and stored["touchLift"] == gain
+        assert stored["touchLift"] == gain
         js("check.act('close')")
 
     def touch(kind, points, when=None):
@@ -213,21 +212,18 @@ def run(browser):
     raised = pose()
     turned(drag(50, 0, 2), raised, 22 * 0.7 * 1.6 / 2, 0)
     reset()
-    vertical("height", 2)
+    lift_gain(2)
     near(translation(drag(dy=50, fingers=2)), [0, -1, 0])
     reset()
-    vertical("tilt")
-    turned(drag(50, -50, 2), free, 22 * 0.7 * 1.6 / 2, 22 * 0.49 / 2)
+    lift_gain(1)
+    near(translation(drag(dy=50, fingers=2)), [0, -0.5, 0])
     reset()
-    check_flying_turn(drag(40, -30, 2, 8), 40, -30, tilt=True)
-    reset()
-    vertical("height")
     js("check.act('cameraKey')")
     turned(drag(50, -50), free, 22 * 0.7 * 1.6 / 2, 22 * 0.49 / 2)
     reset()
     near(translation(drag(dy=-40, fingers=2)), [0, 0, -2.4])
     js("check.act('cameraKey')")
-    print("Move height, tilt override, Look tilt, swap, menu stability and saved height multiplier passed")
+    print("Move height, Look tilt, swap, menu stability and saved height multiplier passed")
 
     # Both signals arrive in a single sample. Exercise both pinch directions
     # and cases where either the span or the midpoint moves farther.
@@ -317,15 +313,10 @@ def run(browser):
     device("trackpad")
     near(translation(mouse("left", 50, 0)), [3, 0, 0])
     reset()
-    near(translation(wheel(0, 50)), [0, 0.5, 0])
-    reset()
-    vertical("height", 1.5)
-    near(translation(wheel(0, -50)), [0, -0.75, 0])
-    reset()
-    vertical("tilt")
+    lift_gain(1.5)
     turned(wheel(-50, 50), free, 22 * 0.7 / 2, 22 * 0.49 / 2)
+    lift_gain(1)
     reset()
-    vertical("height")
     js("check.act('cameraKey')")
     turned(mouse("left", 50, -50), free, 22 * 0.7 / 2, 22 * 0.49 / 2)
     reset()
@@ -344,12 +335,12 @@ def run(browser):
             "Input.dispatchMouseEvent",
             dict(type="mouseWheel", x=500, y=320, deltaX=x * dpr, deltaY=y * dpr, modifiers=modifiers),
         )
-    check_flying_turn(pose(), 40, -30, pan=1)
+    check_flying_turn(pose(), 40, -30, pan=1, tilt=True)
     reset(focus)
     check_pose(wheel(-50, 50), dict(focus, lens=zoom, roll=math.radians(11)))
     reset(focus)
     turned(mouse("left", 50, -50), focus, 11, 11)
-    print("Trackpad drag, pan, height, tilt, swap and flight plus pinned orbit, roll and zoom passed")
+    print("Trackpad drag, pan, tilt, swap and flight plus pinned orbit, roll and zoom passed")
 
     # An ordinary wheel notch and horizontal trackpad scroll should still
     # work in the default mode. Leave ambiguous devices to the manual choice.

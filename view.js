@@ -283,7 +283,6 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       navPrefs.device = values.device
     }
     if (typeof values.reversePad === 'boolean') navPrefs.reversePad = values.reversePad
-    if (['height', 'tilt'].includes(values.moveVertical)) navPrefs.moveVertical = values.moveVertical
     if (profileChoices.some(([v]) => values.profile === v)) navPrefs.profile = values.profile
     if (tapChoices.some(([v]) => values.tapAction === v)) navPrefs.tapAction = values.tapAction
     for (const key of Object.keys(defaults)) {
@@ -1571,7 +1570,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         'aria-label',
         '3D battle map. ' +
           (v
-            ? 'Drag to move. Slide two fingers sideways to pan. Right-drag to look.'
+            ? 'Drag to move. Slide two fingers sideways to pan or vertically to change height. Right-drag to look.'
             : 'Drag to look. Two fingers or right-drag to move.') +
           ' Tap to pin, double-tap to release. Wheel rolls.',
       )
