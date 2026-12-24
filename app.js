@@ -4059,7 +4059,7 @@ function cameraPanel() {
     hint(
       (pan
         ? 'In Move, one finger travels. Slide two fingers sideways to pan or vertically to raise and lower the camera. On a portrait phone this height gesture has 8× response. Trackpad scrolling pans and tilts.'
-        : 'In Look, one finger pans and tilts. Two fingers or trackpad scrolling travel across the ground.') +
+        : 'In Look, one finger pans and tilts. Slide two fingers vertically to tilt or sideways to move sideways. Trackpad scrolling travels across the ground.') +
         ' Spread or pinch while dragging to fly. A vertical three-finger drag adjusts height in either free-camera layout.',
     ) +
     hint(
@@ -4314,7 +4314,7 @@ function contents(s) {
           hint(
             pan
               ? 'Drag to move. Slide two fingers sideways to pan or vertically to change height. Right-drag to look. Tap to pin, then drag to orbit.'
-              : 'Swapped. Drag to look. Two fingers or right-drag to move. Tap to pin, then use two fingers or right-drag to orbit.',
+              : 'In Look, slide two fingers vertically to tilt. Spread or pinch to fly as you tilt. Right-drag to move. Tap to pin, then use two fingers or right-drag to orbit.',
           ) +
           (dm()
             ? sub('Highlight') +

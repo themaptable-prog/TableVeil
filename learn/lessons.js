@@ -685,7 +685,7 @@ topic(
     flyIn({ range: 0.72, status: 'Free · Flight' }),
     press(
       'Swap',
-      'Hold the camera button and choose Swap to exchange the one- and two-finger drags and the left and right mouse buttons. Pinch and wheel actions stay the same.',
+      'Hold the camera button and choose Swap to switch between Move and Look and exchange the left and right mouse buttons. Pinch and wheel actions stay the same.',
       'One finger · Look',
       'Cutaway',
     ),
@@ -693,7 +693,7 @@ topic(
       'Look with one finger',
       'screen',
       'screenRight',
-      'In free mode, drag with one finger or the left button to look around. Two fingers or the right button now move along the ground.',
+      'In free mode, drag with one finger or the left button to look around. Slide two fingers vertically to tilt or sideways to move sideways. Spread or pinch as you tilt to fly. Right-drag to move along the ground.',
       { angleCam: 0.06, panX: 2.1 },
     ),
     press('Swap', 'Switch back to one-finger and left-button movement.', 'One finger · Move'),

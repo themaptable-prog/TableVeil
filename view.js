@@ -1509,7 +1509,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         '3D battle map. ' +
           (v
             ? 'Drag to move. Slide two fingers sideways to pan or vertically to raise and lower the camera. Right-drag to look.'
-            : 'Drag to look. Two fingers or right-drag to move.') +
+            : 'Drag to look. Slide two fingers vertically to tilt or sideways to move sideways. Spread or pinch to fly. Right-drag to move.') +
           ' Tap to pin, double-tap to release. Wheel rolls.',
       )
       if (panning !== v) settle()

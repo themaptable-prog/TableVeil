@@ -1,6 +1,6 @@
 # TableVeil
 
-**v2026.12.24.5** · 46 world templates · 2,794 catalogue entries · 22 building plans · 134 guided demonstrations
+**v2026.12.24.6** · 46 world templates · 2,794 catalogue entries · 22 building plans · 134 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice and rules. The optional Encounter organiser can track turn order.
 
@@ -101,13 +101,13 @@ Start in **Free**. In **Move** or **Play**, tap or click a visible piece or surf
 | Middle mouse drag, vertical | Raise or lower the camera | Raise or lower the camera |
 | **+ / −** | Fly forwards or backwards | Zoom in or out |
 
-**Fly and steer.** In Move, slide both fingers diagonally while spreading them apart to fly forward, pan and change height together. Bring them closer to fly back. You can start with either motion, change direction or stop one motion without lifting your fingers. With **Swap controls** on, two fingers move across the ground while pinching still controls flight.
+**Fly and steer.** In Move, slide both fingers diagonally while spreading them apart to fly forward, pan and change height together. Bring them closer to fly back. You can start with either motion, change direction or stop one motion without lifting your fingers. With **Look** showing, slide both fingers vertically to tilt or sideways to move sideways. Spread to fly forward or pinch together to fly backward. You can tilt and fly in the same gesture.
 
 **Keyboard.** In free mode, use **WASD** to move and the arrow keys to look around. While pinned, both sets orbit. **E / Q** raise and lower the camera. **J / L** roll the view.
 
 **Trackpads.** Use **Menu → Display → Camera controls → Desktop input**. Try **Auto** first. Choose **Trackpad** if two-finger scrolling rolls the view, or **Mouse** if the wheel moves it. Use **Reverse scroll** if needed. Browsers provide pointer and scroll events, so one-finger movement needs a click-drag. Pinch depends on the browser and operating system passing that gesture to TableVeil. Hold the camera button and choose **Closer** or **Further** if pinch is unavailable. [Practise trackpad controls](learn/#swap).
 
-**Tuning.** Camera rates use input distance and speed. Opening a panel or changing the lens leaves the movement rates alone. Adjust base speeds in **Camera controls**. **Swap** exchanges the one- and two-finger drag actions and the left and right mouse buttons. The 2D world editor and model previews have their own controls.
+**Tuning.** Camera rates use input distance and speed. Opening a panel or changing the lens leaves the movement rates alone. Adjust base speeds in **Camera controls**. **Swap** switches between Move and Look and exchanges the left and right mouse buttons. The 2D world editor and model previews have their own controls.
 
 Hold the camera button and choose **Frame** to recover the view. Tap the layers button on the right to toggle camera cutaway. The flag button hides or restores markers locally. These controls leave the character's actual sight unchanged.
 

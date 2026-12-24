@@ -212,12 +212,23 @@ def run(browser):
     reset()
     turned(drag(0, -50), free, 0, 22 * 0.49 / 2)
     reset()
-    near(translation(drag(dy=-40, fingers=2)), [0, 0, -2.4])
+    near(translation(drag(dx=40, fingers=2)), [2.4 * 1.15, 0, 0])
+    for dy, spread in [(-40, 8), (40, -8)]:
+        reset()
+        tilt = drag(dy=dy, fingers=2)
+        turned(tilt, free, 0, abs(dy) * 22 * 0.49 / 100)
+        near(angles(tilt)[1] - angles(free)[1], dy * 22 * 0.49 / 100)
+        reset()
+        dx, height, dz = translation(drag(fingers=2, spread=spread))
+        assert dz * spread < 0
+        near([dx, height], [0, 0.6 * dz])
+        reset()
+        check_flying_turn(drag(dy=dy, fingers=2, spread=spread), 0, dy, forward=spread > 0, pedestal_gain=0)
     reset()
     near(translation(drag(dy=-50, fingers=3)), [0, .5, 0])
     key.tap()
     assert key.locator("small:visible").inner_text() == "Move"
-    print("Portrait Move pedestal in both directions, original Look gestures and three-finger height passed")
+    print("Portrait Move pedestal in both directions, Look tilt and pinch flight separately and together, and three-finger height passed")
 
     # Both signals arrive in a single sample. Exercise both pinch directions
     # and cases where either the span or the midpoint moves farther.

@@ -230,10 +230,12 @@ export class Navigation {
     }
     if (scalar.has(source)) return enqueue(source, amount * 210)
     const x = enqueue(source + 'X', dx)
-    // Look swaps the one- and two-finger inputs. Check the physical contacts
-    // as well as their assigned action so only a Move touchscreen drag lifts.
-    const pedestal = this.mode === 'free' && !pad && physical === 'two' && source === 'two'
-    return enqueue(pedestal ? 'pedestalY' : source + 'Y', -dy) || x
+    // The midpoint of two touches lifts in Move and tilts in Look.
+    // The changing distance between the touches controls flight independently.
+    if (this.mode === 'free' && !pad && physical === 'two') {
+      return enqueue(source === 'two' ? 'pedestalY' : 'twoY', -dy) || x
+    }
+    return enqueue(source + 'Y', -dy) || x
   }
 
   tick(dtMs) {
