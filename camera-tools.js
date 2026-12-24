@@ -31,11 +31,11 @@ export function cameraButton(c, moveFirst) {
 
 // Attach to the parent because status and selection updates can replace a
 // toolbar. Opening on hold must never trigger the tap action on release.
-export function bindCameraKey(hud, open) {
+export function bindCameraKey(hud, open, selector = '.camera-key') {
   let press
   let timer
   let suppressRelease = false
-  const key = (e) => e.target.closest?.('.camera-key')
+  const key = (e) => e.target.closest?.(selector)
   const clear = () => {
     clearTimeout(timer)
     press = null

@@ -56,3 +56,145 @@
     right: 60px;
   }
 }
+#app #hud .layer-key {
+  position: relative;
+  min-height: 46px;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+#hud .layer-key span {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+#hud .layer-key small {
+  font: 700 10px/1 system-ui;
+  color: inherit;
+}
+#app #hud .layer-key.auto {
+  background: #204e48;
+  color: var(--mint);
+}
+#app #hud .layer-key.on {
+  background: var(--g);
+  color: #123830;
+}
+#hud .layer-key::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  border-top: 4px solid currentColor;
+  border-left: 4px solid transparent;
+}
+.layer-quick {
+  display: grid;
+  gap: 10px;
+}
+#app .layer-quick > button {
+  width: 100%;
+}
+#app .layer-quick .grid.three button {
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.2;
+  font-size: 12px;
+  padding: 8px 4px;
+}
+#app .layer-quick .grid button:disabled {
+  opacity: 0.5;
+}
+#app .cut-depth {
+  max-height: calc(100dvh - 136px);
+  width: 46px;
+  right: calc(var(--right, 0px) + 65px);
+  gap: 2px;
+  z-index: 4;
+  box-shadow: 0 4px 16px #041f2355;
+}
+#app .cut-depth input {
+  height: clamp(48px, min(24dvh, 100dvh - 338px), 220px);
+  width: 38px;
+  cursor: pointer;
+}
+#app .cut-depth .cut-slider output {
+  display: none;
+}
+#app .cut-depth .depth-label {
+  padding: 0;
+  min-height: 30px;
+  width: 40px;
+  color: var(--g);
+  background: #244b46;
+  font-size: 12px;
+  font-weight: 750;
+  touch-action: manipulation;
+}
+#app .cut-depth .cut-slider {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+#app .cut-depth button {
+  touch-action: manipulation;
+}
+#app .cut-depth.folded {
+  width: 38px;
+}
+#app .floor-peek {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  right: calc(var(--right, 0px) + 122px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 8px;
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  color: var(--g);
+  font-size: 12px;
+}
+#app .floor-peek canvas {
+  width: min(100px, 26vw);
+  height: auto;
+}
+#app:is(.sheet-open, .on-stage) .floor-peek,
+.floor-peek[hidden],
+.cut-depth[hidden] {
+  display: none !important;
+}
+@media (max-height: 490px) {
+  #app #hud .layer-key {
+    min-height: 34px;
+    height: 36px;
+  }
+  #app .cut-depth {
+    right: calc(var(--right, 0px) + 55px);
+    top: 49%;
+    max-height: calc(100dvh - 96px);
+  }
+  #app .cut-depth input {
+    height: clamp(40px, 100dvh - 274px, 148px);
+  }
+  #app .cut-depth button.icon {
+    height: 30px;
+    min-height: 28px;
+  }
+  #app .cut-depth .depth-label {
+    min-height: 24px;
+  }
+}
+#app .cut-depth .find-level {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 0;
+  background: #163b37;
+  color: var(--mint);
+  box-shadow: 0 4px 12px #001c1b65;
+}
+#app .cut-depth .find-level:active {
+  color: var(--g);
+}

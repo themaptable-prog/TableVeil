@@ -832,7 +832,7 @@ topic(
     ),
     press(
       'View settings',
-      'Choose Menu → Display. On the table screen, use Cutaway settings. Leave Cutaway on.',
+      'Hold Layers and leave Auto selected. You can also use Menu → Display.',
       'View settings',
     ),
     slide(
@@ -1010,6 +1010,62 @@ topic('detail-device', 'host dm player table', 'Choose a device detail level', '
   ),
 ])
 topic(
+  'layers-key',
+  'host dm player table',
+  'Hide above, restore and find a floor',
+  'layers',
+  'chamber',
+  [
+    press(
+      'Auto',
+      'Tap the layers button below the camera. Hide above opens the floor slider. Its stops come from visible floors.',
+      { status: 'Hide above · Upper room', sampleHeight: 2.25 },
+    ),
+    slide(
+      'Hide above',
+      1,
+      0,
+      1,
+      'Drag down to hide the upper room. Small changes in stair height do not need their own stop.',
+      { sampleHeight: 0, status: 'Lower room' },
+    ),
+    press(
+      'Find floor',
+      'Use the focus icon beside the slider to centre a nearby floor. This is useful if the selected floor is outside the shot.',
+      { panY: 0.3, zoom: 0.9, status: 'Lower room in view' },
+    ),
+    press(
+      'Lock floor',
+      'Keep the selected height while you inspect another piece. Collapse the slider to save space.',
+      { status: 'Locked · Lower room' },
+    ),
+    press(
+      'Hold Layers',
+      'Hold for wall height, opening size, fading and Follow selected. Advanced options include Exact slice for DMs.',
+      panel('Layers', 'Low walls · Camera-facing section'),
+    ),
+    slide(
+      'Hide above',
+      0,
+      1,
+      1,
+      'Drag up to restore the upper floor. All at the top restores the complete permitted view.',
+      { sampleHeight: null, card: null, status: 'All floors' },
+    ),
+    press(
+      'Off',
+      'Tap the layers button again for Off. A player can only explore surfaces supplied by the host.',
+      { status: 'Layers off' },
+    ),
+    press(
+      'Auto again',
+      'Tap once more to return to Auto. You can also double-tap the slider value to switch straight to Auto.',
+      { focusFloor: true, localPick: 'two', status: 'Auto · Opening' },
+    ),
+  ],
+  { radius: 4, angleCam: 0.14, pitch: 1.1, zoom: 1.6, cutArea: 4 },
+)
+topic(
   'explore-depth',
   dm,
   'Explore a layer or slice through rock',
@@ -1024,15 +1080,19 @@ topic(
     ),
     press(
       'Cutaway settings',
-      'Use the settings button beside Cutaway. Set the centre detection radius and grid limit for free camera exploration.',
+      'Hold Layers and open Advanced options. Set the centre detection radius and grid limit for free camera exploration.',
       panel('Centre detection', '12% of the short edge · 4 grids'),
     ),
-    press('Slice', 'Select Slice and choose Loaded world. Switch from Snap to Free for exact heights.', {
-      card: null,
-      localPick: null,
-      focusFloor: false,
-      status: 'World slice · 3 grids',
-    }),
+    press(
+      'Slice',
+      'Select Exact slice and choose Loaded world. Switch from Snap to Free for exact heights.',
+      {
+        card: null,
+        localPick: null,
+        focusFloor: false,
+        status: 'World slice · 3 grids',
+      },
+    ),
     slide(
       'Slice',
       3,
@@ -3750,10 +3810,14 @@ topic(
         status: 'Markers hidden',
       },
     ),
-    press('Cutaway', 'Hide a roof blocking the camera. Character sight still limits this display.', {
-      roof: false,
-      status: 'Cutaway on',
-    }),
+    press(
+      'Cutaway',
+      'Cycle Layers to Auto to lift an obstructing roof. Character sight still limits this display.',
+      {
+        roof: false,
+        status: 'Cutaway on',
+      },
+    ),
     press(
       'Disconnect',
       'Use the exit control to disconnect just this display.',
