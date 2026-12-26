@@ -99,6 +99,9 @@ export function lobbyMarkup(world, worlds, previous, reason, largeIndex, quality
  <button class="inn-demo" data-a="arena:${largeIndex + 2}"><i class="swatch">${icon('house', 26)}</i><span>The Foxglove Inn<small>From the cellar to the loft</small></span><em>Demo</em></button>
  <button class="city-demo" data-a="arena:${largeIndex + 3}"><i class="swatch">${icon('castle', 26)}</i><span>Lanternfall<small>A city on underground terraces</small></span><em>Demo</em></button>
  <button class="pass-demo" data-a="arena:${largeIndex + 4}"><i class="swatch">${icon('mountain-snow', 26)}</i><span>Needlepass<small>Crossing tunnels and a flooded dig</small></span><em>Demo</em></button>
+ <button class="hill-town" data-a="arena:${largeIndex + 5}"><i class="swatch">${icon('trees', 26)}</i><span>Aldermere<small>Hill temple, lakeside town and forest</small></span><em>Town</em></button>
+ <button class="eightfold" data-a="arena:${largeIndex + 6}"><i class="swatch">${icon('layers', 26)}</i><span>The Eightfold Gate<small>Eight dungeon floors · 128 rooms</small></span><em>Dungeon</em></button>
+ <button class="river-city" data-a="arena:${largeIndex + 7}"><i class="swatch">${icon('castle', 26)}</i><span>Vesper-on-the-Weir<small>100 buildings inside the river walls</small></span><em>City</em></button>
  <button class="mill" data-a="mill"><i class="swatch">${icon('waves', 26)}</i><span>The Flooded Mill<small>Interiors and flooded caves</small></span><em>Demo</em></button>
  <button class="reach" data-a="atlas:1000"><i class="swatch">${icon('trees', 26)}</i><span>The Verdant Reach<small>1,000 × 1,000 · 520,000 pieces</small></span><em>Atlas</em></button></div>
  <footer><a href="./studio/" target="_blank" rel="noopener">${icon('boxes', 18)} Studio ${icon('arrow-up-right', 15)}</a><button data-a="registry">${icon('package-open', 17)} Designs</button><button data-a="install">${VERSION}</button></footer>

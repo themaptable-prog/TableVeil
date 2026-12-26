@@ -214,7 +214,7 @@
   background: linear-gradient(125deg, #875833, #443b32);
   color: #ffe5b8;
 }
-#lobby :is(.valley, .mill, .reach, .deep-demo, .inn-demo, .city-demo, .pass-demo) em {
+#lobby :is(.valley, .mill, .reach, .deep-demo, .inn-demo, .city-demo, .pass-demo, .hill-town, .eightfold, .river-city) em {
   font-style: normal;
   color: #ffda98;
   background: #ffcd8615;
@@ -524,16 +524,16 @@
   color: var(--mint);
   font-weight: 700;
 }
-#lobby .deep-demo i {
+#lobby :is(.deep-demo, .eightfold) i {
   color: #d6ceff;
   background: linear-gradient(140deg, #665174, #392c4e);
 }
 
-#lobby .inn-demo i {
+#lobby :is(.inn-demo, .hill-town) i {
   background: #6a3e27;
   color: #ffcf91;
 }
-#lobby .city-demo i {
+#lobby :is(.city-demo, .river-city) i {
   background: #294a51;
   color: #abe8e5;
 }

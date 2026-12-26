@@ -1,6 +1,6 @@
 # TableVeil
 
-**v2026.12.24.8** · 49 world templates · 2,794 catalogue entries · 22 building plans · 135 guided demonstrations
+**v2026.12.24.9** · 52 world templates · 2,794 catalogue entries · 22 building plans · 135 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice and rules. The optional Encounter organiser can track turn order.
 
@@ -159,6 +159,16 @@ Choose a demo on Home. Each opens as a separate editable world with an encounter
 | Lanternfall | Tide by the quays at −6, Opal at the market at −3 and Beacon at the shrine at 0 |
 | Needlepass | Pearl in the flooded dig, Orrin at the junction and Echo flying over the upper gallery |
 | Deep Mountain | Skyrime in the +4 chamber and the Vault keeper on the floor at −4 beneath it |
+
+### Three worlds to explore
+
+Choose any of these on **Home** or in **New world** to create an editable copy.
+
+| World | Where to go |
+| --- | --- |
+| Aldermere | Start near the village well. From the lakeside boatworks, climb past the two-storey inn to the stained-glass Temple of the Three Springs. The foresters’ lodge stands on the eastern hill. |
+| The Eightfold Gate | Follow the mountain path through the arch. Each of the eight floors has 16 rooms. Look for the descent signs in the great halls and follow the ramps along their walls to reach the Star Vault. |
+| Vesper-on-the-Weir | Enter at the south gate. Inside the city walls are 100 buildings, including four watchtowers, the barracks, the palace and the four-storey Meridian Wizard’s Tower. High Lantern Keep has its own walled hilltop court. The east road crosses the river outside the walls. |
 
 ### Try a larger map
 

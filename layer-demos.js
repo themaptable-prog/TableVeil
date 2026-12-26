@@ -21,7 +21,7 @@ export const layerDemos = [
   },
 ]
 
-function tools(w, prefix) {
+export function worldPieces(w, prefix) {
   const cell = (x, z, base, y, mat, extra = {}) =>
     w.cells.push({ id: prefix + '-c' + w.cells.length, x, z, base, y, mat, ...extra })
   const prop = (asset, x, z, y, rot = 0, scale = 1, extra = {}) =>
@@ -30,7 +30,7 @@ function tools(w, prefix) {
     for (const [asset, x, z, rot, scale, extra] of rows) prop(asset, x, z, y, rot, scale, extra)
   }
   const actor = (role, name, asset, x, z, y, rot = 0, extra = {}) =>
-    prop(asset, x, z, y, rot, 1, { id: prefix + '-' + name.toLowerCase(), role, name, ...extra })
+    prop(asset, x, z, y, rot, 1, { id: prefix + '-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), role, name, ...extra })
   function finish() {
     const order = w.items.filter((i) => ['monster', 'npc', 'pc'].includes(i.role)).map((i) => i.id)
     w.encounter = {
@@ -54,7 +54,7 @@ function inn(w, r) {
     sunColor: '#ffe7b9',
     fog: 0.022,
   })
-  const { cell, prop, group, actor, finish } = tools(w, 'fox')
+  const { cell, prop, group, actor, finish } = worldPieces(w, 'fox')
   const { abs, min } = Math
   const stairX = (level) => (level % 2 === 0 ? 5 : -5)
   const flight = (x, z, level) => level >= -1 && level < 2 && x === stairX(level) && z >= -1 && z <= 2
@@ -248,7 +248,7 @@ function city(w, r) {
     sunColor: '#f4edda',
     fog: 0.014,
   })
-  const { cell, prop, group, actor, finish } = tools(w, 'lantern')
+  const { cell, prop, group, actor, finish } = worldPieces(w, 'lantern')
   const { abs } = Math
   for (let z = -15; z <= 15; z++)
     for (let x = -15; x <= 15; x++) {
@@ -414,7 +414,7 @@ function city(w, r) {
 // lower pool. Opposite ramps connect the upper tunnel to the junction.
 function mine(w, r) {
   Object.assign(w, { demo: 'needlepass', sun: 0.85, ambient: 0.62, azimuth: 165, elevation: 48, fog: 0.018 })
-  const { cell, prop, group, actor, finish } = tools(w, 'needle')
+  const { cell, prop, group, actor, finish } = worldPieces(w, 'needle')
   const { abs, max, min, sin, hypot } = Math
   for (let z = -16; z <= 16; z++)
     for (let x = -16; x <= 16; x++) {

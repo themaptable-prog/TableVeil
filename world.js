@@ -1,3 +1,5 @@
+import { aldermere, vesper } from './settlements.js'
+import { eightfold } from './eightfold.js'
 import { layerDemos } from './layer-demos.js'
 import { composeMountain } from './deep-mountain.js'
 import { layerTest, visibleSkin } from './strata.js'
@@ -21,6 +23,12 @@ export const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z, (a.y || 0) - (b.y
 export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 export const cellKey = (c) => c.x + ',' + c.z
 export { validBounds, lowerBound, upperBound, supportingSurface, ground, floor, surfacePath }
+const builtWorlds = [
+  ...layerDemos,
+  { name: 'Aldermere', mat: 'meadow', description: 'Six buildings around a hill temple, a lakeshore and a working forest', compose: aldermere },
+  { name: 'The Eightfold Gate', mat: 'shale', description: 'A mountainside trail to eight dungeon floors with sixteen rooms each', compose: eightfold },
+  { name: 'Vesper-on-the-Weir', mat: 'paving', description: 'A walled river city of 100 buildings, four watchtowers and a hill keep', compose: vesper },
+]
 export const arenas = [
   ['Briarwater', 'grass', 'A riverside village with a mill, forest and bridge'],
   ['Blank grid', 'grass', 'An open grid of any supported size'],
@@ -31,7 +39,7 @@ export const arenas = [
     '100 × 100 · 10,000 blocks and 5,200 pieces, with a village, orchard and river crossings',
   ],
   ['Deep Mountain', 'granite', 'Two sloping passages, a flooded vault and a dragon above the lake'],
-  ...layerDemos.map(({ name, mat, description }) => [name, mat, description]),
+  ...builtWorlds.map(({ name, mat, description }) => [name, mat, description]),
 ]
 export const largeWorldIndex = 2 + landscapes.length
 function rand(seed) {
@@ -60,7 +68,7 @@ export function createWorld(index = 0, size = 17, name, depth = size) {
     }
   if (index === largeWorldIndex) return composeValley(w, r)
   if (index === largeWorldIndex + 1) return composeMountain(w, r)
-  const demo = layerDemos[index - largeWorldIndex - 2]
+  const demo = builtWorlds[index - largeWorldIndex - 2]
   if (demo) return demo.compose(w, r)
   const used = new Set()
   function add(asset, x, z, scale = 1, rot = 0, more = {}) {
