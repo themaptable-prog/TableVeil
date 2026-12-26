@@ -8,6 +8,9 @@ def serve(request):
 window.orientationQA = {act, openSheet, view, get world(){return rendered}, get options(){return opts},
  setup() {
    const w=createWorld(1,15)
+   const floor=w.cells.find(c=>c.x===2&&c.z===0)
+   w.cells.push({...floor,id:'caveRoof',base:2,y:3})
+   Object.assign(w.cells.find(c=>c.x===-2&&c.z===0),{liquid:'water',level:2})
    w.items=[{id:'hero-test',asset:'knight',name:'Iris',role:'pc',x:6,y:0,z:3,rot:0,scale:1},
      {id:'wolf-test',asset:'wolf',name:'Wolf',role:'monster',x:-6,y:0,z:3,rot:0,scale:1}]
    setWorld(w)
@@ -49,6 +52,7 @@ with sync_playwright() as pw:
     moon.dispatch_event('change')
     page.wait_for_function("orientationQA.world.moonDay===1")
     assert 'New moon' in page.locator('.moon-preview').inner_text()
+    page.wait_for_timeout(550)
     new_moon=moon_pixel()
     moon.fill('16')
     moon.dispatch_event('change')
@@ -63,6 +67,13 @@ with sync_playwright() as pw:
         page.wait_for_function('(kind)=>map.dataset.environment===kind',arg=kind)
     page.locator('[data-f=creatureBearings]').select_option('all')
     page.evaluate("orientationQA.act('close')")
+    # Keep a fixed eye while locking onto an underground floor or water.
+    for x, target, expected in [(0,2,'day'),(0,-2,'day'),(2,0,'underground'),(-2,0,'water'),(0,2,'day')]:
+        page.evaluate("""async ([x,target])=>{
+            orientationQA.view.setCam({pos:[x,1,0],at:[target,1,0],mode:'pin'})
+            await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))
+        }""",[x,target])
+        assert page.evaluate("map.dataset.environment")==expected,(x,target,expected)
     page.evaluate("orientationQA.view.setCam({pos:[0,1,0],at:[0,1,-5]})")
     marker=page.locator('.map-bearing[data-target=hero-test]')
     marker.locator('b').wait_for()
@@ -80,12 +91,14 @@ with sync_playwright() as pw:
     page.wait_for_function("document.querySelector('[data-target=hero-test]')?.dataset.styles==='tracked'")
     assert not page.locator('[data-target=wolf-test]').count()
     assert marker.locator('b').is_visible()
+    page.wait_for_function("document.querySelector('[data-target=hero-test] b').getBoundingClientRect().x < 380")
     bounds=marker.locator('b').bounding_box()
     assert 0 <= bounds['x'] < 380 and 0 <= bounds['y'] < 835, bounds
     print('Day and night presets, lunar controls, all backgrounds, roster switches and off-screen markers passed.')
 
     page.evaluate("""async()=>{
-      const {environmentAt}=await import('./horizon.js')
+      const {environmentAt, makeHorizon}=await import('./horizon.js')
+      const T=await import('./vendor/three.js')
       const {strata}=await import('./strata.js')
       const {bearingTargets}=await import('./bearings.js')
       const cells=[]
@@ -95,11 +108,43 @@ with sync_playwright() as pw:
       }
       const world={cells,items:[],skyTime:'day'}
       const g=strata(world)
-      const env=(x,y,time='day')=>environmentAt({...world,skyTime:time},g,{x,y,z:0},{x,y:7,z:0},{})
+      const env=(x,y,time='day')=>environmentAt({...world,skyTime:time},g,{x,y,z:0},{})
       const check=(v,t)=>{if(!v)throw Error(t)}
       check(env(2,1).kind==='underground','room stays underground')
       check(env(0,-1).kind==='water' && env(0,-1).glow>env(2,-1).glow && env(2,-1).glow>env(5,-1).glow,'connected cave light')
       check(env(12,-1).glow===0 && env(0,-1,'night').glow===0,'deep cave and night')
+      const dryCamera={x:0,y:1,z:0}
+      check(environmentAt(world,g,dryCamera,{waterView:'under'}).kind==='day','water tool must not move the camera')
+      check(env(2,4).kind==='day' && env(2,-1).kind==='water','vertical camera travel')
+      check(environmentAt(world,g,dryCamera,{background:'underground'}).kind==='underground','manual override')
+      // Sample actual shader colours through a doorway and reverse mid-fade.
+      const scene=new T.Scene(), horizon=makeHorizon(scene), light=new T.DirectionalLight()
+      const gl=new T.WebGLRenderer()
+      gl.setSize(5,5)
+      const pixel=new Uint8Array(4), cam=new T.PerspectiveCamera(55,1,.1,100)
+      const red=()=>{
+        gl.render(scene,cam)
+        const gpu=gl.getContext()
+        gpu.readPixels(2,2,1,1,gpu.RGBA,gpu.UNSIGNED_BYTE,pixel)
+        return pixel[0]
+      }
+      world.id='test'
+      horizon.set(env(0,1),world,light)
+      const bright=red()
+      horizon.set(env(2,1),world,light)
+      const now=performance.now()
+      check(red()===bright,'no instant jump')
+      horizon.advance(now+100,false)
+      const middle=red()
+      horizon.set(env(0,1),world,light)
+      check(red()===middle,'no jump on reversal')
+      horizon.advance(now+200,false)
+      const returning=red()
+      horizon.set(env(2,1),world,light)
+      horizon.advance(now+3000,false)
+      const dark=red()
+      check(dark<middle && middle<returning && returning<bright && !horizon.advance(now+3100,false),'smooth fade and idle')
+      gl.dispose()
       const hero={id:'hero',name:'Iris',role:'pc',x:0,y:0,z:2}
       const hidden={...hero,id:'hidden',role:'monster'}
       const options={actors:new Map([['hero',hero]]),selection:true,turn:true,current:'hidden',selected:'hidden',

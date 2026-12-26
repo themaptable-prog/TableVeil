@@ -88,29 +88,31 @@ function daylightInWater(grid, room, resolve, epoch) {
   return light
 }
 
-export function environmentAt(world, grid, focus, eye, options, resolve) {
+// Use the camera in the original visible terrain, even when the cutaway
+// removes the roof or the selected surface is in another room.
+export function environmentAt(world, grid, eye, options, resolve) {
   const time = daylight(world)
-  const override = options.background || 'auto'
-  const room = grid.find(focus, true)
-  const eyeRoom = grid.find(eye)
-  const submerged = water(eyeRoom, resolve) && eye.y < eyeRoom.c.level - 0.03
-  const lookingUnder =
-    options.waterView === 'under' || submerged || (water(room, resolve) && focus.y < room.c.level - 0.06)
-  let kind = override
-  if (kind === 'auto') kind = lookingUnder ? 'water' : room?.roof ? 'underground' : 'surface'
+  const room = grid.find(eye)
+  const wet = water(room, resolve)
+  const depth = wet ? Math.max(0, room.c.level - eye.y) : 0
+  let kind = ['surface', 'water', 'underground'].includes(options.background) ? options.background : 'auto'
+  if (kind === 'auto') {
+    const covered = room ? !!room.roof : grid.at(eye.x, eye.z).length > 0
+    kind = depth > 0.03 ? 'water' : covered ? 'underground' : 'surface'
+  }
   if (kind === 'surface') kind = time === 'night' ? 'night' : 'day'
-  const wet = submerged ? eyeRoom : room
-  const depth = wet?.c.liquid ? Math.max(0, wet.c.level - (submerged ? eye.y : focus.y)) : 0
   const glow =
     kind === 'water' && time !== 'night'
-      ? daylightInWater(grid, wet, resolve, options.epoch) * Math.exp(-depth / 10) * (time === 'dusk' ? 0.45 : 1)
+      ? daylightInWater(grid, room, resolve, options.epoch) *
+        Math.exp(-depth / 10) *
+        (time === 'dusk' ? 0.45 : 1)
       : 0
   return { kind, glow }
 }
 
 export function makeHorizon(scene) {
   const uniforms = {
-    environment: { value: 0 },
+    weights: { value: new T.Vector4(1, 0, 0, 0) },
     source: { value: new T.Vector3() },
     tint: { value: new T.Color() },
     phase: { value: 0 },
@@ -134,7 +136,7 @@ export function makeHorizon(scene) {
       }`,
     fragmentShader: `
       varying vec3 sight;
-      uniform int environment;
+      uniform vec4 weights;
       uniform vec3 source, tint;
       uniform float phase, dusk, glow, haze;
       float hash(vec3 p) {
@@ -144,17 +146,19 @@ export function makeHorizon(scene) {
       void main() {
         vec3 r=normalize(sight);
         float h=r.y, up=max(h,0.), band=exp(-abs(h)*13.);
-        vec3 c;
-        if (environment < 2) {
+        vec3 result=vec3(0.), c;
+        if (weights.x + weights.y > 0.) {
           float d=length(r-source);
-          if (environment==0) {
+          if (weights.x > 0.) {
             vec3 rim=mix(vec3(.73,.80,.77),vec3(.91,.63,.44),dusk);
             vec3 blue=mix(vec3(.21,.42,.56),vec3(.18,.24,.39),dusk);
             c=h>=0. ? mix(rim,blue,pow(up,.48)) : mix(rim,vec3(.13,.23,.25),pow(-h,.43));
             c=mix(c,rim,haze*.25);
             c+=tint*exp(-d*17.)*.27;
             c=mix(c,mix(vec3(1.),tint,.32),1.-smoothstep(.020,.024,d));
-          } else {
+            result+=weights.x*c;
+          }
+          if (weights.y > 0.) {
             c=mix(vec3(.019,.038,.079),vec3(.12,.17,.23),band);
             vec3 g=r*112.; vec3 cell=floor(g);
             float seed=hash(cell);
@@ -167,15 +171,20 @@ export function makeHorizon(scene) {
               float lit=dot(vec3(p,sqrt(max(0.,1.-dot(p,p)))),vec3(sin(phase),0.,-cos(phase)));
               c=mix(c,mix(vec3(.065,.09,.14),vec3(.89,.90,.81),smoothstep(-.05,.05,lit)),1.-smoothstep(.95,1.,radius));
             }
+            result+=weights.y*c;
           }
-        } else if (environment==2) {
+        }
+        if (weights.z > 0.) {
           c=mix(vec3(.022,.031,.044),vec3(.12,.14,.16),exp(-abs(h)*(h>0.?11.:25.)));
-        } else {
+          result+=weights.z*c;
+        }
+        if (weights.w > 0.) {
           float layer=(floor((h+1.)*6.)+smoothstep(.2,.85,fract((h+1.)*6.)))/12.;
           c=mix(vec3(.012,.027,.05),vec3(.048,.103,.13),layer);
           c+=vec3(.13,.34,.34)*glow*pow(max(layer,0.),2.);
+          result+=weights.w*c;
         }
-        gl_FragColor=vec4(c,1.);
+        gl_FragColor=vec4(result,1.);
       }`,
   })
   const mesh = new T.Mesh(geo, material)
@@ -183,13 +192,53 @@ export function makeHorizon(scene) {
   mesh.frustumCulled = false
   mesh.raycast = () => {}
   scene.add(mesh)
-  return (env, w, light) => {
-    uniforms.environment.value = ['day', 'night', 'underground', 'water'].indexOf(env.kind)
+  const weights = uniforms.weights.value
+  const target = new T.Vector4()
+  let sceneId,
+    kind,
+    targetDusk,
+    targetGlow,
+    blending = false,
+    last = 0
+  // Mix the current four contributions toward the next environment. A turn
+  // back through a doorway mid-fade starts from the colours already visible.
+  function set(env, w, light) {
     uniforms.source.value.copy(light.position).normalize()
     uniforms.tint.value.copy(light.color).convertLinearToSRGB()
     uniforms.phase.value = lunarAngle(w)
-    uniforms.dusk.value = daylight(w) === 'dusk' ? 1 : 0
-    uniforms.glow.value = env.glow
     uniforms.haze.value = Math.min(1, w.weather === 'fog' ? 1 : w.fog || 0)
+    const dusk = daylight(w) === 'dusk' ? 1 : 0
+    if (sceneId === w.id && kind === env.kind && dusk === targetDusk && env.glow === targetGlow) return
+    kind = env.kind
+    target.set(0, 0, 0, 0).setComponent(['day', 'night', 'underground', 'water'].indexOf(kind), 1)
+    targetGlow = env.glow
+    targetDusk = dusk
+    if (!blending) last = performance.now()
+    blending = sceneId === w.id && sceneId != null
+    sceneId = w.id
+    if (!blending) finish()
   }
+  function finish() {
+    weights.copy(target)
+    uniforms.glow.value = targetGlow
+    uniforms.dusk.value = targetDusk
+    blending = false
+  }
+  function advance(now, reduced) {
+    if (!blending) return false
+    const amount = 1 - Math.exp(-Math.max(0, now - last) / (reduced ? 75 : 185))
+    last = now
+    weights.lerp(target, amount)
+    const glow = uniforms.glow,
+      dusk = uniforms.dusk
+    glow.value += (targetGlow - glow.value) * amount
+    dusk.value += (targetDusk - dusk.value) * amount
+    if (
+      weights.dot(target) > 0.999 &&
+      Math.abs(glow.value - targetGlow) + Math.abs(dusk.value - targetDusk) < 0.001
+    )
+      finish()
+    return true
+  }
+  return { set, advance }
 }

@@ -1,3 +1,4 @@
+import { commands, activeKey, validateBindings } from './bindings.js'
 import { actorOpacity, fadeTo, cutTracker } from './tunnel.js'
 import { makeHorizon, environmentAt, daylight, lunarAngle } from './horizon.js'
 import { makeBearings } from './bearings.js'
@@ -61,7 +62,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     mouse = new T.PointLight(0xffe8ad, 0, 5, 1.5),
     ray = new T.Raycaster()
   scene.add(pieces, sky, sun, fill, points, marks, mouse)
-  const paintHorizon = makeHorizon(scene)
+  const horizon = makeHorizon(scene)
   const dense = district(scene)
   const sectionDraw = sectionMesh(scene)
   let lastFocus = null
@@ -84,7 +85,6 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     cache = new Map(),
     interactions = 0,
     prevTick = 0,
-    panning = true,
     lockedItem = null,
     browse = false,
     primaryEdit = false
@@ -272,10 +272,12 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     keys.clear()
   }
   function describeControls() {
-    const help =
-      nav.mode === 'pin'
+    const custom = Object.keys(navPrefs.bindings).some(name=>name.startsWith(nav.layout+'/'))
+    const help = custom
+      ? ({ move:'Move', view:'View', lens:'Lens' }[nav.layout] + '. Custom controls. Hold the camera button and choose Map controls to review them.')
+      : nav.mode === 'pin'
         ? 'Lens. Drag to orbit. Slide two fingers sideways to orbit and vertically to zoom. Wheel to zoom. Use Lens to unlock.'
-        : !panning
+        : !nav.moveFirst
           ? 'View. Drag to look. Slide two fingers vertically to tilt or sideways to move sideways. Right-drag to move. Pinch or wheel to fly.'
           : 'Move. Drag to move. Slide two fingers sideways to pan or vertically to change height. Right-drag to look. Pinch or wheel to fly.'
     canvas.setAttribute('aria-label', '3D battle map. ' + help + ' Tap to select. Use Focus to lock.')
@@ -295,6 +297,11 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     if (['mouse', 'trackpad', 'auto'].includes(values.device)) {
       stopInput.resetDevice()
       navPrefs.device = values.device
+    }
+    if (values.bindings) {
+      settle()
+      navPrefs.bindings = validateBindings(values.bindings)
+      describeControls()
     }
     if (typeof values.reversePad === 'boolean') navPrefs.reversePad = values.reversePad
     if (profileChoices.some(([v]) => values.profile === v)) navPrefs.profile = values.profile
@@ -613,13 +620,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       cancel()
     },
     onInput: (message) => {
-      let { source } = message
-      if (primaryEdit && ['left', 'one', 'ctrl', 'shift', 'alt'].includes(source)) return
-      if (nav.mode === 'free' && !panning)
-        source = { one: 'two', two: 'one', left: 'right', right: 'left' }[source] || source
-      if (nav.input({ ...message, source, physical: message.source })) {
-        framed = false
-      }
+      if (primaryEdit && ['left', 'one', 'ctrl', 'shift', 'alt'].includes(message.source)) return
+      if (nav.input(message)) framed = false
     },
     onTap: ({ fingers, x, y, hold, count, family }) => {
       if (!browse || !w || input.browse?.() === false) return
@@ -633,22 +635,28 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     },
   })
   const canKey = () => !!w && input.enabled?.() !== false && input.canKey?.() !== false
-  const movement = /^(Key[WASDQEJL]|Arrow(Up|Down|Left|Right)|Equal|Minus|Numpad(Add|Subtract))$/
-  document.addEventListener('keydown', (e) => {
-    if (
-      !canKey() ||
-      e.defaultPrevented ||
-      e.ctrlKey ||
-      e.metaKey ||
-      e.target.closest?.('input,textarea,select,[contenteditable]')
-    )
-      return
-    if (movement.test(e.code)) {
-      e.preventDefault()
-      keys.add(e.code)
-    } else if (/^(Alt|Shift)(Left|Right)$/.test(e.code)) keys.add(e.code)
+  function press(code, e) {
+    if (!canKey() || e.defaultPrevented || e.target.closest?.('input,textarea,select,[contenteditable]')) return
+    if (e.isComposing || (['Enter', 'Space', 'NumpadEnter'].includes(e.code) && e.target.closest?.('button,a'))) return
+    const actions = nav.actions(code)
+    if (!actions.length) return
+    if (!/^(Alt|Shift)(Left|Right)$/.test(code)) e.preventDefault()
+    if (e.repeat || keys.has(code)) return
+    for (const action of actions) {
+      if (Object.hasOwn(commands, action)) input.shortcut?.(action)
+    }
+    if (actions.some(action => !Object.hasOwn(commands, action))) keys.add(code)
+  }
+  document.addEventListener('keydown', e => press(activeKey(e,navPrefs,nav.layout), e))
+  document.addEventListener('keyup', e => {
+    for (const code of keys) if (code.split('+').at(-1) === e.code) keys.delete(code)
   })
-  document.addEventListener('keyup', (e) => keys.delete(e.code))
+  // Extra buttons can be held for continuous motion or used for a command.
+  // Use mouse events because a second button on a held pointer has no pointerdown.
+  canvas.addEventListener('mousedown', e => {
+    if (e.button > 2) press('Mouse' + e.button, e)
+  })
+  window.addEventListener('mouseup', e => keys.delete('Mouse' + e.button))
   // Leaving a session must discard its geometry and labels, including any
   // cached private items. Keep the WebGL context for the next world.
   function clear() {
@@ -1298,9 +1306,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     if (opt.cut && !explicit && opt.waterView === 'under') f = terrain.userData.diveTarget(f)
     lastFocus = { x: f.x, y: f.y, z: f.z }
     const originalGrid = strata(opt.orientationWorld || w)
-    const environmentFocus = opt.floor == null ? f : { ...f, y: opt.floor }
-    const environment = environmentAt(w, originalGrid, environmentFocus, cam.position, opt, get)
-    paintHorizon(environment, w, sun)
+    const environment = environmentAt(w, originalGrid, cam.position, opt, get)
+    horizon.set(environment, w, sun)
     canvas.dataset.environment = environment.kind
     const target = vec(f, f.cellId ? 0.02 : 0.35)
     const distance = cam.position.distanceTo(target)
@@ -1461,12 +1468,13 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     if (ms - prevFrame < (opt.quality === 'low' || opt.quality === 'ultra' ? 32 : 16) - 1) return
     if (falling.size) animateFalls(ms)
     if (fading.size) stepFades(ms)
+    const blending = horizon.advance(ms, opt.reducedMotion)
     if (
-      !dirty &&
+      !dirty && !blending &&
       (opt.reducedMotion || !terrain.userData.animated || ms - prevFrame < (opt.quality === 'low' ? 60 : 33))
     )
       return
-    if (!dirty && animationBusy()) return
+    if (!dirty && !blending && animationBusy()) return
     prevFrame = ms
     if (dirty) {
       arrange()
@@ -1588,8 +1596,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       dirty = true
     },
     pan(v) {
-      if (panning !== v) settle()
-      panning = v
+      if (nav.moveFirst !== v) settle()
+      nav.moveFirst = v
       describeControls()
     },
     shot() {

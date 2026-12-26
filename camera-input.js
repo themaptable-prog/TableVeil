@@ -139,10 +139,10 @@ export function attachInput(canvas, { onInput, onTap, getConfig, onCancel }) {
     onCancel?.()
   }
   function down(e) {
-    if (!enabled() || points.has(e.pointerId) || e.button < 0 || e.button > 2) return
+    if (!enabled() || points.has(e.pointerId) || e.button < 0) return
     const kind = e.pointerType === 'touch' ? 'touch' : 'mouse'
     if (points.size && (kind !== family || kind !== 'touch')) return
-    e.preventDefault()
+    if (e.button <= 2) e.preventDefault()
     if (wheelTimer || webkit) {
       clearTimeout(wheelTimer)
       wheelTimer = 0
@@ -152,21 +152,24 @@ export function attachInput(canvas, { onInput, onTap, getConfig, onCancel }) {
     flush()
     family = kind
     mouseButton =
-      e.pointerType === 'pen'
-        ? 'left'
-        : e.button === 2
-          ? 'right'
-          : e.button === 1
-            ? 'middle'
-            : e.ctrlKey
-              ? 'ctrl'
-              : e.altKey
-                ? 'alt'
-                : e.shiftKey
-                  ? 'shift'
-                  : 'left'
+      e.button > 2 && family === 'mouse'
+        ? 'extra' + e.button
+        : e.pointerType === 'pen'
+          ? 'left'
+          : e.button === 2
+            ? 'right'
+            : e.button === 1
+              ? 'middle'
+              : e.ctrlKey
+                ? 'ctrl'
+                : e.altKey
+                  ? 'alt'
+                  : e.shiftKey
+                    ? 'shift'
+                    : 'left'
     const device = options().device
-    padDrag = e.pointerType === 'mouse' && (device === 'trackpad' || (device === 'auto' && lastPad))
+    padDrag =
+      e.button <= 2 && e.pointerType === 'mouse' && (device === 'trackpad' || (device === 'auto' && lastPad))
     const p = { x: e.clientX, y: e.clientY }
     if (!points.size) {
       consumed = false

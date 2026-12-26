@@ -1,3 +1,5 @@
+import { binding, axis } from './bindings.js'
+import { mappingPanel, startMapping, editMapping, detectInput } from './control-editor.js'
 import { bearingTargets } from './bearings.js'
 import { daylight, moonPreview, lunarDay } from './horizon.js'
 import { floorsFor, nearestFloor, roomHeight, hideAbove } from './floors.js'
@@ -295,6 +297,13 @@ const view = createView(
         role() === 'table' ||
         (mode !== 'Build' && tool === 'select' && !multi && !queue && !painting && !ghostMark)),
     menu: cameraMenu,
+    shortcut: (action) => {
+      if (display || locked || role() === 'table') return
+      if (action === 'remove' && (!item() || mode === 'Play')) return
+      if (action === 'cancel') return run(hiddenHud ? 'ui' : 'stop')
+      if (action === 'lockToggle') return run($('map').dataset.mode === 'pin' ? 'focusUnlock' : 'focusLock')
+      run(action)
+    },
     wants: () => pointerActions.wants(),
     begin: (...args) => pointerActions.begin(...args),
     move: (...args) => pointerActions.move(...args),
@@ -305,6 +314,8 @@ const view = createView(
 )
 pan = opts.panFirst !== false
 view.pan(pan)
+// Old preferences saved every default, including the previous 1× mouse gain.
+if (opts.camera?.wheelGain == null && opts.camera?.mouseGain === 1) delete opts.camera.mouseGain
 opts.camera = view.navigation(opts.camera)
 const session = new Session(registry, {
   world: () => local,
@@ -808,7 +819,7 @@ function frozenHud() {
     ib('backstage', 'house', 'Home') +
     '</div>' +
     '<div class="rightbar float">' +
-    cameraButton(pan) +
+    cameraCluster() +
     layerButton() +
     waterAction() +
     ib('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Toggle markers', tag(!opts.showMarkers)) +
@@ -818,7 +829,7 @@ function frozenHud() {
     '<span>' +
     esc(activePick ? pickText() : 'Tap a visible surface or piece to inspect it') +
     '</span>' +
-    (activePick ? focusControl() + ib('clearPick', 'x', 'Clear selection') : '') +
+    (activePick ? ib('clearPick', 'x', 'Clear selection') : '') +
     '</div>'
   )
 }
@@ -2963,10 +2974,15 @@ function canQuick(i) {
   )
 }
 const canTransform = (i) => !isStructure(i) || (mode === 'Build' && can('build'))
-function focusControl() {
+function cameraCluster() {
+  const available = activePick || cells.length || distantId ||
+    shown.items.some(i => i.id === selected || i.id === organiser.chosen)
   return (
-    ib('focusLock', 'focus', 'Focus and lock camera on selection', 'pin-alt') +
-    ib('focusUnlock', 'lock', 'Unlock camera', 'release-pin sel')
+    '<div class="camera-cluster">' +
+    cameraButton(pan) +
+    (available ? ib('focusLock', 'focus', 'Focus and lock camera on selection', 'pin-alt') : '') +
+    ib('focusUnlock', 'lock', 'Unlock camera', 'release-pin sel') +
+    '</div>'
   )
 }
 function pieceControls(i, d, description) {
@@ -3033,7 +3049,6 @@ function pieceControls(i, d, description) {
           tag(i.hidden),
         )
       : '') +
-    focusControl() +
     btn('inspect', 'settings-2', 'Details') +
     ib('stop', 'x', 'Cancel selection') +
     '</div>' +
@@ -3163,13 +3178,11 @@ function quickBar() {
         'gold',
       ) +
       btn('pc', 'user-round', 'Hero') +
-      (picked ? focusControl() : '') +
       stopBtn
   } else if (play && activePick) {
     msg = pickText()
     actions =
       (ownHero() ? btn('markLast', 'map-pin', 'Mark here', 'gold') : '') +
-      focusControl() +
       ib('clearPick', 'x', 'Clear selection')
   } else if (play) msg = dm() ? 'Tap a hero to aim · Choose a view below' : 'Tap your hero to aim and turn'
   else if (['attach', 'move', 'paste'].includes(tool)) {
@@ -3204,7 +3217,6 @@ function quickBar() {
         actions = btn('walladd', 'plus', 'Build', 'gold') + ib('wallremove', 'trash-2', 'Remove wall')
       else actions = btn('capture', 'copy', 'Copy') + (clip ? btn('paste', 'layers', 'Stamp') : '')
     } else if (tool === 'paint') actions = btn('brushstart', 'paintbrush', 'Paint', 'gold')
-    if (activePick || cells.length) rail += focusControl()
     actions += ib(tool, 'settings-2', 'Edit selection') + stopBtn
   } else if (distantId && fullDirectory() && tool === 'select' && !picked && !multi) {
     const far = atlasRoster(rendered, base).find((i) => i.id === distantId)
@@ -3221,7 +3233,7 @@ function quickBar() {
     msg = ''
   } else if (activePick) {
     msg = pickText()
-    actions = focusControl() + ib('clearPick', 'x', 'Clear selection')
+    actions = ib('clearPick', 'x', 'Clear selection')
   }
   const msgHtml = msg ? '<div class="context-title">' + esc(msg) + '</div>' : ''
   return (
@@ -3822,7 +3834,7 @@ function updateHud() {
       ib('settings', 'settings-2', 'View settings') +
       '</div>' +
       '<div class="rightbar float">' +
-      cameraButton(pan) +
+      cameraCluster() +
       sep +
       coverShortcut() +
       layerButton() +
@@ -4253,7 +4265,7 @@ function cameraMenu(hit, fingers, hold) {
   openSheet('camera')
 }
 function cameraSheet() {
-  return sheet === 'camera' || sheet === 'cameraQuick'
+  return sheet === 'camera' || sheet === 'cameraQuick' || sheet === 'bindings'
 }
 function unlockCamera() {
   organiser.stopFollowing()
@@ -4267,7 +4279,10 @@ function cameraAction(action) {
     view.pan(pan)
     prefs()
     if (!cameraSheet()) {
-      const label = pan ? 'Drag to move' : 'Drag to look'
+      const layout = pan ? 'move' : 'view'
+      const label = Object.keys(opts.camera.bindings).some(name=>name.startsWith(layout+'/'))
+        ? (pan ? 'Move' : 'View') + ' · Custom controls'
+        : pan ? 'Drag to move' : 'Drag to look'
       note(label + ' · Hold camera for controls')
       const toast = notice
       setTimeout(() => {
@@ -4298,7 +4313,18 @@ function cameraAction(action) {
   } else if (action === 'in' || action === 'out') return view.zoom(action === 'in' ? 0.8 : 1.25)
   if (cameraSheet()) closeSheet()
 }
-const cameraUI = { btn, range, select, sub, hint }
+const cameraUI = { btn, range, select, sub, hint, row }
+function saveBindings(bindings) {
+  opts.camera = view.navigation({ bindings })
+  prefs()
+}
+function captureBinding(e) {
+  if (sheet !== 'bindings' || locked || display || onStage) return
+  if (detectInput(e)) reopen()
+}
+document.addEventListener('keydown', captureBinding, true)
+document.addEventListener('keyup', captureBinding, true)
+document.addEventListener('mousedown', captureBinding, true)
 function cameraPanel() {
   const c = opts.camera
   const speed = (key, label, min = 0.1, max = 3, step = 0.05) =>
@@ -4333,7 +4359,8 @@ function cameraPanel() {
     row(btn('cameraReverse', 'chevrons-up-down', 'Reverse scroll', tag(c.reversePad))) +
     sub('Sensitivity') +
     speed('padGain', 'Trackpad ×') +
-    speed('mouseGain', 'Mouse ×') +
+    speed('mouseGain', 'Mouse drag ×', 0.1, 8, 0.1) +
+    speed('wheelGain', 'Mouse wheel ×', 0.1, 8, 0.1) +
     sub('Motion') +
     speed('unit', 'Move · grids / 100 px', 0.1, 6, 0.1) +
     speed('rotate', 'Turn · degrees / 100 px', 2, 90, 1) +
@@ -4350,9 +4377,9 @@ function cameraPanel() {
       'cameraReset',
       'rotate-ccw',
       'Restore camera defaults',
-      'Reset input, rates, smoothing and lens on this device',
+      'Reset all mappings, rates, smoothing and lens on this device',
     ) +
-    sub('Phone and trackpad') +
+    sub('Default phone and trackpad controls') +
     hint(
       (pan
         ? 'In Move, one finger travels. Slide two fingers sideways to pan or vertically to raise and lower the camera. On a portrait phone this height gesture has 8× response. Trackpad scrolling pans and tilts.'
@@ -4362,7 +4389,7 @@ function cameraPanel() {
     hint(
       'In Lens, drag one finger on empty space to orbit. Slide two fingers sideways to orbit and vertically to zoom. Trackpad scrolling orbits and zooms the same way.',
     ) +
-    sub('Mouse and keyboard') +
+    sub('Default mouse and keyboard controls') +
     hint(
       left +
         ' drag to move. ' +
@@ -4565,6 +4592,8 @@ function contents(s) {
           hint('Choose an arena for a new world. Copperleaf Valley always uses 100 × 100 squares.') +
           arenas.map(([n, m, t], idx) => full('arena:' + idx, 'mountain', n, t)).join(''),
       ]
+    case 'bindings':
+      return ['Map controls', mappingPanel(opts.camera, cameraUI)]
     case 'cameraQuick':
       return ['Camera', cameraTools(opts.camera, pan, cameraUI, true)]
     case 'camera':
@@ -4595,7 +4624,7 @@ function contents(s) {
             'Ultra Low favours older devices. Reduces resolution and pauses ambient animation. Edge smoothing changes on the next app launch.',
           ) +
           sub('Orientation') +
-          select('background', 'Background', [['auto','Auto · local environment'],['surface','Above ground · world lighting'],
+          select('background', 'Background', [['auto','Auto · camera position'],['surface','Above ground · world lighting'],
             ['underground','Underground'],['water','Underwater']], opts.background) +
           row(btn('turnBearing','chevron-right','Active turn',tag(opts.turnBearing)),
               btn('selectionBearing','focus','Selected target',tag(opts.selectionBearing))) +
@@ -6074,6 +6103,21 @@ async function act(code) {
     if (a === 'cameraKey') return cameraAction('swap')
     if (a === 'focusLock') return cameraAction('selection')
     if (a === 'focusUnlock') return unlockCamera()
+    if (a === 'bindings' && cameraSheet()) {
+      startMapping($('map').dataset.mode === 'pin' ? 'lens' : pan ? 'move' : 'view')
+      return openSheet('bindings')
+    }
+    if (a === 'binding' && sheet === 'bindings') {
+      editMapping(opts.camera, id, null, saveBindings)
+      return reopen()
+    }
+    if (a === 'viewPedestal' && cameraSheet()) {
+      const current = binding(opts.camera, 'view', 'twoY')
+      const other = current.filter(token => axis(token) !== 'lift')
+      if (other.length === current.length) other.push('lift')
+      saveBindings({...opts.camera.bindings, 'view/twoY': other})
+      return reopen()
+    }
     if (a === 'cameraQuick') return openSheet('cameraQuick')
     if (a === 'camDo' && cameraSheet()) return cameraAction(id)
     if (a === 'camera') return openSheet('camera')
@@ -6959,6 +7003,10 @@ function adjustLift(v) {
 function change(el) {
   let f = el.dataset.f,
     v = el.value
+  if (sheet === 'bindings' && f?.startsWith('bind.') && !onStage && !locked && !display) {
+    editMapping(opts.camera, f.slice(5), v, saveBindings)
+    return reopen()
+  }
   if (cameraSheet() && f?.startsWith('nav.') && !onStage && !locked && !display) {
     const key = f.slice(4)
     opts.camera = view.navigation({ [key]: el.tagName === 'SELECT' ? v : +v })
@@ -7287,26 +7335,9 @@ document.addEventListener('keydown', (e) => {
     e.target.closest('input,select,textarea,[contenteditable]')
   )
     return
-  let k = e.key.toLowerCase(),
-    a =
-      e.ctrlKey || e.metaKey
-        ? k === 'z'
-          ? e.shiftKey
-            ? 'redo'
-            : 'undo'
-          : null
-        : {
-            escape: sheet ? 'close' : hiddenHud ? 'ui' : 'stop',
-            g: 'grid',
-            b: 'mode:Build',
-            m: 'mode:Move',
-            p: 'mode:Play',
-            f: 'home',
-            delete: item() && mode !== 'Play' ? 'remove' : null,
-          }[k]
-  if (a) {
+  if (sheet && e.key === 'Escape') {
     e.preventDefault()
-    run(a)
+    run('close')
   }
 })
 registry.onchange = () => {

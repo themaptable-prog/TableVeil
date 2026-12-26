@@ -143,3 +143,57 @@
   clip-path: inset(50%);
   overflow: hidden;
 }
+
+#app .camera-cluster {
+  position: relative;
+  display: flex;
+}
+#app .camera-cluster :is([data-a="focusLock"], [data-a="focusUnlock"]) {
+  position: absolute;
+  right: calc(100% + 10px);
+  inset-block: 0;
+  margin-block: auto;
+  background: #214b47;
+  color: var(--mint);
+  border: 1px solid var(--line);
+  box-shadow: 0 3px 12px #04181966;
+}
+#app .camera-cluster [data-a="focusUnlock"] {
+  background: var(--g);
+  color: #172e29;
+}
+
+#sheet .binding-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+#sheet .binding-editor .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  margin: 0;
+}
+#sheet .binding-editor select {
+  min-width: 0;
+  width: 100%;
+}
+#sheet .binding-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: 4px;
+}
+#sheet .binding-editor button.binding-remove {
+  background: #1e4743;
+  justify-content: space-between;
+  flex-direction: row-reverse;
+  color: var(--mint);
+}
+#sheet .binding-editor .hint {
+  margin: 0;
+}
+#sheet [data-a="viewPedestal"] {
+  width: 100%;
+  font-size: 13px;
+  margin-bottom: 6px;
+}

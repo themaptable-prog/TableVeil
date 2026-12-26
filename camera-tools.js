@@ -1,3 +1,4 @@
+import { binding, axis } from './bindings.js'
 import { icon } from './icons.js'
 import { activeProfile, profileChoices } from './navigation.js'
 
@@ -109,6 +110,7 @@ export function cameraTools(c, moveFirst, ui, quick = false) {
   const slider = (key, name, min = 0.1, max = 3, step = 0.05) =>
     range('nav.' + key, name, c[key], min, max, step)
   const button = (id, glyph, name, cls = '') => btn('camDo:' + id, glyph, name, cls)
+  const lift = binding(c, 'view', 'twoY').some((token) => axis(token) === 'lift')
   const actions =
     '<div class="cam-actions">' +
     button('swap', 'chevrons-up-down', 'Swap', moveFirst ? 'pin-alt' : 'pin-alt sel') +
@@ -119,8 +121,20 @@ export function cameraTools(c, moveFirst, ui, quick = false) {
     button('frame', 'frame', 'Frame') +
     button('in', 'plus', 'Closer') +
     button('out', 'minus', 'Further') +
+    btn('bindings', 'settings-2', 'Map controls') +
     btn(quick ? 'camera' : 'cameraQuick', 'settings-2', quick ? 'Full options' : 'Shortcuts', 'green') +
-    '</div>'
+    '</div>' +
+    btn(
+      'viewPedestal',
+      'chevrons-up-down',
+      'View · two-finger pedestal ' + (lift ? 'on' : 'off'),
+      lift ? 'sel' : '',
+    ) +
+    (quick
+      ? ''
+      : hint(
+          'Add height movement to a vertical two-finger slide in View. You can tilt, rise and fly together while spreading your fingers.',
+        ))
   const state =
     '<div class="cam-summary">' +
     '<b class="pin-alt">' +
@@ -141,7 +155,11 @@ export function cameraTools(c, moveFirst, ui, quick = false) {
     slider('oneGain', 'One finger ×') +
     slider('twoGain', 'Two fingers ×') +
     slider('pinchGain', 'Pinch ×') +
-    (quick ? slider('padGain', 'Trackpad ×') + slider('mouseGain', 'Mouse ×') : '')
+    (quick
+      ? slider('padGain', 'Trackpad ×') +
+        slider('mouseGain', 'Mouse drag ×', 0.1, 8, 0.1) +
+        slider('wheelGain', 'Mouse wheel ×', 0.1, 8, 0.1)
+      : '')
   const motion =
     slider('touchTilt', 'Tilt ×') +
     slider('touchArc', 'Vertical orbit ×') +

@@ -583,7 +583,7 @@ topic(
       'Tap a visible piece or surface. The blue ring marks the selection while the camera stays in place.',
       { localPick: 'wolf', labels: { wolf: 'Wolf' }, status: 'Wolf selected' },
     ),
-    pressIcon('focus', 'Focus', 'Use Focus on the selection bar. The camera key now shows Lens.', {
+    pressIcon('focus', 'Focus', 'Use Focus beside Move or View. The camera key now shows Lens.', {
       panX: 1, panZ: -1, panY: 0.46, status: 'Lens · Wolf',
     }),
     drag(
@@ -620,7 +620,7 @@ topic(
       card: null,
       status: 'Lens · Wolf',
     }),
-    pressIcon('lock', 'Lens', 'Tap Lens or the lock in the selection bar to return to Move.', {
+    pressIcon('lock', 'Lens', 'Tap Lens or the lock beside it to return to Move.', {
       zoom: 1, status: 'Move',
     }),
     press(
@@ -954,7 +954,7 @@ topic(
     }),
     press(
       'Hold camera',
-      'Hold the camera button for shortcuts. On desktop, right-click it or use Shift + Enter.',
+      'Hold the camera button for shortcuts, including Map controls and Input strength. On desktop, right-click it or use Shift + Enter.',
       panel('Camera shortcuts', 'Lock centre · Selection · Frame · Overhead', 'Camera shortcuts', 'camera'),
     ),
     slide(

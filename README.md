@@ -1,6 +1,6 @@
 # TableVeil
 
-**v2026.12.26.1** · 52 world templates · 2,794 catalogue entries · 22 building plans · 135 guided demonstrations
+**v2026.12.27.1** · 52 world templates · 2,794 catalogue entries · 22 building plans · 135 guided demonstrations
 
 TableVeil is a phone-first 3D battle map. The host keeps the world. Players mark intended actions and a DM moves the pieces. Your group handles dice and rules. The optional Encounter organiser can track turn order.
 
@@ -84,7 +84,11 @@ Choose **Deep Mountain** on Home for a ready-made encounter. Follow the entrance
 
 The camera button shows the **current mode**. Tap to switch between **Move** and **View**. Hold, right-click or press **Shift + Enter** for shortcuts. [Practise the camera button](learn/#camera-key).
 
-Tap a visible piece or surface to select it. Use **Focus** on the selection bar to aim the camera and enter **Lens**. On an editable piece, Focus sits beside the eye icon. The camera follows a locked piece as it moves. Selecting elsewhere leaves the lock on its original target. Tap the lock or **Lens** to return to the last free mode. [Practise selection and orbit](learn/#camera).
+Tap a visible piece or surface to select it. The **Focus** button appears beside **Move** or **View**. Tap it to aim the camera and enter **Lens**. The camera follows a locked piece as it moves. Selecting elsewhere leaves the lock on its original target. Tap the lock or **Lens** to return to the last free mode. [Practise selection and orbit](learn/#camera).
+
+**Map controls.** Hold the camera button or right-click it. Choose **Map controls**, then a mode, device and input. Choose **Add action** repeatedly to combine movements. For example, bind a key to both Walk forward and Pedestal up. Choose an opposite direction to invert an axis after removing its current action. **Clear input** leaves it unassigned and **Reset input** restores its default. Use **Detect key or extra button** to select a physical key, a combination such as Shift + K, or an extra mouse button. Buttons 4 and 5 also have independent press and drag mappings. Some operating systems and browsers reserve shortcuts or mouse buttons. Changes save immediately on this device.
+
+**Mouse strength.** In shortcuts, expand **Input strength**. Mouse drag defaults to 3× and Mouse wheel to 1×. Each ranges from 0.1× to 8×. When upgrading, the old 1× drag setting becomes 3×. Other drag values carry over. Select Mouse under Desktop input if Auto mistakes a smooth wheel for a trackpad.
 
 **Sideways sensitivity** has two saved touch presets. **Auto** uses device orientation. Pan and orbit start at 1.6× in portrait and 1.25× in landscape. Sideways travel starts at 1.15× and 1.10× respectively. Adjust each preset separately or fix one across orientations. Changing a menu, zoom or detail level leaves these rates alone.
 
@@ -101,7 +105,7 @@ Tap a visible piece or surface to select it. Use **Focus** on the selection bar 
 | Vertical three-finger drag | Raise or lower | Raise or lower | Off |
 | Vertical middle mouse drag | Raise or lower | Raise or lower | Raise or lower |
 
-**Fly and steer.** In Move, slide two fingers diagonally while spreading them to fly forward, pan and change height together. In View, slide them vertically while spreading or pinching to tilt and fly together. In Lens, slide diagonally with two fingers to orbit and zoom together.
+**Fly and steer.** In Move, slide two fingers diagonally while spreading them to fly forward, pan and change height together. In View, slide them vertically while spreading or pinching to tilt and fly together. Turn on **View · two-finger pedestal** in camera shortcuts to change height during the same tilt and flight. It starts off and uses the same portrait phone boost as Move. In Lens, slide diagonally with two fingers to orbit and zoom together.
 
 **Keyboard.** Use **WASD** to travel and the arrow keys to look around. In Lens, both sets orbit. **J / L** turn left or right and orbit in Lens. **E / Q** raise and lower the camera.
 
@@ -132,7 +136,7 @@ Hold the camera button and choose **Frame** to recover the view. Tap Layers on t
 
 In **Light & weather**, the Day, Dusk and Night presets set the shared sky. The sun or moon follows the direction and elevation of the map light. At night, use **Lunar day** to preview the phase and change moonlight strength. Each world keeps its own lunar day.
 
-In **Display → Background**, Auto uses the room or water around the focus. A cavern keeps its faint horizon when you peel back a floor. Daylight reaches open water and fades into connected flooded passages. You can also choose Above ground, Underground or Underwater on this device.
+In **Display → Background**, Auto uses the camera’s own position. Looking into a cave or selecting a submerged tile from outside leaves the sky in place. Crossing the boundary blends the backgrounds, with a shorter transition under reduced motion. A cavern keeps its faint horizon when you peel back a floor. Daylight reaches open water and fades into connected flooded passages. You can also choose Above ground, Underground or Underwater on this device.
 
 **Active turn** and **Selected target** mark the edge of the available view. A small arrow indicates a floor above or below when appropriate. In **Pieces**, use the tracking button beside a player character to keep an indicator for them. DMs can enable indicators for creatures in the encounter or across the map. Indicators share a badge when close together and let touches pass through. Players only receive directions to currently visible pieces.
 

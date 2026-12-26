@@ -141,6 +141,9 @@ with sync_playwright() as pw:
         frame()
         shot("quick")
         tap("cameraKey")
+        focus_box = p.locator('[data-a=focusLock]:visible').bounding_box()
+        mode_box = p.locator('.camera-key:visible').bounding_box()
+        assert abs(focus_box["y"] - mode_box["y"]) < 8 and 0 < mode_box["x"] - focus_box["x"] < 65
         tap("focusLock")
         assert js("check.view.snap().mode==='pin' && check.view.snap().at[0]===-1")
         assert p.locator(".camera-key small:visible").inner_text() == "Lens"

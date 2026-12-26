@@ -1,3 +1,4 @@
+import { binding, signed, axis, commands } from './bindings.js'
 import { Vector3 } from './vendor/three.js'
 
 export const defaults = Object.freeze({
@@ -10,7 +11,9 @@ export const defaults = Object.freeze({
   keyMove: 4,
   keyTurn: 55,
   touchGain: 1,
-  mouseGain: 1,
+  mouseGain: 3,
+  wheelGain: 1,
+  bindings: Object.freeze({}),
   padGain: 1,
   profile: 'auto',
   portraitPan: 1.6,
@@ -34,7 +37,8 @@ export const defaults = Object.freeze({
 // The window orientation chooses one saved set of rates. Panels, zoom,
 // backing-store resolution and the dimensions of the canvas play no part.
 export const verticalScreen = globalThis.matchMedia?.('(orientation: portrait)')
-const phone = globalThis.navigator?.userAgentData?.mobile ||
+const phone =
+  globalThis.navigator?.userAgentData?.mobile ||
   /iPhone|iPod|Android.*Mobile|Windows Phone/i.test(globalThis.navigator?.userAgent || '')
 export const activeProfile = (c) =>
   c.profile === 'auto' ? (verticalScreen?.matches ? 'portrait' : 'landscape') : c.profile
@@ -44,87 +48,40 @@ export const profileChoices = [
   ['landscape', 'Landscape'],
 ]
 
-function touchResponse(p, id, source, pinned) {
-  const profile = activeProfile(p)
-  const stroke = source === 'one' ? p.oneGain : source === 'two' ? p.twoGain : 1
-  switch (id) {
-    case 'oneX':
-      return stroke * p[profile + (pinned ? 'Orbit' : 'Truck')]
-    case 'oneY':
-      return stroke * (pinned ? p.touchArc : p.touchWalk)
-    case 'twoX':
-      return stroke * (p[profile + (pinned ? 'Orbit' : 'Pan')])
-    case 'twoY':
-      return stroke * (pinned ? p.touchLens : p.touchTilt)
-    case 'pedestalY':
-      return stroke * p.touchLift * (phone && verticalScreen?.matches ? 8 : 1)
-    case 'threeY':
-      return p.touchLift
-    case 'pinchIn':
-      return p.pinchGain * p.touchIn
-    case 'pinchOut':
-      return p.pinchGain * p.touchOut
-    default:
-      return 1
-  }
-}
-
 const RAD = Math.PI / 180
 const clamp = (n, min, max) => Math.max(min, Math.min(n, max))
+const scalar = new Set(['pinch', 'padPinch', 'wheel', 'keysZoom'])
+const touch = new Set(['one', 'two', 'three', 'pinch'])
 
-// Camera Lab A · Roam. Each axis has an action, signed gain and optional
-// speed exponent. A negative gain reverses an axis. Missing axes are inactive.
-const common = {
-  middleY: ['lift'],
-  altY: ['flight'],
-  rise: ['lift'],
+// Preserve the response curves of the original gestures even when another
+// motion is added. Trackpads use the same distances without phone multipliers.
+function response(p, source, action, value, speed, pad, pinned) {
+  const profile = activeProfile(p)
+  const stroke = source === 'one' ? p.oneGain : source === 'two' ? p.twoGain : 1
+  const gain = pad ? 1 : stroke
+  const curve = (rate) => clamp(Math.max(0.01, speed) ** rate, 0.125, 8)
+  switch (action) {
+    case 'side':
+      return 6 * gain * (pad ? 1 : p[profile + 'Truck'])
+    case 'forward':
+      return 6 * gain * (pad ? 1 : p.touchWalk) * curve(1.09)
+    case 'yaw':
+      return (pinned ? 1 : 0.7) * gain * (pad ? 1 : p[profile + (pinned ? 'Orbit' : 'Pan')])
+    case 'pitch':
+      return (pinned ? 1 : 0.49) * gain * (pad ? 1 : pinned ? p.touchArc : p.touchTilt)
+    case 'lift':
+      return pad ? 1 : gain * p.touchLift * (source === 'two' && phone && verticalScreen?.matches ? 8 : 1)
+    case 'lens':
+      return pad ? 1 : gain * p.touchLens
+    case 'flight':
+      if (source !== 'pinch' && source !== 'padPinch') return gain
+      return (
+        6 * curve(value > 0 ? 0.78 : 0.63) * (pad ? 1 : p.pinchGain * (value > 0 ? p.touchOut : p.touchIn))
+      )
+    default:
+      return gain
+  }
 }
-const routes = {
-  free: {
-    ...common,
-    oneX: ['side', 6],
-    oneY: ['forward', 6, 1.09],
-    pinchIn: ['flight', 6, 0.63],
-    pinchOut: ['flight', 6, 0.78],
-    twoX: ['yaw', 0.7],
-    twoY: ['pitch', 0.49],
-    pedestalY: ['lift'],
-    threeY: ['lift'],
-    leftX: ['side'],
-    leftY: ['forward'],
-    rightX: ['yaw'],
-    rightY: ['pitch'],
-    shiftX: ['yaw'],
-    shiftY: ['pitch'],
-    keysX: ['side'],
-    keysY: ['forward'],
-    arrowsX: ['yaw'],
-    arrowsY: ['pitch'],
-    wheel: ['flight'],
-    keysZoom: ['flight'],
-  },
-  pin: {
-    ...common,
-    oneX: ['yaw'],
-    oneY: ['pitch', -1],
-    twoX: ['yaw'],
-    twoY: ['lens'],
-    leftX: ['yaw'],
-    leftY: ['pitch', -1],
-    rightX: ['lens', -1],
-    rightY: ['lift'],
-    shiftX: ['yaw'],
-    shiftY: ['pitch', -1],
-    keysX: ['yaw'],
-    keysY: ['pitch', -1],
-    arrowsX: ['yaw'],
-    arrowsY: ['pitch', -1],
-    wheel: ['lens'],
-    keysZoom: ['lens'],
-  },
-}
-const scalar = new Set(['pinchIn', 'pinchOut', 'wheel', 'keysZoom'])
-const touch = new Set(['one', 'two', 'three', 'pinchIn', 'pinchOut'])
 
 // All input distances are in CSS pixels or log pinch ratios. Neither the
 // viewport, projection nor distance to a selected object scales the controls.
@@ -137,6 +94,7 @@ export class Navigation {
     this.offset = new Vector3()
     this.pending = new Map()
     this.maxDistance = 200
+    this.moveFirst = true
     this.crop = 1
     this.reset()
   }
@@ -188,35 +146,46 @@ export class Navigation {
 
   // Use raw event speed before easing so changing the frame rate, panel
   // layout, or a device's gain cannot change the response curve.
-  input({ source, dx = 0, dy = 0, amount = 0, dt = 16, pad = false, physical = source }) {
-    if (source === 'trackpad') {
-      pad = true
-      source = amount > 0 ? 'pinchOut' : 'pinchIn'
-    }
-    if (pad && source === 'left') source = 'one'
-    if (pad && source === 'right') source = 'two'
+  get layout() {
+    return this.mode === 'pin' ? 'lens' : this.moveFirst ? 'move' : 'view'
+  }
+  actions(id) {
+    return binding(this.prefs, this.layout, id)
+  }
+  input({ source, dx = 0, dy = 0, amount = 0, dt = 16, pad = false }) {
+    if (source === 'trackpad') source = 'padPinch'
+    else if (source === 'pinchIn' || source === 'pinchOut') source = 'pinch'
+    else if (pad) source = { left: 'padLeft', right: 'padRight', two: 'scroll' }[source] || source
     const p = this.prefs
-    const gain = pad ? p.padGain : touch.has(source) ? p.touchGain : p.mouseGain
+    const gain = pad
+      ? p.padGain
+      : source === 'wheel'
+        ? p.wheelGain
+        : touch.has(source)
+          ? p.touchGain
+          : p.mouseGain
     const enqueue = (id, value) => {
-      const route = routes[this.mode][id]
-      if (!route || !value || !Number.isFinite(value)) return false
-      const [action, scale = 1, rate = 0] = route
+      if (!value || !Number.isFinite(value)) return false
       const speed = (Math.abs(value) * 1000) / (Math.max(1, dt || 16) * p.refSpeed)
-      const response = !pad && touch.has(source) ? touchResponse(p, id, physical, this.mode === 'pin') : 1
-      const v = value * scale * gain * response * clamp(Math.max(0.01, speed) ** rate, 0.125, 8)
-      if (!v || !Number.isFinite(v)) return false
-      const q = this.pending.get(id)
-      if (q) q.v += v
-      else this.pending.set(id, { action, v })
-      return true
+      let accepted = false
+      for (const token of this.actions(id)) {
+        const action = axis(token)
+        const multiplier =
+          (pad && !['shift', 'middle', 'ctrl', 'alt'].includes(source)) || touch.has(source)
+            ? response(p, source, action, value, speed, pad, this.mode === 'pin')
+            : 1
+        const v = value * signed(token) * gain * multiplier
+        if (!v || !Number.isFinite(v)) continue
+        const key = id + '/' + action
+        const q = this.pending.get(key)
+        if (q) q.v += v
+        else this.pending.set(key, { id, action, v })
+        accepted = true
+      }
+      return accepted
     }
     if (scalar.has(source)) return enqueue(source, amount * 210)
     const x = enqueue(source + 'X', dx)
-    // The midpoint of two touches lifts in Move and tilts in View.
-    // The changing distance between the touches controls flight independently.
-    if (this.mode === 'free' && !pad && physical === 'two') {
-      return enqueue(source === 'two' ? 'pedestalY' : 'twoY', -dy) || x
-    }
     return enqueue(source + 'Y', -dy) || x
   }
 
@@ -225,13 +194,13 @@ export class Navigation {
     const damping = this.prefs.damping
     const portion = damping > 0 ? 1 - Math.exp(-clamp(dtMs, 1, 250) / damping) : 1
     let changed = false
-    for (const [id, q] of this.pending) {
+    for (const [key, q] of this.pending) {
       const fraction = Math.abs(q.v) < 0.02 ? 1 : portion
       const v = fraction * q.v
       q.v -= v
-      if (fraction === 1) this.pending.delete(id)
+      if (fraction === 1) this.pending.delete(key)
       if (!v) continue
-      this.apply(id, q.action, v)
+      this.apply(q.id, q.action, v)
       changed = true
     }
     if (changed) this.project()
@@ -240,32 +209,32 @@ export class Navigation {
 
   key(keys, dtMs) {
     const p = this.prefs
-    const held = (code) => Number(keys.has(code))
-    const boost = held('ShiftLeft') || held('ShiftRight') ? 3 : held('AltLeft') || held('AltRight') ? 0.25 : 1
+    const held = [...keys].map((code) => [code, this.actions(code)])
+    const tokens = held.flatMap(([, actions]) => actions)
+    const boost = tokens.includes('fast') ? 3 : tokens.includes('slow') ? 0.25 : 1
     const seconds = (clamp(dtMs, 0, 50) * boost) / 1000
-    const move = (seconds * p.keyMove * 100) / p.unit
-    const turn = (seconds * p.keyTurn * 100) / p.rotate
     let changed = false
-    const run = (id, value) => {
-      if (!value || !Number.isFinite(value)) return
-      const [action, gain = 1] = routes[this.mode][id]
-      this.apply(id, action, value * gain)
-      changed = true
+    for (const [code, actions] of held) {
+      // Keep the existing WASD orbit rate when using the built-in Lens layout.
+      const orbitKey =
+        this.layout === 'lens' && /^Key[WASD]$/.test(code) && !Object.hasOwn(p.bindings, 'lens/' + code)
+      for (const token of actions) {
+        if (token === 'fast' || token === 'slow' || Object.hasOwn(commands, token)) continue
+        const action = axis(token)
+        const turn = !orbitKey && (action === 'pitch' || action === 'yaw')
+        const zoom = action === 'lens' || action === 'flight'
+        const rate = zoom ? 210 : turn ? (p.keyTurn * 100) / p.rotate : (p.keyMove * 100) / p.unit
+        this.apply(zoom ? 'keysZoom' : 'key', action, signed(token) * rate * seconds)
+        changed = true
+      }
     }
-    run('keysX', (held('KeyD') - held('KeyA')) * move)
-    run('keysY', (held('KeyW') - held('KeyS')) * move)
-    run('arrowsX', (held('ArrowRight') + held('KeyL') - held('ArrowLeft') - held('KeyJ')) * turn)
-    run('arrowsY', (held('ArrowUp') - held('ArrowDown')) * turn)
-    run('rise', (held('KeyE') - held('KeyQ')) * move)
-    const zoom = held('Equal') - held('Minus') + held('NumpadAdd') - held('NumpadSubtract')
-    run('keysZoom', zoom * seconds * 210)
     if (changed) this.project()
     return changed
   }
 
   zoom(k) {
     if (!(k > 0) || !Number.isFinite(k) || k === 1) return false
-    this.apply('keysZoom', routes[this.mode].keysZoom[0], -Math.log(k) * 210)
+    this.apply('keysZoom', this.mode === 'pin' ? 'lens' : 'flight', -Math.log(k) * 210)
     this.project()
     return true
   }
