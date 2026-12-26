@@ -178,6 +178,8 @@ def run(browser):
     reset()
     free = dict(legacy, mode="free", lens=36, roll=0)
     check_pose(pose(), free)
+    reset(dict(legacy, roll=0.6))
+    check_pose(pose(), free)
     near(translation(drag(dx=50)), [3 * 1.15, 0, 0])
     reset()
     js("check.act('settings')")
@@ -208,7 +210,7 @@ def run(browser):
     reset()
     turned(drag(50, 0, 2), free, 22 * 0.7 * 1.6 / 2, 0)
     key.tap()
-    assert key.locator("small:visible").inner_text() == "Look"
+    assert key.locator("small:visible").inner_text() == "View"
     reset()
     turned(drag(0, -50), free, 0, 22 * 0.49 / 2)
     reset()
@@ -228,7 +230,7 @@ def run(browser):
     near(translation(drag(dy=-50, fingers=3)), [0, .5, 0])
     key.tap()
     assert key.locator("small:visible").inner_text() == "Move"
-    print("Portrait Move pedestal in both directions, Look tilt and pinch flight separately and together, and three-finger height passed")
+    print("Portrait Move pedestal in both directions, View tilt and pinch flight separately and together, and three-finger height passed")
 
     # Both signals arrive in a single sample. Exercise both pinch directions
     # and cases where either the span or the midpoint moves farther.
@@ -253,6 +255,8 @@ def run(browser):
 
     reset()
     p.touchscreen.tap(195, 422)
+    check_pose(pose(), free)
+    p.locator('[data-a="focusLock"]:visible').tap()
     pinned = pose()
     assert pinned["mode"] == "pin", pinned
     near(pinned["pos"], free["pos"])
@@ -266,26 +270,26 @@ def run(browser):
     turned(orbit, pinned, 11 * 1.6, 11)
     check_pose(drag(fingers=2, spread=8), orbit)
     zoom = math.degrees(2 * math.atan(math.tan(math.radians(18)) * math.exp(-50 / 210)))
-    banked = drag(50, -50, 2)
-    check_pose(banked, dict(orbit, lens=zoom, roll=math.radians(11)))
+    combined = drag(50, -50, 2)
+    turned(combined, dict(orbit, lens=zoom), 11 * 1.6, 0)
     zoomed_orbit = drag(50)
-    turned(zoomed_orbit, banked, 11 * 1.6, 0)
-    for _ in range(2):
-        touch("Start", [(195, 422)])
-        touch("End", [])
+    turned(zoomed_orbit, combined, 11 * 1.6, 0)
+    p.touchscreen.tap(165, 402)
+    check_pose(pose(), zoomed_orbit)
+    key.tap()
     released = pose()
     assert released["mode"] == "free", released
     near(released["lens"], 36)
     near(released["pos"], zoomed_orbit["pos"])
     near(list(angles(released)), list(angles(zoomed_orbit)))
-    print("Tap pin, orbit, bank, lens, constant zoomed turn rate and double-tap release passed")
+    print("Explicit lock, simultaneous orbit and zoom, stable selection and Lens release passed")
 
     reset()
     check_pose(pose(), free)
-    reset(banked)
-    check_pose(pose(), banked)
+    reset(combined)
+    check_pose(pose(), combined)
     p.set_viewport_size({"width": 1100, "height": 720})
-    check_pose(pose(), banked)
+    check_pose(pose(), combined)
     reset()
     near(translation(drag(dx=50)), [3 * 1.1, 0, 0])
     reset()
@@ -298,9 +302,17 @@ def run(browser):
     reset()
     turned(mouse("right", 50, -50), free, 11, 11)
     reset()
-    check_pose(wheel(0, 100), dict(free, roll=-0.12))
+    shift = translation(wheel(0, 100))
+    near(math.dist(shift, [0, 0, 0]), 0.42)
+    assert shift[2] > 0
+    reset()
+    key.click()
+    assert key.locator("small:visible").inner_text() == "View"
+    assert translation(wheel(0, -100))[2] < 0
     reset()
     p.mouse.click(550, 360)
+    check_pose(pose(), free)
+    p.locator('[data-a="focusLock"]:visible').click()
     focus = pose()
     assert focus["mode"] == "pin", focus
     turned(mouse("left", 50, -50), focus, 11, 11)
@@ -309,12 +321,16 @@ def run(browser):
     near(subtract(raised["pos"], focus["pos"]), [0, 0.5, 0])
     near(raised["at"], focus["at"])
     near(raised["lens"], zoom)
-    check_pose(wheel(0, -100), dict(raised, roll=0.12))
-    p.mouse.dblclick(550, 360)
+    closer = wheel(0, -100)
+    assert closer["lens"] < raised["lens"]
+    check_pose(closer, dict(raised, lens=closer["lens"]))
+    key.click()
     released = pose()
     assert released["mode"] == "free", released
     near(released["lens"], 36)
-    print("Shared camera compatibility, desktop drags, wheel roll and double-click release passed")
+    assert key.locator("small:visible").inner_text() == "View"
+    key.click()
+    print("Shared camera compatibility, desktop drags, wheel flight and Lens zoom passed")
 
     reset()
     device("trackpad")
@@ -336,23 +352,25 @@ def run(browser):
         )
     check_flying_turn(pose(), 40, -30, pan=1, pedestal_gain=0)
     reset(focus)
-    check_pose(wheel(-50, 50), dict(focus, lens=zoom, roll=math.radians(11)))
+    turned(wheel(-50, 50), dict(focus, lens=zoom), 11, 0)
     reset(focus)
     turned(mouse("left", 50, -50), focus, 11, 11)
-    print("Trackpad drag, pan, tilt and flight plus pinned orbit, roll and zoom passed")
+    print("Trackpad drag, pan, tilt and flight plus pinned orbit and zoom passed")
 
     # An ordinary wheel notch and horizontal trackpad scroll should still
     # work in the default mode. Leave ambiguous devices to the manual choice.
     reset()
     device("auto")
-    check_pose(wheel(0, 100), dict(free, roll=-0.12))
+    shift = translation(wheel(0, 100))
+    near(math.dist(shift, [0, 0, 0]), 0.42)
+    assert shift[2] > 0
     reset(focus)
-    check_pose(wheel(-50, 0), dict(focus, roll=math.radians(11)))
+    turned(wheel(-50, 0), focus, 11, 0)
     reset(focus)
     js("check.act('camera')")
     p.locator('[data-a="cameraReverse"]').click()
     js("check.act('close')")
-    check_pose(wheel(50, -50), dict(focus, roll=math.radians(11), lens=zoom))
+    turned(wheel(50, -50), dict(focus, lens=zoom), 11, 0)
     js("check.act('camera')")
     p.locator('input[data-f="nav.mouseGain"]').fill("2")
     device("mouse")

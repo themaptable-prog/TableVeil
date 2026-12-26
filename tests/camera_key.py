@@ -15,7 +15,7 @@ def run(browser):
     )
     context.route("**/*", seam)
     context.add_init_script(
-        "if(!localStorage.getItem('tableveil.prefs'))localStorage.setItem('tableveil.prefs',JSON.stringify({opts:{quality:'low',reducedMotion:true}}))"
+        "if(!localStorage.getItem('tableveil.prefs'))localStorage.setItem('tableveil.prefs',JSON.stringify({opts:{quality:'low',reducedMotion:true,camera:{tapAction:'cycle',touchRoll:2,rollGain:2}}}))"
     )
     p = load(context)
     p.set_default_timeout(35000)
@@ -91,23 +91,23 @@ def run(browser):
         check_layout(*size)
     assert key.locator("span:visible:not(.cam-sr)").inner_text().strip() == "Move"
     key.tap()
-    assert key.locator("span:visible:not(.cam-sr)").inner_text().strip() == "Look"
+    assert key.locator("span:visible:not(.cam-sr)").inner_text().strip() == "View"
     key.tap()
     assert key.locator("span:visible:not(.cam-sr)").inner_text().strip() == "Move"
     controls()
-    assert p.locator(".cam-summary").inner_text().startswith("Move first")
+    assert p.locator(".cam-summary").inner_text().startswith("Move")
     tap("camDo:pin")
-    assert key.locator("span:visible:not(.cam-sr)").inner_text().strip() == "Orbit"
+    assert key.locator("span:visible:not(.cam-sr)").inner_text().strip() == "Lens"
     assert js("check.view.snap().mode==='pin'")
     shot("pinned")
     key.tap()
     assert js("check.view.snap().mode==='free'")
     print(
-        "The camera key toggles Move and Look, opens on hold, centres and releases a pin."
+        "The camera key toggles Move and View, opens on hold, centres and releases a pin."
     )
     key.click(button="right")
     tap("camDo:swap")
-    assert p.locator(".cam-summary").inner_text().startswith("Look first")
+    assert p.locator(".cam-summary").inner_text().startswith("View")
     tap("camDo:swap")
     p.select_option('[data-f="nav.profile"]', "landscape")
     p.locator('[data-f="nav.landscapePan"]').fill("2.1")
@@ -124,16 +124,17 @@ def run(browser):
     tap("camera")
     assert p.locator('select[data-f="nav.device"]').is_visible()
     shot("full")
-    p.select_option('[data-f="nav.tapAction"]', "cycle")
+    assert not p.locator('[data-f="nav.tapAction"],[data-f="nav.rollGain"],[data-f="nav.touchRoll"]').count()
+    assert "roll" not in p.locator("#sheet").inner_text().lower().replace("scroll", "")
     tap("close")
-    for name in ["Look", "Orbit", "Move"]:
+    for name in ["View", "Move", "View", "Move"]:
         key.tap()
         assert key.locator("span:visible:not(.cam-sr)").inner_text().strip() == name, (
             name,
             key.locator("span:visible:not(.cam-sr)").inner_text(),
         )
     print(
-        "Auto orientation, independent profiles, right-click, full options and user-defined cycle passed."
+        "Auto orientation, independent profiles, right-click, full options and two-mode cycle passed."
     )
     key.press("Shift+Enter")
     assert p.locator("#sheet .cam-mini").is_visible()
@@ -150,7 +151,7 @@ def run(browser):
     tap("close")
     c = js("JSON.parse(localStorage.getItem('tableveil.prefs')).opts.camera")
     assert (
-        c["tapAction"] == "cycle"
+        "tapAction" not in c
         and c["portraitOrbit"] == 2.4
         and c["landscapePan"] == 2.1
     )

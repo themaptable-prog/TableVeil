@@ -1,6 +1,6 @@
 // Recognise complete touch chords before routing their deltas. The camera
 // and editor share pointer capture, but only one consumes a primary drag.
-export function attachInput(canvas, { onInput, onTap, getConfig, onRepeat, onCancel }) {
+export function attachInput(canvas, { onInput, onTap, getConfig, onCancel }) {
   const points = new Map(),
     origins = new Map()
   const listen = (target, type, fn) => target.addEventListener(type, fn, { passive: false })
@@ -188,7 +188,6 @@ export function attachInput(canvas, { onInput, onTap, getConfig, onRepeat, onCan
         time - priorTap.time < 290 &&
         distance(priorTap, sample()) < (family === 'touch' ? 26 : 9)
       )
-      if (twice) onRepeat?.()
       candidate = { fingers: points.size, expires: time + delay, twice }
       clearTimeout(holdTimer)
       holdTimer = setTimeout(hold, delay)

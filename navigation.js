@@ -9,12 +9,10 @@ export const defaults = Object.freeze({
   freeLens: 36,
   keyMove: 4,
   keyTurn: 55,
-  rollGain: 1,
   touchGain: 1,
   mouseGain: 1,
   padGain: 1,
   profile: 'auto',
-  tapAction: 'smart',
   portraitPan: 1.6,
   portraitOrbit: 1.6,
   portraitTruck: 1.15,
@@ -25,7 +23,6 @@ export const defaults = Object.freeze({
   touchTilt: 1,
   touchArc: 1,
   touchLift: 1,
-  touchRoll: 1,
   touchLens: 1,
   touchIn: 1,
   touchOut: 1,
@@ -46,19 +43,6 @@ export const profileChoices = [
   ['portrait', 'Portrait'],
   ['landscape', 'Landscape'],
 ]
-export const tapChoices = [
-  ['smart', 'Swap or release pin'],
-  ['cycle', 'Move → Look → Orbit'],
-  ['quick', 'Open shortcuts'],
-  ['swap', 'Swap controls'],
-  ['pin', 'Pin / release centre'],
-  ['selection', 'Go to selection'],
-  ['top', 'Overhead view'],
-  ['frame', 'Frame map'],
-  ['level', 'Level roll'],
-  ['in', 'Fly / zoom in'],
-  ['out', 'Fly / zoom out'],
-]
 
 function touchResponse(p, id, source, pinned) {
   const profile = activeProfile(p)
@@ -69,7 +53,7 @@ function touchResponse(p, id, source, pinned) {
     case 'oneY':
       return stroke * (pinned ? p.touchArc : p.touchWalk)
     case 'twoX':
-      return stroke * (pinned ? p.touchRoll : p[profile + 'Pan'])
+      return stroke * (p[profile + (pinned ? 'Orbit' : 'Pan')])
     case 'twoY':
       return stroke * (pinned ? p.touchLens : p.touchTilt)
     case 'pedestalY':
@@ -93,9 +77,7 @@ const clamp = (n, min, max) => Math.max(min, Math.min(n, max))
 const common = {
   middleY: ['lift'],
   altY: ['flight'],
-  wheel: ['roll'],
   rise: ['lift'],
-  bank: ['roll'],
 }
 const routes = {
   free: {
@@ -118,13 +100,14 @@ const routes = {
     keysY: ['forward'],
     arrowsX: ['yaw'],
     arrowsY: ['pitch'],
+    wheel: ['flight'],
     keysZoom: ['flight'],
   },
   pin: {
     ...common,
     oneX: ['yaw'],
     oneY: ['pitch', -1],
-    twoX: ['roll'],
+    twoX: ['yaw'],
     twoY: ['lens'],
     leftX: ['yaw'],
     leftY: ['pitch', -1],
@@ -136,6 +119,7 @@ const routes = {
     keysY: ['pitch', -1],
     arrowsX: ['yaw'],
     arrowsY: ['pitch', -1],
+    wheel: ['lens'],
     keysZoom: ['lens'],
   },
 }
@@ -169,7 +153,6 @@ export class Navigation {
   }
 
   reset() {
-    this.roll = 0
     this.release()
   }
 
@@ -199,7 +182,6 @@ export class Navigation {
     cam.fov = crop === 1 ? lens : (2 * Math.atan(Math.tan((lens * RAD) / 2) * crop)) / RAD
     cam.up.set(0, 1, 0)
     cam.lookAt(this.target)
-    if (this.roll) cam.rotateZ(this.roll)
     cam.updateProjectionMatrix()
     cam.updateMatrixWorld()
   }
@@ -230,7 +212,7 @@ export class Navigation {
     }
     if (scalar.has(source)) return enqueue(source, amount * 210)
     const x = enqueue(source + 'X', dx)
-    // The midpoint of two touches lifts in Move and tilts in Look.
+    // The midpoint of two touches lifts in Move and tilts in View.
     // The changing distance between the touches controls flight independently.
     if (this.mode === 'free' && !pad && physical === 'two') {
       return enqueue(source === 'two' ? 'pedestalY' : 'twoY', -dy) || x
@@ -272,10 +254,9 @@ export class Navigation {
     }
     run('keysX', (held('KeyD') - held('KeyA')) * move)
     run('keysY', (held('KeyW') - held('KeyS')) * move)
-    run('arrowsX', (held('ArrowRight') - held('ArrowLeft')) * turn)
+    run('arrowsX', (held('ArrowRight') + held('KeyL') - held('ArrowLeft') - held('KeyJ')) * turn)
     run('arrowsY', (held('ArrowUp') - held('ArrowDown')) * turn)
     run('rise', (held('KeyE') - held('KeyQ')) * move)
-    run('bank', (held('KeyL') - held('KeyJ')) * turn)
     const zoom = held('Equal') - held('Minus') + held('NumpadAdd') - held('NumpadSubtract')
     run('keysZoom', zoom * seconds * 210)
     if (changed) this.project()
@@ -297,11 +278,6 @@ export class Navigation {
     const distance = (mag * p.unit) / 100
     const angle = (mag * p.rotate * RAD) / 100
     switch (action) {
-      case 'roll': {
-        const roll = this.roll + (id === 'wheel' ? v / 210 : angle) * p.rollGain
-        this.roll = Math.atan2(Math.sin(roll), Math.cos(roll))
-        break
-      }
       case 'lens': {
         const factor = Math.exp(clamp((-v / 210) * p.zoomGain, -3, 3))
         this.lens = clamp((2 * Math.atan(Math.tan((this.lens * RAD) / 2) * factor)) / RAD, 8, 110)

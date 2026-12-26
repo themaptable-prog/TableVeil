@@ -397,10 +397,11 @@ topic('focus', 'player', 'Find or edit your character', 'focus', 'party', [
   ),
   press(
     'Bryn',
-    'Tap your name to focus on your miniature.',
-    { zoom: 0.64, panX: -1, labels: { hero: 'Bryn' } },
+    'Tap your name to select your miniature.',
+    { localPick: 'hero', labels: { hero: 'Bryn' } },
     'Edit character',
   ),
+  pressIcon('focus', 'Focus', 'Lock the camera on your miniature.', { panX: -1, status: 'Lens' }),
   press('Hero', 'Open Hero again to access the miniature editor.', 'Character view'),
   press(
     'Edit character',
@@ -542,14 +543,14 @@ const flyIn = (effect) =>
     'Fly closer',
     'screen',
     'screenRight',
-    'Spread two fingers to fly along your line of sight. Pinch together to fly back. The free lens stays fixed. On a mouse, the wheel rolls the view.',
+    'Spread two fingers to fly along your line of sight. Pinch together to fly back. The free lens stays fixed. On a mouse, scroll up to fly forward or down to fly back.',
     effect,
     'flight',
   )
 topic(
   'camera',
   play,
-  'Free movement, pin and orbit',
+  'Move, View and Lens',
   'hand',
   'brook',
   [
@@ -577,32 +578,35 @@ topic(
       { from: 'screen', steer: true },
     ),
     tap(
-      'Pin the wolf',
+      'Select the wolf',
       'wolf',
-      'In Move or Play, tap a visible piece or surface to select it and pin the camera. Finish any placement, edit or marker first.',
-      { localPick: 'wolf', labels: { wolf: 'Wolf' }, panX: 1, panZ: -1, panY: 0.46, status: 'Pinned · Wolf' },
+      'Tap a visible piece or surface. The blue ring marks the selection while the camera stays in place.',
+      { localPick: 'wolf', labels: { wolf: 'Wolf' }, status: 'Wolf selected' },
     ),
+    pressIcon('focus', 'Focus', 'Use Focus on the selection bar. The camera key now shows Lens.', {
+      panX: 1, panZ: -1, panY: 0.46, status: 'Lens · Wolf',
+    }),
     drag(
       'Orbit the wolf',
       'screen',
       'screenRight',
       'Drag on empty space with one finger or the left button. Move sideways to circle the wolf or vertically to arc above and below it.',
-      { angleCam: -0.6, status: 'Pinned · Orbit' },
+      { angleCam: -0.6, status: 'Lens · Orbit' },
     ),
     drag(
-      'Roll the view',
+      'Circle the wolf',
       'screen',
       'screenRight',
-      'While pinned, slide two fingers sideways to roll. On a mouse, turn the wheel to roll in either mode.',
-      { cameraRoll: 0.27, status: 'Pinned · Roll' },
-      'roll',
+      'In Lens, slide two fingers sideways to orbit. On desktop, left-drag or scroll sideways on a trackpad.',
+      { angleCam: -1.15, status: 'Lens · Orbit' },
+      'circle',
     ),
     drag(
       'Zoom in',
       'screen',
       'screenUp',
-      'Slide two fingers up to zoom in or down to zoom out. Pinch is off while pinned. With a mouse, right-drag left to zoom in or right to zoom out.',
-      { zoom: 0.64, status: 'Pinned · Zoom' },
+      'Slide two fingers up to zoom in or down to zoom out. On a mouse, turn the wheel to zoom or right-drag left to zoom in and right to zoom out.',
+      { zoom: 0.64, status: 'Lens · Zoom' },
       'lens',
     ),
     step(
@@ -612,24 +616,19 @@ topic(
       { card: ['Wolf', 'Monster · Visible', 'eye'], status: 'Wolf details' },
       { from: 'wolf' },
     ),
-    press('Close', 'Close the details to return to the pinned view.', {
+    press('Close', 'Close the details to return to Lens.', {
       card: null,
-      status: 'Pinned · Wolf',
+      status: 'Lens · Wolf',
     }),
-    step(
-      'double',
-      'Release the pin',
-      'Double-tap or double-click empty ground. The camera returns to free movement and resets its lens.',
-      { zoom: 1, status: 'Free · Lens reset' },
-      { from: 'screen' },
-    ),
+    pressIcon('lock', 'Lens', 'Tap Lens or the lock in the selection bar to return to Move.', {
+      zoom: 1, status: 'Move',
+    }),
     press(
       'Overhead',
       'Hold the camera button and tap Overhead to look straight down.',
       {
         pitch: 1.566,
         angleCam: 0,
-        cameraRoll: 0,
         range: 1,
         zoom: 1,
         panX: 0,
@@ -662,7 +661,7 @@ topic(
     ),
     press(
       'Trackpad',
-      'Start with Auto. If a two-finger scroll rolls the view, choose Trackpad. Choose Mouse for a wheel that always rolls.',
+      'Choose Trackpad for two-finger scrolling or Mouse for wheel flight and Lens zoom. Auto detects the input from scroll events.',
       'Trackpad',
       'Auto',
       'Mouse',
@@ -678,15 +677,15 @@ topic(
       'Scroll with two fingers',
       'screen',
       'screenRight',
-      'Scroll to look around. While pinned, the same gesture rolls and zooms. Use Reverse scroll if needed.',
+      'Scroll to look around. In Lens, scroll sideways to orbit and vertically to zoom. Use Reverse scroll if needed.',
       { angleCam: 0.21, panX: 1.45, panZ: -0.53, status: 'Free · Pan' },
       'orbit',
     ),
     flyIn({ range: 0.72, status: 'Free · Flight' }),
     press(
       'Swap',
-      'Hold the camera button and choose Swap to switch between Move and Look and exchange the left and right mouse buttons. Pinch and wheel actions stay the same.',
-      'One finger · Look',
+      'Hold the camera button and choose Swap to switch between Move and View and exchange the left and right mouse buttons. Pinch and wheel actions stay the same.',
+      'One finger · View',
       'Cutaway',
     ),
     drag(
@@ -897,9 +896,10 @@ topic(
     tap(
       'Pick the floor',
       'two',
-      'From this low angle, tap the floor below the suspended stone. The blue ring sets your camera’s point of interest.',
+      'From this low angle, tap the floor below the suspended stone. The blue ring marks your selection.',
       { localPick: 'two', focusFloor: true, status: 'Private pick' },
     ),
+    pressIcon('focus', 'Focus', 'Lock the camera on the selected floor.', { status: 'Lens · Floor' }),
     drag(
       'Orbit above the floor',
       'screen',
@@ -938,8 +938,8 @@ topic(
   [
     press(
       'Move',
-      'Tap the camera key to switch from Move to Look. The label follows the active gesture.',
-      { status: 'Look · One finger' },
+      'Tap the camera key to switch from Move to View. The label follows the active gesture.',
+      { status: 'View · One finger' },
       'Cutaway',
     ),
     drag(
@@ -947,15 +947,15 @@ topic(
       'screen',
       'screenRight',
       'Drag with one finger. You can still steer diagonally with two fingers and pinch in Move.',
-      { angleCam: 0.95, status: 'Look first' },
+      { angleCam: 0.95, status: 'View' },
     ),
-    press('Look', 'Tap again to return to movement. The default tap also releases a pin.', {
-      status: 'Move first',
+    press('View', 'Tap View to return to Move.', {
+      status: 'Move',
     }),
     press(
       'Hold camera',
       'Hold the camera button for shortcuts. On desktop, right-click it or use Shift + Enter.',
-      panel('Camera shortcuts', 'Pin centre · Selection · Frame · Overhead', 'Camera shortcuts', 'camera'),
+      panel('Camera shortcuts', 'Lock centre · Selection · Frame · Overhead', 'Camera shortcuts', 'camera'),
     ),
     slide(
       'Portrait · Pan ×',
@@ -967,10 +967,10 @@ topic(
       0.05,
       0.1,
     ),
-    press('Pin centre', 'Pin the view at its centre. A pin changes the drag action to orbit.', {
+    press('Lock centre', 'Lock onto the centre of the view to enter Lens. Drag to orbit.', {
       localPick: 'two',
       zoom: 0.75,
-      status: 'Orbit',
+      status: 'Lens',
     }),
     slide(
       'Portrait · Orbit ×',
@@ -984,8 +984,8 @@ topic(
     ),
     press(
       'Full options',
-      'Open the complete camera settings. Choose Cycle for Move, Look and Orbit on successive taps.',
-      panel('Camera tap', 'Cycle · Move, Look, Orbit', 'Personal controls', 'settings-2'),
+      'Open camera settings to adjust the zoom speed while locked.',
+      panel('Camera controls', 'Lens zoom ×', 'Personal controls', 'settings-2'),
     ),
   ],
   { perspective: true },
@@ -3800,7 +3800,7 @@ topic(
     press(
       'Swap camera controls',
       'Tap Move on the camera button to switch one-finger and two-finger controls. Mouse buttons switch too.',
-      'One finger · Look',
+      'One finger · View',
     ),
     press(
       'Toggle markers',

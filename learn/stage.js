@@ -644,7 +644,6 @@ export function createStage(canvas) {
         ).multiplyScalar(distance),
       )
     camera.lookAt(focus)
-    camera.rotateZ(value('cameraRoll', 0))
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld(true)
     if (state.valley) scenery.frame(camera, height, { quality: 'low' })

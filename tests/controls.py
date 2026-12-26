@@ -133,22 +133,37 @@ with sync_playwright() as pw:
         # A quick walk can take the original target outside the viewport.
         js("check.view.look({x:0,y:0,z:0},11)")
         frame()
+        before_select = js("check.view.snap()")
         p.touchscreen.tap(*point("scout"))
         assert js("check.selected==='scout'")
-        # The first tap selects immediately. Pinning waits for a double-tap.
-        p.wait_for_function("check.view.snap().mode==='pin'")
+        p.wait_for_timeout(350)
+        assert js("check.view.snap()") == before_select
         frame()
         shot("quick")
+        tap("cameraKey")
+        tap("focusLock")
+        assert js("check.view.snap().mode==='pin' && check.view.snap().at[0]===-1")
+        assert p.locator(".camera-key small:visible").inner_text() == "Lens"
+        tap("focusUnlock")
+        assert p.locator(".camera-key small:visible").inner_text() == "View"
+        tap("focusLock")
+        tap("cameraKey")
+        assert p.locator(".camera-key small:visible").inner_text() == "View"
+        tap("cameraKey")
+        tap("focusLock")
         move(point("scout"), pos(0, 1))
         assert js("check.item('scout').x===0 && check.item('scout').z===1")
+        assert js("check.view.snap().at[0]===0 && check.view.snap().at[2]===1")
+        tap("cameraKey")
         press("undo")
         press("stop")
         js("check.view.look({x:0,y:0,z:0},11)")
         frame()
+        before_select = js("check.view.snap()")
         p.touchscreen.tap(*point("scout"))
         assert js("check.selected==='scout'")
-        # The first tap selects immediately. Pinning waits for a double-tap.
-        p.wait_for_function("check.view.snap().mode==='pin'")
+        p.wait_for_timeout(350)
+        assert js("check.view.snap()") == before_select
         frame()
         move(point("second"), pos(3, 1), False)
         assert js("check.item('second').x===2 && check.selected==='scout'")

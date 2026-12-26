@@ -4,7 +4,7 @@ import { makeBearings } from './bearings.js'
 import { strata } from './strata.js'
 import { sectionPolicy, sectionMesh } from './section.js'
 import * as T from './vendor/three.js'
-import { Navigation, defaults, profileChoices, tapChoices } from './navigation.js'
+import { Navigation, defaults, profileChoices } from './navigation.js'
 import { attachInput } from './camera-input.js'
 import { model } from './models.js'
 import { district } from './district.js'
@@ -84,7 +84,8 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     cache = new Map(),
     interactions = 0,
     prevTick = 0,
-    pinTimer = 0,
+    panning = true,
+    lockedItem = null,
     browse = false,
     primaryEdit = false
   const keys = new Set()
@@ -268,13 +269,22 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   new ResizeObserver(size).observe(canvas)
   function settle() {
     nav.clear()
-    clearTimeout(pinTimer)
     keys.clear()
+  }
+  function describeControls() {
+    const help =
+      nav.mode === 'pin'
+        ? 'Lens. Drag to orbit. Slide two fingers sideways to orbit and vertically to zoom. Wheel to zoom. Use Lens to unlock.'
+        : !panning
+          ? 'View. Drag to look. Slide two fingers vertically to tilt or sideways to move sideways. Right-drag to move. Pinch or wheel to fly.'
+          : 'Move. Drag to move. Slide two fingers sideways to pan or vertically to change height. Right-drag to look. Pinch or wheel to fly.'
+    canvas.setAttribute('aria-label', '3D battle map. ' + help + ' Tap to select. Use Focus to lock.')
   }
   function changed(notify = true) {
     arranged = false
     dirty = true
     canvas.dataset.mode = nav.mode
+    describeControls()
     if (notify) {
       interactions = 0
       sendCam(snap())
@@ -288,7 +298,6 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     }
     if (typeof values.reversePad === 'boolean') navPrefs.reversePad = values.reversePad
     if (profileChoices.some(([v]) => values.profile === v)) navPrefs.profile = values.profile
-    if (tapChoices.some(([v]) => values.tapAction === v)) navPrefs.tapAction = values.tapAction
     for (const key of Object.keys(defaults)) {
       if (typeof defaults[key] !== 'number') continue
       const v = values[key]
@@ -307,6 +316,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   }
   function home(top = false, small = false) {
     settle()
+    lockedItem = null
     nav.reset()
     cameraRange()
     framed = top && !small
@@ -357,7 +367,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     pos: cam.position.toArray(),
     at: nav.target.toArray(),
     mode: nav.mode,
-    roll: nav.roll,
+    roll: 0,
     lens: nav.lens,
   })
   function setCam(v) {
@@ -366,10 +376,10 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     framed = false
     settle()
     interactions = 0
+    lockedItem = null
     cam.position.fromArray(v.pos)
     nav.target.fromArray(v.at)
     nav.mode = v.mode === 'pin' ? 'pin' : 'free'
-    nav.roll = Number.isFinite(v.roll) ? v.roll : 0
     nav.lens = Number.isFinite(v.lens) && v.lens >= 8 && v.lens <= 110 ? v.lens : navPrefs.freeLens
     const distance = cam.position.distanceTo(nav.target)
     if (distance > nav.maxDistance) cameraRange(distance)
@@ -384,18 +394,36 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     if (size) offset.setLength(size)
     nav.target.copy(vec(p, 0.3))
     cam.position.copy(nav.target).add(offset)
+    lockedItem = pinned && p.asset ? p.id : null
     if (pinned) nav.pin(nav.target)
     else nav.release()
     changed()
   }
   function release() {
+    lockedItem = null
     settle()
     nav.release()
     changed()
   }
-  function level() {
+  function lockSelection(point) {
+    const target = vec(point, point.asset ? 0.3 : 0)
+    if (!nav.pin(target)) return false
     settle()
-    nav.roll = 0
+    lockedItem = point.asset ? point.id : null
+    const distance = cam.position.distanceTo(target)
+    if (distance > nav.maxDistance) cameraRange(distance)
+    framed = false
+    changed()
+    return true
+  }
+  function followLock() {
+    if (!lockedItem) return
+    const item = itemsByID.get(lockedItem)
+    if (!item) return release()
+    const delta = vec(item, 0.3).sub(nav.target)
+    if (delta.lengthSq() < 1e-12) return
+    cam.position.add(delta)
+    nav.target.add(delta)
     nav.project()
     changed()
   }
@@ -448,8 +476,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     )
     return p ? { x: Math.round(p.x), z: Math.round(p.z), y: p.y, point: p, face: 'top' } : null
   }
-  let panning = true,
-    capturing = null,
+  let capturing = null,
     hoverEvent = null,
     hoverFrame = 0,
     aimStart = null,
@@ -493,7 +520,6 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       hoverEvent = null
       if (e.isPrimary) {
         nav.clear()
-        clearTimeout(pinTimer)
         browse = !!w && input.browse?.() !== false && !canSculpt() && opt.aimHeight == null
         primaryEdit = false
       }
@@ -582,7 +608,6 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       device: navPrefs.device,
       reversePad: navPrefs.reversePad,
     }),
-    onRepeat: () => clearTimeout(pinTimer),
     onCancel: () => {
       settle()
       cancel()
@@ -590,47 +615,21 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     onInput: (message) => {
       let { source } = message
       if (primaryEdit && ['left', 'one', 'ctrl', 'shift', 'alt'].includes(source)) return
-      if (!panning) source = { one: 'two', two: 'one', left: 'right', right: 'left' }[source] || source
+      if (nav.mode === 'free' && !panning)
+        source = { one: 'two', two: 'one', left: 'right', right: 'left' }[source] || source
       if (nav.input({ ...message, source, physical: message.source })) {
-        clearTimeout(pinTimer)
         framed = false
       }
     },
     onTap: ({ fingers, x, y, hold, count, family }) => {
       if (!browse || !w || input.browse?.() === false) return
-      clearTimeout(pinTimer)
-      if (fingers === 1 && count === 2) return release()
       if (count === 2) return
       const hit = aim({ clientX: x, clientY: y, pointerType: family })
       if (hold || fingers > 1) {
         cancel()
         return input.menu?.(hit, fingers, hold)
       }
-      if (!hit) return
-      // Keep a second contact available for a double-tap without turning
-      // the camera or inadvertently arming a marker on the first tap.
-      const world = w.id
-      const object = hit.item
-      const picked = object && input.immediate?.()
-      if (picked) tap(hit)
-      pinTimer = setTimeout(() => {
-        if (w?.id !== world || input.browse?.() === false || input.enabled?.() === false) return
-        if (object && !itemsByID.has(object.id)) return
-        if (hit.cell?.id && !cellsByID.has(hit.cell.id)) return
-        const target = object
-          ? vec(
-              itemsByID.get(object.id),
-              Math.max(0.04, Math.min(0.6 * (object.scale || 1), Math.abs(hit.point.y - object.y))),
-            )
-          : hit.point
-        const distance = cam.position.distanceTo(target)
-        if (distance > nav.maxDistance) cameraRange(distance)
-        if (nav.pin(target)) {
-          framed = false
-          changed()
-        }
-        if (!picked) tap(hit)
-      }, 290)
+      if (hit) tap(hit)
     },
   })
   const canKey = () => !!w && input.enabled?.() !== false && input.canKey?.() !== false
@@ -646,7 +645,6 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       return
     if (movement.test(e.code)) {
       e.preventDefault()
-      clearTimeout(pinTimer)
       keys.add(e.code)
     } else if (/^(Alt|Shift)(Left|Right)$/.test(e.code)) keys.add(e.code)
   })
@@ -654,6 +652,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
   // Leaving a session must discard its geometry and labels, including any
   // cached private items. Keep the WebGL context for the next world.
   function clear() {
+    lockedItem = null
     tracker.clear()
     sectionDraw.clear()
     bearings.clear()
@@ -687,12 +686,20 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     gl?.clear()
   }
   function show(world, resolve, settings) {
-    if (w?.id !== world.id) settle()
+    if (w?.id !== world.id) {
+      settle()
+      if (nav.mode === 'pin') {
+        lockedItem = null
+        nav.release()
+        changed(false)
+      }
+    }
     if (w?.id !== world.id || w?.rev !== world.rev || (!settings.aiming && !capturing)) trace()
     get = resolve
     opt = settings
     trackFalls(world)
     w = world
+    followLock()
     cellsByID = new Map(w.cells.map((c) => [c.id, c]))
     const constrained = (navigator.deviceMemory || 8) <= 3 || (navigator.hardwareConcurrency || 8) < 4
     if (settings.quality === 'auto' && (constrained || w.items.length > 280))
@@ -1494,7 +1501,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
         } else a.style.left = pct + '%'
         a.style.top = (1 - p.y) * 50 + '%'
       }
-      document.documentElement.style.setProperty('--bearing', nav.yaw - nav.roll + 'rad')
+      document.documentElement.style.setProperty('--bearing', nav.yaw + 'rad')
     }
     terrain.userData.tick?.(opt.reducedMotion ? 0 : ms / 1000)
     forgetDraw()
@@ -1532,6 +1539,7 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
     project,
     cancel: stopInput,
     navigation,
+    lockSelection,
     pinCentre() {
       if (!w) return false
       const rect = canvas.getBoundingClientRect()
@@ -1541,12 +1549,12 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       const target = (hit?.item || hit?.cell) && hit.point ? hit.point : nav.target
       settle()
       if (!nav.pin(target)) return false
+      lockedItem = null
       framed = false
       changed()
       return true
     },
     release,
-    level,
     ghostSide(dx, dz) {
       if (selection) {
         selection.position.x = dx
@@ -1580,16 +1588,9 @@ export function createView(canvas, tap, sendCam, sculpt, adjustLift, input = {})
       dirty = true
     },
     pan(v) {
-      canvas.setAttribute(
-        'aria-label',
-        '3D battle map. ' +
-          (v
-            ? 'Drag to move. Slide two fingers sideways to pan or vertically to raise and lower the camera. Right-drag to look.'
-            : 'Drag to look. Slide two fingers vertically to tilt or sideways to move sideways. Spread or pinch to fly. Right-drag to move.') +
-          ' Tap to pin, double-tap to release. Wheel rolls.',
-      )
       if (panning !== v) settle()
       panning = v
+      describeControls()
     },
     shot() {
       arrange()

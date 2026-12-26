@@ -963,6 +963,11 @@ export class Organiser {
     if (key === 'eye') this.eye = val
     this.redraw(true)
   }
+  stopFollowing() {
+    this.follow = null
+    this.position = null
+    this.redraw()
+  }
   focus(i) {
     if (!i || i.remembered) return
     this.level = 0
@@ -1034,6 +1039,7 @@ export class Organiser {
         this.follow = this.follow === id ? null : id
         this.position = null
         if (this.follow) return this.focus(i)
+        a.release()
         break
       case 'back':
         if (this.back) {

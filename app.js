@@ -294,7 +294,6 @@ const view = createView(
         hiddenHud ||
         role() === 'table' ||
         (mode !== 'Build' && tool === 'select' && !multi && !queue && !painting && !ghostMark)),
-    immediate: () => mode === 'Move' && canInteract(),
     menu: cameraMenu,
     wants: () => pointerActions.wants(),
     begin: (...args) => pointerActions.begin(...args),
@@ -389,6 +388,7 @@ const organiser = new Organiser({
   mark: markAndShow,
   snap: () => view.snap(),
   restore: (v) => view.setCam(v),
+  release: () => view.release(),
   follow: (i) => {
     if (shown.items.some((a) => a.id === i.id)) view.look(i, null, true)
   },
@@ -808,7 +808,7 @@ function frozenHud() {
     ib('backstage', 'house', 'Home') +
     '</div>' +
     '<div class="rightbar float">' +
-    cameraButton(opts.camera, pan) +
+    cameraButton(pan) +
     layerButton() +
     waterAction() +
     ib('markersVisible', opts.showMarkers ? 'flag' : 'eye-off', 'Toggle markers', tag(!opts.showMarkers)) +
@@ -818,7 +818,7 @@ function frozenHud() {
     '<span>' +
     esc(activePick ? pickText() : 'Tap a visible surface or piece to inspect it') +
     '</span>' +
-    (activePick ? ib('clearPick', 'x', 'Clear selection') : '') +
+    (activePick ? focusControl() + ib('clearPick', 'x', 'Clear selection') : '') +
     '</div>'
   )
 }
@@ -2963,6 +2963,12 @@ function canQuick(i) {
   )
 }
 const canTransform = (i) => !isStructure(i) || (mode === 'Build' && can('build'))
+function focusControl() {
+  return (
+    ib('focusLock', 'focus', 'Focus and lock camera on selection', 'pin-alt') +
+    ib('focusUnlock', 'lock', 'Unlock camera', 'release-pin sel')
+  )
+}
 function pieceControls(i, d, description) {
   const edit = canQuick(i),
     transform = edit && canTransform(i),
@@ -3027,6 +3033,7 @@ function pieceControls(i, d, description) {
           tag(i.hidden),
         )
       : '') +
+    focusControl() +
     btn('inspect', 'settings-2', 'Details') +
     ib('stop', 'x', 'Cancel selection') +
     '</div>' +
@@ -3156,11 +3163,13 @@ function quickBar() {
         'gold',
       ) +
       btn('pc', 'user-round', 'Hero') +
+      (picked ? focusControl() : '') +
       stopBtn
   } else if (play && activePick) {
     msg = pickText()
     actions =
       (ownHero() ? btn('markLast', 'map-pin', 'Mark here', 'gold') : '') +
+      focusControl() +
       ib('clearPick', 'x', 'Clear selection')
   } else if (play) msg = dm() ? 'Tap a hero to aim · Choose a view below' : 'Tap your hero to aim and turn'
   else if (['attach', 'move', 'paste'].includes(tool)) {
@@ -3195,6 +3204,7 @@ function quickBar() {
         actions = btn('walladd', 'plus', 'Build', 'gold') + ib('wallremove', 'trash-2', 'Remove wall')
       else actions = btn('capture', 'copy', 'Copy') + (clip ? btn('paste', 'layers', 'Stamp') : '')
     } else if (tool === 'paint') actions = btn('brushstart', 'paintbrush', 'Paint', 'gold')
+    if (activePick || cells.length) rail += focusControl()
     actions += ib(tool, 'settings-2', 'Edit selection') + stopBtn
   } else if (distantId && fullDirectory() && tool === 'select' && !picked && !multi) {
     const far = atlasRoster(rendered, base).find((i) => i.id === distantId)
@@ -3211,7 +3221,7 @@ function quickBar() {
     msg = ''
   } else if (activePick) {
     msg = pickText()
-    actions = ib('clearPick', 'x', 'Clear selection')
+    actions = focusControl() + ib('clearPick', 'x', 'Clear selection')
   }
   const msgHtml = msg ? '<div class="context-title">' + esc(msg) + '</div>' : ''
   return (
@@ -3714,7 +3724,7 @@ function updateHud() {
             ) +
             layerButton() +
             waterAction() +
-            cameraButton(opts.camera, pan) +
+            cameraButton(pan) +
             '<a href="./learn/?role=table" target="_blank" rel="noopener" class="icon" aria-label="Table walkthrough">' +
             I('circle-play') +
             '</a></div>'
@@ -3812,7 +3822,7 @@ function updateHud() {
       ib('settings', 'settings-2', 'View settings') +
       '</div>' +
       '<div class="rightbar float">' +
-      cameraButton(opts.camera, pan) +
+      cameraButton(pan) +
       sep +
       coverShortcut() +
       layerButton() +
@@ -4245,37 +4255,19 @@ function cameraMenu(hit, fingers, hold) {
 function cameraSheet() {
   return sheet === 'camera' || sheet === 'cameraQuick'
 }
+function unlockCamera() {
+  organiser.stopFollowing()
+  view.release()
+}
 function cameraAction(action) {
   const pinned = $('map').dataset.mode === 'pin'
-  if (action === 'smart') action = pinned ? 'pin' : 'swap'
-  if (action === 'cycle') {
-    if (pinned) {
-      view.release()
-      if (!pan) action = 'swap'
-      else return
-    } else if (!pan) {
-      // Orbit on one finger after Look, irrespective of the previous swap.
-      opts.panFirst = pan = true
-      view.pan(pan)
-      prefs()
-      updateHud()
-      action = 'pin'
-    } else action = 'swap'
-  }
-  if (action === 'quick') return openSheet('cameraQuick')
   if (action === 'swap') {
+    if (pinned) return unlockCamera()
     opts.panFirst = pan = !pan
     view.pan(pan)
     prefs()
     if (!cameraSheet()) {
-      const label =
-        $('map').dataset.mode === 'pin'
-          ? pan
-            ? 'Drag to orbit'
-            : 'Drag to roll and zoom'
-          : pan
-            ? 'Drag to move'
-            : 'Drag to look'
+      const label = pan ? 'Drag to move' : 'Drag to look'
       note(label + ' · Hold camera for controls')
       const toast = notice
       setTimeout(() => {
@@ -4285,24 +4277,25 @@ function cameraAction(action) {
     return reopen()
   }
   if (action === 'pin') {
-    if (pinned) view.release()
-    else if (!view.pinCentre()) return note('Choose a point to pin.')
+    if (pinned) unlockCamera()
+    else if (view.pinCentre()) organiser.stopFollowing()
+    else return note('Choose a point to lock onto.')
   } else if (action === 'selection') {
-    // Resolve only against this seat's own projection in read-only views.
-    const i = shown.items.find((v) => v.id === (activePick?.itemId || selected))
-    const tile = cells[0] && shown.cells.find((v) => v.id === cells[0])
-    const portrait = organiser.chosen && shown.items.find((v) => v.id === organiser.chosen)
+    // Camera locks use only positions available in this seat's projection.
+    const pick = activePick?.itemId ? pickRow() : activePick
+    const target =
+      pick ||
+      shown.items.find((v) => v.id === selected) ||
+      shown.cells.find((v) => v.id === cells[0]) ||
+      shown.items.find((v) => v.id === organiser.chosen)
     if (distantId && fullDirectory()) focusActive()
-    else if (i) lookAtPiece(i)
-    else if (activePick) view.look(activePick, null, true)
-    else if (tile) view.look(tile, null, true)
-    else if (portrait) lookAtPiece(portrait)
-    else return note('Select a character, piece or surface first.')
+    else if (!target) return note('Select a character, piece or surface first.')
+    else if (view.lockSelection(target)) organiser.stopFollowing()
+    else return note('Choose a point away from the camera.')
   } else if (action === 'frame' || action === 'top') {
     frameLocal(action === 'top')
     if (!frozen() && driving && can('tv')) session.camera(view.snap())
-  } else if (action === 'level') view.level()
-  else if (action === 'in' || action === 'out') return view.zoom(action === 'in' ? 0.8 : 1.25)
+  } else if (action === 'in' || action === 'out') return view.zoom(action === 'in' ? 0.8 : 1.25)
   if (cameraSheet()) closeSheet()
 }
 const cameraUI = { btn, range, select, sub, hint }
@@ -4311,8 +4304,6 @@ function cameraPanel() {
   const speed = (key, label, min = 0.1, max = 3, step = 0.05) =>
     range('nav.' + key, label, c[key], min, max, step)
   const picked = activePick && !display && role() !== 'table' && !locked
-  const one = pan ? 'One finger' : 'Two fingers',
-    two = pan ? 'Two fingers' : 'One finger'
   const left = pan ? 'Left' : 'Right',
     right = pan ? 'Right' : 'Left'
   return (
@@ -4323,7 +4314,7 @@ function cameraPanel() {
       : '') +
     cameraTools(c, pan, cameraUI) +
     hint(
-      'Tap a surface or piece to pin it. Double-tap to release and reset the lens. Hold a piece for selection controls. Hold the camera key for quick controls, even while building or aiming.',
+      'Tap a surface or piece to select it. Use Focus to lock the camera. Tap the lock or Lens to return to your previous mode.',
     ) +
     sub('Desktop input') +
     select(
@@ -4337,7 +4328,7 @@ function cameraPanel() {
       c.device,
     ) +
     hint(
-      'Auto estimates the device from scrolling. Choose Trackpad for phone gestures from the first click-drag, or Mouse to always roll with the wheel.',
+      'Auto estimates the device from scrolling. Choose Trackpad for touch-style gestures or Mouse for wheel flight and Lens zoom.',
     ) +
     row(btn('cameraReverse', 'chevrons-up-down', 'Reverse scroll', tag(c.reversePad))) +
     sub('Sensitivity') +
@@ -4346,8 +4337,7 @@ function cameraPanel() {
     sub('Motion') +
     speed('unit', 'Move · grids / 100 px', 0.1, 6, 0.1) +
     speed('rotate', 'Turn · degrees / 100 px', 2, 90, 1) +
-    speed('rollGain', 'Roll ×') +
-    speed('zoomGain', 'Pinned zoom ×') +
+    speed('zoomGain', 'Lens zoom ×') +
     speed('refSpeed', 'Reference speed · px/s', 50, 1000, 10) +
     hint(
       'Lower reference speeds give a faster response to quick walks and pinches. Distance and zoom never scale your drag.',
@@ -4366,25 +4356,21 @@ function cameraPanel() {
     hint(
       (pan
         ? 'In Move, one finger travels. Slide two fingers sideways to pan or vertically to raise and lower the camera. On a portrait phone this height gesture has 8× response. Trackpad scrolling pans and tilts.'
-        : 'In Look, one finger pans and tilts. Slide two fingers vertically to tilt or sideways to move sideways. Trackpad scrolling travels across the ground.') +
+        : 'In View, one finger pans and tilts. Slide two fingers vertically to tilt or sideways to move sideways. Trackpad scrolling travels across the ground.') +
         ' Spread or pinch while dragging to fly. A vertical three-finger drag adjusts height in either free-camera layout.',
     ) +
     hint(
-      'Pinned · ' +
-        one.toLowerCase() +
-        ' to orbit. ' +
-        two +
-        ' across to roll, up to zoom in or down to zoom out. Pinch is off.',
+      'In Lens, drag one finger on empty space to orbit. Slide two fingers sideways to orbit and vertically to zoom. Trackpad scrolling orbits and zooms the same way.',
     ) +
     sub('Mouse and keyboard') +
     hint(
       left +
-        ' drag to move or orbit. ' +
+        ' drag to move. ' +
         right +
-        ' drag to look or, when pinned, slide left to zoom in and right to zoom out. Drag vertically with that button to adjust pinned height. Wheel to roll. Middle drag to lift. Alt-drag to fly.',
+        ' drag to look. In Lens, left-drag to orbit and right-drag to zoom horizontally or change height vertically. The wheel flies in Move and View and zooms in Lens. Middle-drag to lift. Alt-drag to fly.',
     ) +
     hint(
-      'WASD to move or orbit. Arrows to look. Q and E adjust height. J and L roll. Use + and − to fly or zoom. Shift speeds up, Alt slows down.',
+      'WASD moves and arrows turn. Both orbit in Lens. J and L turn left and right. Q and E change height. Use + and − to fly or zoom. Shift speeds up, Alt slows down.',
     )
   )
 }
@@ -4487,7 +4473,7 @@ function contents(s) {
         guideLink() +
           sub('Explore') +
           hint(
-            'Drag to walk and truck. In Move, slide two fingers sideways to pan or vertically to change height. Right-drag to look around. Pinch to fly. Tap a piece or surface to pin it, then drag to orbit. Double-tap to release. Scroll the mouse wheel to roll. Adjust speeds in View settings → Camera controls.',
+            'Drag to walk and truck. In Move, slide two fingers sideways to pan or vertically to change height. Right-drag to look around. Pinch to fly. Tap a piece or surface, then use Focus to lock. Drag to orbit. Tap Lens to unlock. The mouse wheel flies or zooms in Lens. Adjust speeds in View settings → Camera controls.',
           ) +
           sub('Build') +
           hint(
@@ -4643,8 +4629,8 @@ function contents(s) {
           ]) +
           hint(
             pan
-              ? 'Drag to move. Slide two fingers sideways to pan or vertically to change height. Right-drag to look. Tap to pin, then drag to orbit.'
-              : 'In Look, slide two fingers vertically to tilt. Spread or pinch to fly as you tilt. Right-drag to move. Tap to pin, then use two fingers or right-drag to orbit.',
+              ? 'Drag to move. Slide two fingers sideways to pan or vertically to change height. Right-drag to look. Use Focus to lock, then drag to orbit.'
+              : 'In View, slide two fingers vertically to tilt. Spread or pinch to fly as you tilt. Right-drag to move. Use Focus to lock, then drag to orbit.',
           ) +
           (dm()
             ? sub('Highlight') +
@@ -6085,21 +6071,20 @@ async function act(code) {
     m = session.markers.find((m) => m.id === id)
   if (cameraSheet() && a === 'close') return closeSheet()
   if (!onStage && !locked && !display && curtain.hidden) {
-    if (a === 'cameraKey') return cameraAction(opts.camera.tapAction)
+    if (a === 'cameraKey') return cameraAction('swap')
+    if (a === 'focusLock') return cameraAction('selection')
+    if (a === 'focusUnlock') return unlockCamera()
     if (a === 'cameraQuick') return openSheet('cameraQuick')
     if (a === 'camDo' && cameraSheet()) return cameraAction(id)
     if (a === 'camera') return openSheet('camera')
-    if (a === 'cameraFree') return view.release()
     if (cameraSheet()) {
       if (a === 'expand') return panel.classList.toggle('big')
-      if (a === 'cameraLevel') return view.level()
       if (a === 'cameraReset' || a === 'cameraReverse') {
         if (a === 'cameraReset') {
           opts.panFirst = pan = true
           view.pan(pan)
           opts.camera = view.navigation(null)
-          view.level()
-          view.release()
+          unlockCamera()
         } else opts.camera = view.navigation({ reversePad: !opts.camera.reversePad })
         prefs()
         return reopen()
@@ -6715,7 +6700,7 @@ async function act(code) {
       tool = 'select'
       if (!cuttingAbove && viewFloor !== null && item()?.y > viewFloor + 0.1) viewFloor = null
       refresh()
-      view.look(item(), 8, true)
+      if (item()) rememberPick({ item: item() })
       view.mark(markOpts())
       return openSheet('inspect')
     case 'move':
@@ -6815,12 +6800,11 @@ async function act(code) {
       tool = 'select'
       closeSheet()
       refresh()
-      if (party !== 'party')
-        view.look(
-          shown.items.find((p) => p.id === party),
-          11,
-          true,
-        )
+      const hero = party !== 'party' && shown.items.find((p) => p.id === party)
+      if (hero) {
+        rememberPick({ item: hero })
+        markAndShow()
+      }
       return
     case 'ping':
     case 'attack':
@@ -6980,7 +6964,6 @@ function change(el) {
     opts.camera = view.navigation({ [key]: el.tagName === 'SELECT' ? v : +v })
     prefs()
     if (key === 'profile') reopen()
-    if (key === 'tapAction') updateHud()
     return
   }
   if (cutLocal()) {

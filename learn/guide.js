@@ -43,7 +43,7 @@ let prevState,
   ready = false
 const result = (step) => step.effect?.status || step.label
 const isSpread = (s) => s.type === 'pinch' || s.type === 'flight'
-const pairedDrag = (s) => ['orbit', 'roll', 'lens'].includes(s.type)
+const pairedDrag = (s) => ['orbit', 'circle', 'lens'].includes(s.type)
 const isPress = (s) => ['tap', 'hold', 'double'].includes(s.type)
 const sliderValue = (s, value) => String(value) + (s.effect.cutArea ? '×' : '')
 function card(state) {
@@ -313,7 +313,7 @@ function seek(index) {
     const keys = Object.keys(step.effect).filter(
       (k) =>
         k.endsWith('At') ||
-        ['panX', 'panY', 'panZ', 'pitch', 'angleCam', 'cameraRoll', 'turn', 'groupTurn', 'zoom', 'range'].includes(k),
+        ['panX', 'panY', 'panZ', 'pitch', 'angleCam', 'turn', 'groupTurn', 'zoom', 'range'].includes(k),
     )
     if (keys.length) preview = Object.fromEntries(keys.map((k) => [k, step.effect[k]]))
   }
@@ -334,7 +334,7 @@ function promptFor(s) {
   if (s.type === 'hold') return 'Hold inside the ring for 0.52 s'
   if (s.steer) return 'Spread and slide diagonally or press + to preview'
   if (s.type === 'flight') return 'Spread two fingers or press +'
-  if (s.type === 'roll') return 'Slide two fingers or turn the wheel'
+  if (s.type === 'circle') return 'Slide two fingers sideways or left-drag'
   if (s.type === 'lens') return 'Slide two fingers up or right-drag left'
   if (s.type === 'pinch') return 'Spread two fingers or scroll'
   if (s.type === 'orbit') return 'Two fingers or right-drag'
@@ -596,6 +596,7 @@ surface.addEventListener('pointerup', (e) => {
   if (isSpread(step)) ok = false
   if (pairedDrag(step)) {
     ok = dragStart.peak >= 2 && drag
+    if (step.type === 'circle' && dragStart.button === 0 && e.pointerType === 'mouse') ok = drag
     if (dragStart.button === 2) {
       if (step.type === 'orbit') ok = drag
       if (step.type === 'lens') ok = distance(dragStart.pos, a) < 50 && dragStart.pos[0] - p[0] > 26
@@ -619,8 +620,8 @@ surface.onwheel = (e) => {
   e.preventDefault()
   if (
     step.type === 'pinch' ||
-    (step.type === 'flight' && e.ctrlKey && e.deltaY < 0) ||
-    (!e.ctrlKey && (step.type === 'roll' || (step.type === 'orbit' && e.deltaX) || (step.type === 'lens' && e.deltaY)))
+    (step.type === 'flight' && (e.ctrlKey || !step.steer) && e.deltaY < 0) ||
+    (!e.ctrlKey && ((['circle', 'orbit'].includes(step.type) && e.deltaX) || (step.type === 'lens' && e.deltaY)))
   )
     commit()
   else hint(promptFor(step))
